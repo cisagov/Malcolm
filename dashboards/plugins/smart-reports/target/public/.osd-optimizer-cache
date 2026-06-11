@@ -1,0 +1,100 @@
+{
+  "bundleRefExportIds": [],
+  "optimizerCacheKey": {
+    "lastCommit": "fbc260ec5a09d1c39270d20c9736f602ab4425d5",
+    "bootstrap": "# this is only human readable for debugging, please don't try to parse this\n@opensearch/datemath:186f6c8990c9dd368b96d14a32d53647fced5a16\n@osd/antlr-grammar:8d12cc430f5e5b6107c932dcebd5aa26ff10b159\n@osd/babel-preset:89f0f2c954894169b10c8dab5a0c67a2dad7e0fa\n@osd/config-schema:e4b4d9c20ebb59eda1e2b82ef432e0a48dd06e81\n@osd/cross-platform:e4b4d9c20ebb59eda1e2b82ef432e0a48dd06e81\n@osd/dev-utils:405b1a5ae42cd8c4e7fa4286f13b1b8e0e6852dd\n@osd/expect:186f6c8990c9dd368b96d14a32d53647fced5a16\n@osd/i18n:405f62483bad00762f8b849593ef2bbedc3fae78\n@osd/monaco:35d4942492304064ba3b92443f1ba0812bdfbc5f\n@osd/optimizer:ffc99ee22b950ea4d1c82256373242384dc60c05\n@osd/std:3df2c6453b1c38941af2ca808b377061b9d8d2c6\n@osd/ui-shared-deps:3f4ee33e49b3638937e5fa51773a4ba52c2db41e\n@osd/utility-types:0156fe3dc8ebdd5b88dad2cf4f0db7e04be01767\n@osd/utils:271a25dbabbbf69fc94840d55740b7cdc9b78187",
+    "deletedPaths": [],
+    "fileHashes": {},
+    "workerConfig": {
+      "dist": false,
+      "repoRoot": "/build/osd",
+      "optimizerCacheKey": "♻",
+      "themeTags": [
+        "v7dark",
+        "v7light",
+        "v8dark",
+        "v8light",
+        "v9dark",
+        "v9light"
+      ],
+      "browserslistEnv": "dev"
+    }
+  },
+  "cacheKey": {
+    "spec": {
+      "type": "plugin",
+      "id": "smartReports",
+      "publicDirNames": [
+        "public"
+      ],
+      "contextDir": "/build/osd/plugins/smart-reports",
+      "sourceRoot": "/build/osd",
+      "outputDir": "/build/osd/plugins/smart-reports/target/public",
+      "manifestPath": "/build/osd/plugins/smart-reports/opensearch_dashboards.json"
+    },
+    "hashes": {
+      "/build/osd/node_modules/@babel/runtime/package.json": "PPRR+2eYhY0goQWT586rr4BKyaw=",
+      "/build/osd/node_modules/canvg/package.json": "TGJ/yojIUD+nI2TVZmBosQ2a/pc=",
+      "/build/osd/node_modules/fflate/package.json": "oWN4wS8E05OIQHMcK0n5NKq43vg=",
+      "/build/osd/node_modules/html2canvas/package.json": "v7Z+LYF09JtuMmPFN+qzAGIfFEE=",
+      "/build/osd/node_modules/jspdf/node_modules/dompurify/package.json": "Ld+ISzBEUZr/veQTqZX+o5vmv3k=",
+      "/build/osd/node_modules/jspdf/package.json": "M3IpiL0UIvjpDyun3oYFQ1k244g=",
+      "/build/osd/node_modules/performance-now/package.json": "yiGjIHN6ktLAlauZgGrFAsBFXog=",
+      "/build/osd/node_modules/process/package.json": "JmoM8NqQGjvdSrdtC6kDJkBFXKM=",
+      "/build/osd/node_modules/raf/package.json": "Z5Bxxy2SXakXDdNBKapJt1wTRdA=",
+      "/build/osd/node_modules/rgbcolor/package.json": "ZCTYv0/x3OxtNIcSHVzjd4yGxtA=",
+      "/build/osd/node_modules/stackblur-canvas/package.json": "g0DMalO3xvdmxqlGCsd0InBdQTM=",
+      "/build/osd/node_modules/svg-pathdata/package.json": "aGupXGB05QT8PHW5QCIgxw0hpfk=",
+      "/build/osd/node_modules/webpack/package.json": "go9h40EW4Qly/voyoE/GNKsuG8U=",
+      "/build/osd/packages/osd-optimizer/target/worker/entry_point_creator.js": "v4pUsX5OhpV1dk0v/DZCO9S62cg=",
+      "/build/osd/packages/osd-ui-shared-deps/public_path_module_creator.js": "b41/d6aG8zpS7djMBr4SlOXnVgg=",
+      "/build/osd/plugins/smart-reports-core/components/ExportButton.tsx": "c8ZORDQxVXLhhcEjE8pemseCXyI=",
+      "/build/osd/plugins/smart-reports-core/components/ReportCanvas.tsx": "s0fAk9yVDWoO28Kqr06y1fJZWyE=",
+      "/build/osd/plugins/smart-reports-core/components/ReportEditor.tsx": "CESO/kPeRHJlaU2YcbaoitemVnk=",
+      "/build/osd/plugins/smart-reports-core/components/SectionRenderer.tsx": "C+ceqB8CfOoR6CsRWTuF+z/fOMY=",
+      "/build/osd/plugins/smart-reports-core/components/TemplateSelector.tsx": "CGV4JODIswb2VLbjjEQ8VxkfZfE=",
+      "/build/osd/plugins/smart-reports-core/index.ts": "FMJQJzPhq8ZnOU5OXWtJnnTLv80=",
+      "/build/osd/plugins/smart-reports-core/template/schema.ts": "smpekH12eGlbHCZT0c394SxJxwM=",
+      "/build/osd/plugins/smart-reports/adapters/plugin.ts": "kdkAyGJcsckaIyjkQlvOhK2uxJ4=",
+      "/build/osd/plugins/smart-reports/adapters/saved_objects.ts": "ahH4YKerYLkc9YSbxY03IN6PZv0=",
+      "/build/osd/plugins/smart-reports/opensearch_dashboards.json": "8LaPCPzsqw8piA44zWEghQ7L5hA=",
+      "/build/osd/plugins/smart-reports/public/application.tsx": "x4b2lem3aqejypIfZnnakc69pZU=",
+      "/build/osd/plugins/smart-reports/public/index.ts": "OmDjl6dvrRBZCNgBGKnFS4T+47c=",
+      "/build/osd/plugins/smart-reports/public/plugin.ts": "Jyf6owg8jGmeySOUoNnqSkNbHc0=",
+      "/build/osd/plugins/smart-reports/reports-core.ts": "qI4jJJS9LB1KiIwxqVXpCI6jo7k="
+    }
+  },
+  "moduleCount": 54,
+  "workUnits": 55,
+  "files": [
+    "/build/osd/node_modules/@babel/runtime/package.json",
+    "/build/osd/node_modules/canvg/package.json",
+    "/build/osd/node_modules/fflate/package.json",
+    "/build/osd/node_modules/html2canvas/package.json",
+    "/build/osd/node_modules/jspdf/node_modules/dompurify/package.json",
+    "/build/osd/node_modules/jspdf/package.json",
+    "/build/osd/node_modules/performance-now/package.json",
+    "/build/osd/node_modules/process/package.json",
+    "/build/osd/node_modules/raf/package.json",
+    "/build/osd/node_modules/rgbcolor/package.json",
+    "/build/osd/node_modules/stackblur-canvas/package.json",
+    "/build/osd/node_modules/svg-pathdata/package.json",
+    "/build/osd/node_modules/webpack/package.json",
+    "/build/osd/packages/osd-optimizer/target/worker/entry_point_creator.js",
+    "/build/osd/packages/osd-ui-shared-deps/public_path_module_creator.js",
+    "/build/osd/plugins/smart-reports-core/components/ExportButton.tsx",
+    "/build/osd/plugins/smart-reports-core/components/ReportCanvas.tsx",
+    "/build/osd/plugins/smart-reports-core/components/ReportEditor.tsx",
+    "/build/osd/plugins/smart-reports-core/components/SectionRenderer.tsx",
+    "/build/osd/plugins/smart-reports-core/components/TemplateSelector.tsx",
+    "/build/osd/plugins/smart-reports-core/index.ts",
+    "/build/osd/plugins/smart-reports-core/template/schema.ts",
+    "/build/osd/plugins/smart-reports/adapters/plugin.ts",
+    "/build/osd/plugins/smart-reports/adapters/saved_objects.ts",
+    "/build/osd/plugins/smart-reports/opensearch_dashboards.json",
+    "/build/osd/plugins/smart-reports/public/application.tsx",
+    "/build/osd/plugins/smart-reports/public/index.ts",
+    "/build/osd/plugins/smart-reports/public/plugin.ts",
+    "/build/osd/plugins/smart-reports/reports-core.ts"
+  ]
+}
