@@ -1,4 +1,4 @@
-import type { ReportTemplate, DataViewLike } from './types';
+import type { ReportTemplate, DataViewLike, VizSearchResult, TimeRange, TermFilter } from './types';
 
 export interface IPlatformAdapter {
   getTemplates(): Promise<ReportTemplate[]>;
@@ -6,5 +6,6 @@ export interface IPlatformAdapter {
   updateTemplate(id: string, attrs: Omit<ReportTemplate, 'id'>): Promise<ReportTemplate>;
   deleteTemplate(id: string): Promise<void>;
   resolveDataView(id: string): Promise<DataViewLike>;
-  renderVisualization(savedObjectId: string, container: HTMLElement): Promise<void>;
+  renderVisualization(savedObjectId: string, container: HTMLElement, timeRange: TimeRange, filters?: TermFilter[], showAllRows?: boolean): Promise<void>;
+  searchVisualizations(query: string): Promise<VizSearchResult[]>;
 }

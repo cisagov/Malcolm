@@ -4,8 +4,10 @@ export type {
   TextSection,
   VisualizationSection,
   FilterField,
+  TermFilter,
   DataViewLike,
   ExportRequest,
+  TimeRange,
 } from './types';
 export type { IPlatformAdapter } from './interface';
 export { validateTemplate } from './template/schema';

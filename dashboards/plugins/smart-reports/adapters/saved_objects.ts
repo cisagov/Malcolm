@@ -1,13 +1,21 @@
-import type { ReportTemplate } from '../reports-core';
+import type { ReportTemplate, VizSearchResult } from '../reports-core';
 
 const SAVED_OBJECT_TYPE = 'smart_report_template';
 
 interface SavedObjectsClient {
-  find(opts: { type: string; perPage: number }): Promise<{ savedObjects: Array<{ id: string; attributes: Record<string, unknown> }> }>;
+  find(opts: {
+    type: string;
+    perPage: number;
+    search?: string;
+    searchFields?: string[];
+  }): Promise<{ savedObjects: Array<{ id: string; attributes: Record<string, unknown> }> }>;
+  get(type: string, id: string): Promise<{ id: string; attributes: Record<string, unknown> }>;
   create(type: string, attributes: Record<string, unknown>): Promise<{ id: string; attributes: Record<string, unknown> }>;
   update(type: string, id: string, attributes: Record<string, unknown>): Promise<{ id: string; attributes: Record<string, unknown> }>;
   delete(type: string, id: string): Promise<void>;
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class OsdSavedObjectsAdapter {
   constructor(private readonly client: SavedObjectsClient) {}
@@ -30,5 +38,33 @@ export class OsdSavedObjectsAdapter {
 
   async deleteTemplate(id: string): Promise<void> {
     await this.client.delete(SAVED_OBJECT_TYPE, id);
+  }
+
+  async searchByType(
+    type: 'visualization' | 'lens' | 'map',
+    query: string
+  ): Promise<VizSearchResult[]> {
+    const q = query.trim();
+    // Direct UUID lookup — find() only searches titles, so a UUID query returns nothing
+    if (UUID_RE.test(q)) {
+      try {
+        const so = await this.client.get(type, q);
+        return [{ id: so.id, title: String((so.attributes as any).title ?? so.id), type }];
+      } catch {
+        // Not found under this type — fall through to empty results
+        return [];
+      }
+    }
+    const res = await this.client.find({
+      type,
+      perPage: 20,
+      search: q ? `${q}*` : undefined,
+      searchFields: ['title'],
+    });
+    return res.savedObjects.map((so) => ({
+      id: so.id,
+      title: String((so.attributes as any).title ?? so.id),
+      type,
+    }));
   }
 }
