@@ -130,13 +130,8 @@ services:
   dashboards:
     build:
       context: .
-<<<<<<< HEAD
-      dockerfile: Dockerfiles/dashboards.Dockerfile
-    image: ghcr.io/idaholab/malcolm/dashboards:26.06.1
-=======
       dockerfile: Dockerfiles/dashboards-plugins.Dockerfile
-    image: ghcr.io/idaholab/malcolm/dashboards:26.06.0
->>>>>>> c5a1d68d (init test plugin build direct to malcolm OSD)
+    image: ghcr.io/idaholab/malcolm/dashboards:26.06.1
     profiles: ["malcolm"]
     logging:
       driver: local
