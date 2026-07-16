@@ -18,13 +18,26 @@ export interface ReportTemplate {
   style?: ReportStyle;
 }
 
-export interface FilterField {
-  label: string;
-  field: string;
-  type: 'term' | 'range' | 'date_range';
+export type FilterField =
+  | { field: string; type: 'term'; value: string }
+  | { field: string; type: 'range'; min?: string; max?: string }
+  | { field: string; type: 'date_range'; from?: string; to?: string };
+
+export interface PageBreakSection {
+  type: 'pagebreak';
+  width?: SectionWidth;
+  style?: SectionStyle;
 }
 
-export type ReportSection = TextSection | VisualizationSection;
+export interface ImageSection {
+  type: 'image';
+  src: string;       // data URL (base64) — keeps the template fully self-contained/portable
+  alt?: string;
+  width?: SectionWidth;
+  style?: SectionStyle; // reuse bg/border only; font fields are meaningless here but harmless if unset
+}
+
+export type ReportSection = TextSection | VisualizationSection | PageBreakSection | ImageSection;
 
 export type SectionWidth = 'full' | 'half' | 'third';
 
@@ -47,13 +60,22 @@ export interface TextSection {
   style?: SectionStyle;
 }
 
+export type SectionFilter =
+  | { field: string; type: 'term'; value: string }
+  | { field: string; type: 'range'; min?: string; max?: string }
+  | { field: string; type: 'date_range'; from?: string; to?: string };
+
 export interface VisualizationSection {
   type: 'visualization';
   title: string;
   savedObjectId: string;
+  savedObjectTitle?: string;
   height: number;
   width?: SectionWidth;
   style?: SectionStyle;
+  filters?: SectionFilter[];
+  timeRange?: TimeRange;   // overrides the global report time range for just this visualization
+  collapsed?: boolean;
   // When true: attempt to remove UI pagination and expand the table to all fetched rows.
   // Effective for UI-paginated tables (params.perPage limit). Does NOT increase the
   // aggregation bucket size — for "Top N" tables you must edit the saved object's agg size.

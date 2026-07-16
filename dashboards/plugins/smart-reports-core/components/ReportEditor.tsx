@@ -19,10 +19,10 @@ import {
   EuiToolTip,
 } from '@elastic/eui';
 import type { IPlatformAdapter } from '../interface';
-import type { ReportTemplate, TermFilter, TimeRange } from '../types';
+import type { ReportTemplate, SectionFilter, TimeRange } from '../types';
 import { validateTemplate } from '../template/schema';
 import { ExportButton } from './ExportButton';
-import { TemplateBuilder } from './TemplateBuilder';
+import { TemplateBuilder, type TemplateBuilderHandle } from './TemplateBuilder';
 import { ReportCanvas } from './ReportCanvas';
 
 interface Props {
@@ -45,10 +45,30 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [splitPct, setSplitPct] = useState(40);
   const [timeRange, setTimeRange] = useState<TimeRange>({ from: 'now-24h', to: 'now' });
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const builderRef = useRef<TemplateBuilderHandle>(null);
+  const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement>(null);
+
+  const handleSectionClick = (idx: number) => {
+    setPendingFocusIndex(idx);
+    setViewMode('builder');
+  };
+  const handleSectionExpand = (idx: number) => {
+    requestAnimationFrame(() => {
+      const scrollContainer = previewScrollRef.current;
+      const canvasRoot = previewRef.current;
+      if (!scrollContainer || !canvasRoot) return;
+      const target = canvasRoot.querySelector(`[data-sr-section-index="${idx}"]`) as HTMLElement | null;
+      if (!target) return;
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const offset = targetRect.top - containerRect.top + scrollContainer.scrollTop - 24;
+      scrollContainer.scrollTo({ top: offset, behavior: 'smooth' });
+    });
+  };
 
   const handleDragStart = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -70,6 +90,14 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
   };
 
   useEffect(() => {
+  if (viewMode === 'builder' && pendingFocusIndex !== null) {
+      console.log('focus effect fired', pendingFocusIndex, 'ref exists?', !!builderRef.current);
+      builderRef.current?.focusSection(pendingFocusIndex);
+      setPendingFocusIndex(null);
+    }
+  }, [viewMode, pendingFocusIndex]);
+
+  useEffect(() => {
     adapter
       .getTemplates()
       .then((ts) => {
@@ -83,14 +111,6 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
     const t = templates.find((t) => t.id === selectedId) || null;
     setLiveTemplate(t);
     setSaveError(null);
-    // Sync filter input keys to match the new template's filterFields, preserving values
-    setFilterValues((prev) => {
-      const next: Record<string, string> = {};
-      for (const ff of t?.filterFields ?? []) {
-        next[ff.field] = prev[ff.field] ?? '';
-      }
-      return next;
-    });
   }, [selectedId, templates]);
 
   const handleNew = async () => {
@@ -173,9 +193,7 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
     }
   };
 
-  const activeFilters: TermFilter[] = (liveTemplate?.filterFields ?? [])
-    .filter((ff) => filterValues[ff.field]?.trim())
-    .map((ff) => ({ field: ff.field, value: filterValues[ff.field].trim() }));
+  const activeFilters: SectionFilter[] = liveTemplate?.filterFields ?? [];
 
   const selectOptions =
     templates.length === 0
@@ -183,12 +201,12 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
       : templates.map((t) => ({ value: t.id, text: t.title }));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '12px 16px', boxSizing: 'border-box' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, padding: '12px 16px', boxSizing: 'border-box' }}>
 
       {/* ── header row ── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
         <EuiTitle size="xs">
-          <h2 style={{ margin: 0, whiteSpace: 'nowrap' }}>Smart Reports</h2>
+          <h2 style={{ margin: 0, whiteSpace: 'nowrap' }}>Reports</h2>
         </EuiTitle>
         <EuiSelect
           options={selectOptions}
@@ -250,7 +268,7 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
           isLoading={uploading}
           onClick={() => fileInputRef.current && fileInputRef.current.click()}
         >
-          Upload JSON Template
+          Import Template
         </EuiButton>
         {selectedId && (
           <EuiButton
@@ -259,7 +277,7 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
             disabled={!liveTemplate}
             onClick={handleExportJson}
           >
-            Export JSON Template
+            Export Template
           </EuiButton>
         )}
         {selectedId && (
@@ -297,13 +315,15 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
           style={{ display: 'flex', flex: 1, minHeight: 0 }}
         >
           {/* left: builder */}
-          <div style={{ width: `${splitPct}%`, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ width: `${splitPct}%`, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <TemplateBuilder
+              ref={builderRef}
               template={liveTemplate}
               onChange={setLiveTemplate}
               adapter={adapter}
               viewMode={viewMode}
               onParseError={setParseError}
+              onSectionExpand={handleSectionExpand}
             />
           </div>
 
@@ -314,28 +334,12 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
           />
 
           {/* right: preview */}
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
+          <div ref={previewScrollRef} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
             <div style={{ padding: '4px 0 4px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 12, opacity: 0.6 }}>Preview</strong>
-              {liveTemplate && liveTemplate.filterFields.length > 0 && (
-                <>
-                  <span style={{ fontSize: 11, opacity: 0.45, marginLeft: 4 }}>filters:</span>
-                  {liveTemplate.filterFields.map((ff) => (
-                    <EuiFieldText
-                      key={ff.field}
-                      prepend={<span style={{ fontSize: 11 }}>{ff.label || ff.field}</span>}
-                      placeholder={ff.field}
-                      value={filterValues[ff.field] ?? ''}
-                      onChange={(e) => setFilterValues((prev) => ({ ...prev, [ff.field]: e.target.value }))}
-                      compressed
-                      style={{ maxWidth: 180 }}
-                    />
-                  ))}
-                </>
-              )}
             </div>
             {liveTemplate ? (
-              <ReportCanvas ref={previewRef} adapter={adapter} template={liveTemplate} timeRange={timeRange} filters={activeFilters} />
+              <ReportCanvas ref={previewRef} adapter={adapter} template={liveTemplate} timeRange={timeRange} filters={activeFilters} onSectionClick={handleSectionClick}/>
             ) : (
               <EuiText color="subdued" size="s">
                 <p>Select or upload a template to preview it.</p>

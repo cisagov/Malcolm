@@ -9,10 +9,11 @@ type Option = EuiComboBoxOptionOption<VizSearchResult>;
 interface Props {
   adapter: IPlatformAdapter;
   savedObjectId: string;
-  onChange: (id: string) => void;
+  savedObjectTitle?: string;
+  onChange: (id: string, title: string) => void;
 }
 
-export const VizPicker: React.FC<Props> = ({ adapter, savedObjectId, onChange }) => {
+export const VizPicker: React.FC<Props> = ({ adapter, savedObjectId, savedObjectTitle, onChange }) => {
   const [options, setOptions] = useState<Option[]>([]);
   const [searchValue, setSearchValue] = useState('');
   const [loading, setLoading] = useState(false);
@@ -58,13 +59,20 @@ export const VizPicker: React.FC<Props> = ({ adapter, savedObjectId, onChange })
     selectedOptions.length > 0
       ? selectedOptions
       : savedObjectId
-      ? [{ label: savedObjectId, value: { id: savedObjectId, title: savedObjectId, type: 'visualization' } }]
+      ? [{
+          label: savedObjectTitle || savedObjectId,
+          value: { id: savedObjectId, title: savedObjectTitle || savedObjectId, type: 'visualization' },
+        }]
       : [];
 
-  const handleChange = (selected: Option[]) => {
-    onChange(selected.length > 0 && selected[0].value ? selected[0].value.id : '');
-  };
 
+  const handleChange = (selected: Option[]) => {
+    if (selected.length > 0 && selected[0].value) {
+      onChange(selected[0].value.id, selected[0].value.title);
+    } else {
+      onChange('', '');
+    }
+  };
   return (
     <div>
       <EuiComboBox

@@ -1,10 +1,45 @@
-import type { ReportTemplate, ReportSection, FilterField, ReportStyle, SectionStyle, SectionWidth, BorderSides } from '../types';
+import type { ReportTemplate, ReportSection, FilterField, ReportStyle, SectionStyle, SectionWidth, BorderSides, SectionFilter, TimeRange } from '../types';
 
 const VALID_WIDTHS: SectionWidth[] = ['full', 'half', 'third'];
 function parseWidth(v: unknown): SectionWidth | undefined {
   return VALID_WIDTHS.includes(v as SectionWidth) ? (v as SectionWidth) : undefined;
 }
 
+function parseSectionFilters(sec: Record<string, unknown>): SectionFilter[] | undefined {
+  const raw = sec.filters;
+  if (!Array.isArray(raw)) return undefined;
+  const filters: SectionFilter[] = raw.map((f: unknown, i: number) => {
+    if (typeof f !== 'object' || f === null) throw new Error(`filters[${i}] must be an object`);
+    const rf = f as Record<string, unknown>;
+    if (typeof rf.field !== 'string' || !rf.field) throw new Error(`filters[${i}].field must be a non-empty string`);
+    const type = rf.type ?? 'term';
+    if (type === 'term') {
+      if (typeof rf.value !== 'string') throw new Error(`filters[${i}] (term) must have a "value" string`);
+      return { field: rf.field, type: 'term', value: rf.value };
+    }
+    if (type === 'range') {
+      return {
+        field: rf.field,
+        type: 'range',
+        min: typeof rf.min === 'string' ? rf.min : undefined,
+        max: typeof rf.max === 'string' ? rf.max : undefined,
+      };
+    }
+    if (type === 'date_range') {
+      return {
+        field: rf.field,
+        type: 'date_range',
+        from: typeof rf.from === 'string' ? rf.from : undefined,
+        to: typeof rf.to === 'string' ? rf.to : undefined,
+      };
+    }
+    throw new Error(`filters[${i}].type must be "term", "range", or "date_range"`);
+  });
+  return filters.length > 0 ? filters : undefined;
+}
+
+
+// individual vis filter
 function parseSectionStyle(sec: Record<string, unknown>): SectionStyle | undefined {
   const raw = sec.style;
   if (!raw || typeof raw !== 'object') return undefined;
@@ -19,6 +54,31 @@ function parseSectionStyle(sec: Record<string, unknown>): SectionStyle | undefin
   if (s.fontWeight === 'bold') style.fontWeight = 'bold';
   if (s.fontStyle === 'italic') style.fontStyle = 'italic';
   return Object.keys(style).length > 0 ? style : undefined;
+}
+// global filter
+function parseFilterField(raw: unknown, i: number): FilterField {
+  if (typeof raw !== 'object' || raw === null) throw new Error(`filterFields[${i}] must be an object`);
+  const f = raw as Record<string, unknown>;
+  if (typeof f.field !== 'string' || !f.field) throw new Error(`filterFields[${i}].field must be a non-empty string`);
+  const type = f.type ?? 'term';
+  if (type === 'term') {
+    return { field: f.field, type: 'term', value: typeof f.value === 'string' ? f.value : '' };
+  }
+  if (type === 'range') {
+    return { field: f.field, type: 'range', min: typeof f.min === 'string' ? f.min : undefined, max: typeof f.max === 'string' ? f.max : undefined };
+  }
+  if (type === 'date_range') {
+    return { field: f.field, type: 'date_range', from: typeof f.from === 'string' ? f.from : undefined, to: typeof f.to === 'string' ? f.to : undefined };
+  }
+  throw new Error(`filterFields[${i}].type must be "term", "range", or "date_range"`);
+}
+
+function parseTimeRange(sec: Record<string, unknown>): TimeRange | undefined {
+  const raw = sec.timeRange;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const tr = raw as Record<string, unknown>;
+  if (typeof tr.from !== 'string' || typeof tr.to !== 'string') return undefined;
+  return { from: tr.from, to: tr.to };
 }
 
 export function validateTemplate(raw: unknown): ReportTemplate {
@@ -47,17 +107,33 @@ export function validateTemplate(raw: unknown): ReportTemplate {
         type: 'visualization',
         title: String(sec.title ?? ''),
         savedObjectId: sec.savedObjectId,
+        savedObjectTitle: typeof sec.savedObjectTitle === 'string' ? sec.savedObjectTitle : undefined,
         height: typeof sec.height === 'number' ? sec.height : 300,
         width: parseWidth(sec.width),
         style: parseSectionStyle(sec),
+        filters: parseSectionFilters(sec),
+        timeRange: parseTimeRange(sec),
         showAllRows: sec.showAllRows === true ? true : undefined,
       };
     }
-    throw new Error(`sections[${i}].type must be "text" or "visualization"`);
+    if (sec.type === 'pagebreak') {
+      return { type: 'pagebreak' };
+    }
+    if (sec.type === 'image') {
+      if (typeof sec.src !== 'string' || !sec.src) throw new Error(`sections[${i}].src must be a non-empty string`);
+      return {
+        type: 'image',
+        src: sec.src,
+        alt: typeof sec.alt === 'string' ? sec.alt : undefined,
+        width: parseWidth(sec.width),
+        style: parseSectionStyle(sec),
+      };
+    }
+    throw new Error(`sections[${i}].type must be "text", "visualization", or "pagebreak"`);
   });
 
   const filterFields: FilterField[] = Array.isArray(t.filterFields)
-    ? (t.filterFields as FilterField[])
+    ? t.filterFields.map((f, i) => parseFilterField(f, i))
     : [];
 
   const rawStyle = t.style && typeof t.style === 'object' ? (t.style as Record<string, unknown>) : null;

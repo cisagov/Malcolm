@@ -1,4 +1,4 @@
-import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, TermFilter, TimeRange } from '../reports-core';
+import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, SectionFilter, TimeRange } from '../reports-core';
 import { OsdSavedObjectsAdapter } from './saved_objects';
 
 export class OsdPlatformAdapter implements IPlatformAdapter {
@@ -40,31 +40,58 @@ export class OsdPlatformAdapter implements IPlatformAdapter {
     const typesToTry = ['visualization', 'lens', 'map'] as const;
 
     // Convert TermFilter[] to OSD match_phrase filter objects
-    const osdFilters = filters.map((f) => ({
-      meta: {
-        alias: null,
-        negate: false,
-        disabled: false,
-        type: 'phrase' as const,
-        key: f.field,
-        params: { query: f.value },
-      },
-      query: {
-        match_phrase: { [f.field]: { query: f.value } },
-      },
-    }));
+    const osdFilters = filters
+      .filter((f) => !!f.field) // defensive: never send a filter with no field to OSD
+      .map((f) => {
+        if (f.type === 'term') {
+          return {
+            meta: {
+              alias: null,
+              negate: false,
+              disabled: false,
+              type: 'phrase' as const,
+              key: f.field,
+              params: { query: f.value },
+            },
+            query: { match_phrase: { [f.field]: { query: f.value } } },
+          };
+        }
+
+        // range and date_range share the same OSD filter shape — OpenSearch's
+        // range query accepts date-math strings (now-7d, now/d) identically to
+        // numeric bounds, so no separate handling is needed here.
+        const bounds =
+          f.type === 'range'
+            ? { ...(f.min ? { gte: f.min } : {}), ...(f.max ? { lte: f.max } : {}) }
+            : { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) };
+
+        return {
+          meta: {
+            alias: null,
+            negate: false,
+            disabled: false,
+            type: 'range' as const,
+            key: f.field,
+            params: bounds,
+          },
+          query: { range: { [f.field]: bounds } },
+        };
+      });
 
     for (const type of typesToTry) {
       const factory = this.embeddableStart?.getEmbeddableFactory(type);
       if (!factory) continue;
 
+      //diableTriggers - temporary workaround to ensure embeddable visualizations do not allow the user to select filters from there.
+      //currently, they are thrown into global filters that affect some other visualizations.
+      //TODO: Find a way to allow this but only add the filters to our individual filter area.
       const embeddable = await factory.createFromSavedObject(savedObjectId, {
         id: savedObjectId,
         timeRange,
         filters: osdFilters,
         query: { query: '', language: 'kuery' },
+        disableTriggers: true,
       });
-
       if ((embeddable as any).type === 'error' || (embeddable as any).error !== undefined) {
         continue;
       }
@@ -131,5 +158,18 @@ export class OsdPlatformAdapter implements IPlatformAdapter {
       types.map((type) => this.savedObjects.searchByType(type, query))
     );
     return batches.flat();
+  }
+
+  async getVisualizationFields(savedObjectId: string): Promise<DataViewLike['fields']> {
+    return this.savedObjects.getFieldsForVisualization(savedObjectId);
+  }
+
+  async getExistingFiltersForVisualization(savedObjectId: string): Promise<{
+    filters: Array<{ field: string; value: string }>;
+    query?: string;
+    isVega?: boolean;
+    hasVegaSignalFilter?: boolean;
+  }> {
+    return this.savedObjects.getExistingFiltersForVisualization(savedObjectId);
   }
 }

@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
+  EuiButtonEmpty,
   EuiButtonGroup,
   EuiButtonIcon,
   EuiBadge,
+  EuiCallOut,
   EuiColorPicker,
+  EuiComboBox,
   EuiFieldText,
   EuiFieldNumber,
   EuiFlexGroup,
@@ -16,9 +19,11 @@ import {
   EuiTextArea,
   EuiButton,
   EuiAccordion,
+  EuiSuperDatePicker
 } from '@elastic/eui';
 import type { IPlatformAdapter } from '../interface';
-import type { BorderSides, FilterField, ReportSection, ReportTemplate, ReportStyle, SectionStyle, SectionWidth } from '../types';
+import type { BorderSides, FilterField, ReportSection, ReportTemplate, ReportStyle, SectionFilter, SectionStyle, SectionWidth, DataViewLike
+ } from '../types';
 import { validateTemplate } from '../template/schema';
 import { VizPicker } from './VizPicker';
 
@@ -51,6 +56,53 @@ function widthForCount(n: number): SectionWidth | undefined {
   return undefined;
 }
 
+// Inserting a full-width section mid-list can strand a half/third-width
+// section that loses its row partner. Reset any now-solo half/third section
+// back to full width so it doesn't render with unexplained empty space.
+function rebalanceOrphans(sections: ReportSection[]): ReportSection[] {
+  const groups = computeRowGroups(sections);
+  const result = [...sections];
+  groups.forEach((group) => {
+    if (group.length === 1) {
+      const idx = group[0];
+      if (result[idx].width === 'half' || result[idx].width === 'third') {
+        result[idx] = { ...result[idx], width: undefined };
+      }
+    }
+  });
+  return result;
+}
+
+const MAX_IMAGE_DIMENSION = 1600;
+const MAX_SOURCE_FILE_BYTES = 15 * 1024 * 1024;
+
+function downscaleImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > MAX_SOURCE_FILE_BYTES) {
+      reject(new Error('Image is too large (max 15MB). Please use a smaller file.'));
+      return;
+    }
+    const img = new Image();
+    const reader = new FileReader();
+    reader.onload = () => {
+      img.onload = () => {
+        const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { reject(new Error('Canvas not supported')); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('Could not read image file'));
+      img.src = reader.result as string;
+    };
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
 // ── types ──────────────────────────────────────────────────────────────────────
 
 type DropInfo =
@@ -63,6 +115,7 @@ interface Props {
   adapter: IPlatformAdapter;
   viewMode: 'builder' | 'json';
   onParseError: (err: string | null) => void;
+  onSectionExpand?: (idx: number) => void;
 }
 
 // ── section style pickers ─────────────────────────────────────────────────────
@@ -80,9 +133,14 @@ const BORDER_SIDE_OPTIONS = [
 interface SectionStylePickersProps {
   style?: SectionStyle;
   onChange: (patch: Partial<SectionStyle>) => void;
+  bgPlaceholder?: string;
 }
 
-const SectionStylePickers: React.FC<SectionStylePickersProps> = ({ style, onChange }) => (
+export interface TemplateBuilderHandle {
+  focusSection: (index: number) => void;
+}
+
+const SectionStylePickers: React.FC<SectionStylePickersProps> = ({ style, onChange, bgPlaceholder }) => (
   <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
     <div style={{ display: 'flex', gap: 8 }}>
       <EuiFormRow label="Section bg" display="rowCompressed" style={{ flex: 1 }}>
@@ -90,6 +148,7 @@ const SectionStylePickers: React.FC<SectionStylePickersProps> = ({ style, onChan
           compressed
           format="hex"
           isClearable
+          placeholder={bgPlaceholder ?? 'Transparent'}
           color={style?.bg ?? ''}
           onChange={(text) => onChange({ bg: text || undefined })}
         />
@@ -190,6 +249,235 @@ const TextTypographyPickers: React.FC<TextTypographyPickersProps> = ({ style, on
   </div>
 );
 
+// ── filter pickers ───────────────────────────────────────────────────
+interface VizFiltersEditorProps {
+  adapter: IPlatformAdapter;
+  section: Extract<ReportSection, { type: 'visualization' }>;
+  sectionIdx: number;
+  updateSection: (idx: number, patch: Partial<ReportSection>) => void;
+}
+
+const VizFiltersEditor: React.FC<VizFiltersEditorProps> = ({ adapter, section, sectionIdx, updateSection }) => {
+  const [availableFields, setAvailableFields] = useState<DataViewLike['fields']>([]);
+  const [existingInfo, setExistingInfo] = useState<{
+      filters: Array<{ field: string; value: string }>;
+      query?: string;
+      isVega?: boolean;
+      hasVegaSignalFilter?: boolean;
+    }>({ filters: [] });
+  useEffect(() => {
+    if (!section.savedObjectId) {
+      setAvailableFields([]);
+      return;
+    }
+    let cancelled = false;
+    adapter.getVisualizationFields(section.savedObjectId)
+      .then((fields) => { if (!cancelled) setAvailableFields(fields); })
+      .catch(() => { if (!cancelled) setAvailableFields([]); }); // silent fallback to free text
+    return () => { cancelled = true; };
+  }, [section.savedObjectId]);
+
+  useEffect(() => {
+    if (!section.savedObjectId) {
+      setExistingInfo({ filters: [] });
+      return;
+    }
+    let cancelled = false;
+    adapter.getExistingFiltersForVisualization(section.savedObjectId)
+      .then((info) => { if (!cancelled) setExistingInfo(info); })
+      .catch(() => { if (!cancelled) setExistingInfo({ filters: [] }); }); // silent fallback — just don't show the hint
+    return () => { cancelled = true; };
+  }, [section.savedObjectId]);
+
+  return (
+    <EuiAccordion
+      id={`filters-viz-${sectionIdx}`}
+      buttonContent={<strong style={{ fontSize: 12 }}>Visualization Filters</strong>}
+    >
+      <div style={{ paddingTop: 8 }}>
+
+        {existingInfo.isVega && existingInfo.hasVegaSignalFilter && (
+          <EuiCallOut size="s" title="This Vega visualization injects a filter via a signal expression" color="warning" style={{ marginBottom: 8 }}>
+            <p>
+              This visualization uses <code>opensearchDashboardsAddFilter</code> (or similar) in its Vega spec,
+              which applies a filter directly at render time rather than storing it as a normal saved filter.
+              It can't be discovered or overridden here — check the visualization's own spec if you need to
+              adjust this behavior.
+            </p>
+          </EuiCallOut>
+        )}
+
+        {(existingInfo.filters.length > 0 || existingInfo.query) && (
+          <EuiCallOut size="s" title="This visualization already has its own base query/filter(s):" color="primary" style={{ marginBottom: 8 }}>
+            {existingInfo.query && (
+              <p style={{ fontFamily: 'monospace', fontSize: 11, whiteSpace: 'pre-wrap', marginBottom: 6 }}>
+                {existingInfo.query}
+              </p>
+            )}
+            {existingInfo.filters.length > 0 && (
+              <>
+                <ul style={{ marginBottom: 6 }}>
+                  {existingInfo.filters.map((f, i) => <li key={i}>{f.field} = {f.value}</li>)}
+                </ul>
+                <EuiButtonEmpty
+                  size="xs"
+                  onClick={() => {
+                    const next: SectionFilter[] = [
+                      ...(section.filters ?? []),
+                      ...existingInfo.filters.map((f) => ({ field: f.field, type: 'term' as const, value: f.value })),
+                    ];
+                    updateSection(sectionIdx, { filters: next });
+                  }}
+                >
+                  Add these filters as local overrides
+                </EuiButtonEmpty>
+              </>
+            )}
+          </EuiCallOut>
+        )}
+
+        <EuiFormRow label="Time range override" display="rowCompressed" helpText="Leave unset to use the report's global time range.">
+          {section.timeRange ? (
+            <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+              <EuiFlexItem>
+                <EuiSuperDatePicker
+                  start={section.timeRange.from}
+                  end={section.timeRange.to}
+                  onTimeChange={({ start, end }: { start: string; end: string }) =>
+                    updateSection(sectionIdx, { timeRange: { from: start, to: end } })
+                  }
+                  showUpdateButton={false}
+                  isAutoRefreshOnly={false}
+                  compressed
+                />
+              </EuiFlexItem>
+              <EuiFlexItem grow={false}>
+                <EuiButtonIcon
+                  iconType="cross"
+                  color="danger"
+                  aria-label="Clear time range override"
+                  onClick={() => updateSection(sectionIdx, { timeRange: undefined })}
+                />
+              </EuiFlexItem>
+            </EuiFlexGroup>
+          ) : (
+            <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+              <EuiFlexItem>
+                <EuiText size="xs" color="subdued">
+                  <p>Using the report's global time range.</p>
+                </EuiText>
+              </EuiFlexItem>
+              <EuiFlexItem grow={false}>
+                <EuiButtonEmpty
+                  size="xs"
+                  onClick={() => updateSection(sectionIdx, { timeRange: { from: 'now-24h', to: 'now' } })}
+                >
+                  Set override
+                </EuiButtonEmpty>
+              </EuiFlexItem>
+            </EuiFlexGroup>
+          )}
+        </EuiFormRow>
+        <EuiSpacer size="s" />
+
+        {(!section.filters || section.filters.length === 0) && (
+          <EuiText size="xs" color="subdued">
+            <p>No local filters. This visualization uses the global report filters. Adding a filter here on a field overrides the global filter for that same field.</p>
+          </EuiText>
+        )}
+
+        {section.filters?.map((f: SectionFilter, fIdx: number) => {
+          const updateFilter = (patch: Partial<SectionFilter>) => {
+            const next = [...(section.filters ?? [])];
+            next[fIdx] = { ...f, ...patch } as SectionFilter;
+            updateSection(sectionIdx, { filters: next });
+          };
+          const removeFilter = () => {
+            const next = (section.filters ?? []).filter((_, i) => i !== fIdx);
+            updateSection(sectionIdx, { filters: next });
+          };
+          return (
+            <EuiPanel key={fIdx} paddingSize="s" style={{ marginBottom: 6 }}>
+              <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+                <EuiFlexItem grow={2}>
+                  <EuiComboBox
+                    compressed
+                    singleSelection={{ asPlainText: true }}
+                    placeholder={availableFields.length > 0 ? 'Select field...' : 'field.path'}
+                    options={availableFields.map((fld) => ({ label: fld.name }))}
+                    selectedOptions={f.field ? [{ label: f.field }] : []}
+                    onChange={(sel) => updateFilter({ field: sel[0]?.label ?? '' })}
+                    onCreateOption={(value) => updateFilter({ field: value })}
+                  />
+                </EuiFlexItem>
+
+                {f.type === 'term' && (
+                  <EuiFlexItem grow={3}>
+                    <EuiFieldText compressed placeholder="value" value={f.value} onChange={(e) => updateFilter({ value: e.target.value })} />
+                  </EuiFlexItem>
+                )}
+                {f.type === 'range' && (
+                  <>
+                    <EuiFlexItem grow={2}>
+                      <EuiFieldText compressed placeholder="min" value={f.min ?? ''} onChange={(e) => updateFilter({ min: e.target.value })} />
+                    </EuiFlexItem>
+                    <EuiFlexItem grow={1}>
+                      <EuiFieldText compressed placeholder="max" value={f.max ?? ''} onChange={(e) => updateFilter({ max: e.target.value })} />
+                    </EuiFlexItem>
+                  </>
+                )}
+                {f.type === 'date_range' && (
+                  <>
+                    <EuiFlexItem grow={2}>
+                      <EuiFieldText compressed placeholder="from (now-7d, now/d, ISO date)" value={f.from ?? ''} onChange={(e) => updateFilter({ from: e.target.value })} />
+                    </EuiFlexItem>
+                    <EuiFlexItem grow={1}>
+                      <EuiFieldText compressed placeholder="to (now, ISO date)" value={f.to ?? ''} onChange={(e) => updateFilter({ to: e.target.value })} />
+                    </EuiFlexItem>
+                  </>
+                )}
+
+                <EuiFlexItem grow={false} style={{ width: 130 }}>
+                  <EuiSelect
+                    compressed
+                    options={[
+                      { value: 'term', text: 'term' },
+                      { value: 'range', text: 'range' },
+                      { value: 'date_range', text: 'date_range' },
+                    ]}
+                    value={f.type}
+                    onChange={(e) => {
+                      const type = e.target.value as SectionFilter['type'];
+                      if (type === 'term') updateFilter({ field: f.field, type, value: '' });
+                      else if (type === 'range') updateFilter({ field: f.field, type, min: '', max: '' });
+                      else updateFilter({ field: f.field, type, from: '', to: '' });
+                    }}
+                  />
+                </EuiFlexItem>
+                <EuiFlexItem grow={false}>
+                  <EuiButtonIcon iconType="cross" color="danger" aria-label="Remove filter" onClick={removeFilter} />
+                </EuiFlexItem>
+              </EuiFlexGroup>
+            </EuiPanel>
+          );
+        })}
+
+        <EuiButton
+          size="s"
+          iconType="plus"
+          fullWidth
+          onClick={() => {
+            const next: SectionFilter[] = [...(section.filters ?? []), { field: '', type: 'term', value: '' }];
+            updateSection(sectionIdx, { filters: next });
+          }}
+        >
+          Add Filter
+        </EuiButton>
+      </div>
+    </EuiAccordion>
+  );
+};
+
 // ── insert zone ────────────────────────────────────────────────────────────────
 
 interface InsertZoneProps {
@@ -219,20 +507,43 @@ const InsertZone: React.FC<InsertZoneProps> = ({ active, onDragOver, onDragLeave
 
 // ── component ──────────────────────────────────────────────────────────────────
 
-export const TemplateBuilder: React.FC<Props> = ({
+export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
   template,
   onChange,
   adapter,
   viewMode,
   onParseError,
-}) => {
+  onSectionExpand,
+}, ref) => {
   const [draftJson, setDraftJson] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set());
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropInfo, setDropInfo] = useState<DropInfo | null>(null);
   const prevViewModeRef = useRef(viewMode);
+  const builderScrollRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
+  // Finds the index of the first section whose bottom edge is still below the
+  // sticky toolbar — i.e. the section currently in view (or about to scroll
+  // into view). New sections get inserted right before it, so "Add" acts on
+  // wherever you're currently looking rather than always appending at the end.
+  function getInsertionIndex(): number {
+    const container = builderScrollRef.current;
+    if (!container || !template) return template?.sections.length ?? 0;
+    const containerTop = container.getBoundingClientRect().top;
+    const STICKY_TOOLBAR_HEIGHT = 95; // clears the sticky Sections toolbar
+    for (let i = 0; i < template.sections.length; i++) {
+      const el = sectionRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > containerTop + STICKY_TOOLBAR_HEIGHT) {
+        return i;
+      }
+    }
+    return template.sections.length; // nothing in view below the fold — append at end
+  }
+  
   useEffect(() => {
     setDraftJson(template ? JSON.stringify(template, null, 2) : '');
     setParseError(null);
@@ -257,6 +568,31 @@ export const TemplateBuilder: React.FC<Props> = ({
     onParseError(parseError);
   }, [parseError]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useImperativeHandle(ref, () => ({
+    focusSection(idx: number) {
+      setExpandedSet((prev) => {
+        const next = new Set(prev);
+        next.add(idx);
+        return next;
+      });
+      requestAnimationFrame(() => {
+        const container = builderScrollRef.current;
+        const target = sectionRefs.current[idx];
+        console.log('focusSection', { idx, container: !!container, target: !!target });
+        if (!container || !target) return;
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const offset = targetRect.top - containerRect.top + container.scrollTop - 24; // small top padding
+        console.log('computed offset', offset);
+        console.log('scroll dims', {
+          scrollHeight: container.scrollHeight,
+          clientHeight: container.clientHeight,
+          canScroll: container.scrollHeight > container.clientHeight,
+        });
+        container.scrollTo({ top: offset, behavior: 'smooth' });
+      });
+    },
+  }));
   // ── json mode ────────────────────────────────────────────────────────────────
 
   const handleJsonChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -309,21 +645,39 @@ export const TemplateBuilder: React.FC<Props> = ({
     });
   };
 
+  const addImageSection = () => {
+    if (!template) return;
+    const idx = getInsertionIndex();
+    const sections = [...template.sections];
+    sections.splice(idx, 0, { type: 'image' as const, src: '' });
+    onChange({ ...template, sections: rebalanceOrphans(sections) });
+    setExpandedSet(new Set([idx]));
+  };
+
   const addTextSection = () => {
     if (!template) return;
-    const sections = [...template.sections, { type: 'text' as const, content: '' }];
-    onChange({ ...template, sections });
-    setExpandedSet(new Set([sections.length - 1]));
+    const idx = getInsertionIndex();
+    const sections = [...template.sections];
+    sections.splice(idx, 0, { type: 'text' as const, content: '' });
+    onChange({ ...template, sections: rebalanceOrphans(sections) });
+    setExpandedSet(new Set([idx]));
   };
 
   const addVizSection = () => {
     if (!template) return;
-    const sections = [
-      ...template.sections,
-      { type: 'visualization' as const, title: '', savedObjectId: '', height: 300 },
-    ];
-    onChange({ ...template, sections });
-    setExpandedSet(new Set([sections.length - 1]));
+    const idx = getInsertionIndex();
+    const sections = [...template.sections];
+    sections.splice(idx, 0, { type: 'visualization' as const, title: '', savedObjectId: '', height: 300 });
+    onChange({ ...template, sections: rebalanceOrphans(sections) });
+    setExpandedSet(new Set([idx]));
+  };
+
+  const addPageBreakSection = () => {
+    if (!template) return;
+    const idx = getInsertionIndex();
+    const sections = [...template.sections];
+    sections.splice(idx, 0, { type: 'pagebreak' as const });
+    onChange({ ...template, sections: rebalanceOrphans(sections) });
   };
 
   const deleteSection = (idx: number) => {
@@ -343,6 +697,24 @@ export const TemplateBuilder: React.FC<Props> = ({
       prev.forEach((i) => { if (i !== idx) next.add(i > idx ? i - 1 : i); });
       return next;
     });
+  };
+
+  const duplicateSection = (idx: number) => {
+    if (!template) return;
+    const original = template.sections[idx];
+    // Deep clone via JSON round-trip — safe here since ReportSection is plain
+    // data (no functions/dates), same assumption the JSON view already relies on.
+    const clone: ReportSection = JSON.parse(JSON.stringify(original));
+    const sections = [...template.sections];
+    sections.splice(idx + 1, 0, clone);
+
+    // Duplicating into an existing row would silently exceed the 3-per-row cap,
+    // so the clone always starts a fresh full-width row rather than trying to
+    // squeeze into whatever group the original was in.
+    clone.width = undefined;
+
+    onChange({ ...template, sections });
+    setExpandedSet(new Set([idx + 1]));
   };
 
   const moveSection = (idx: number, dir: -1 | 1) => {
@@ -368,6 +740,13 @@ export const TemplateBuilder: React.FC<Props> = ({
   const handleSnapDrop = (targetSectionIdx: number) => {
     if (dragIdx === null || !template) { setDragIdx(null); setDropInfo(null); return; }
     if (dragIdx === targetSectionIdx) { setDragIdx(null); setDropInfo(null); return; }
+
+    // don't allow pagebreak row to merge with others
+    const draggedSection = template.sections[dragIdx];
+    const targetSection = template.sections[targetSectionIdx];
+    if (draggedSection.type === 'pagebreak' || targetSection.type === 'pagebreak') {
+      setDragIdx(null); setDropInfo(null); return;
+    }
 
     const sections = [...template.sections];
     const groups = computeRowGroups(sections);
@@ -436,13 +815,13 @@ export const TemplateBuilder: React.FC<Props> = ({
 
   const addFilterField = () => {
     if (!template) return;
-    update({ filterFields: [...template.filterFields, { label: '', field: '', type: 'term' }] });
+    update({ filterFields: [...template.filterFields, { field: '', type: 'term', value: '' }] });
   };
 
   const updateFilterField = (idx: number, patch: Partial<FilterField>) => {
     if (!template) return;
     update({
-      filterFields: template.filterFields.map((f, i) => (i === idx ? { ...f, ...patch } : f)),
+      filterFields: template.filterFields.map((f, i) => (i === idx ? ({ ...f, ...patch } as FilterField) : f)),
     });
   };
 
@@ -458,10 +837,15 @@ export const TemplateBuilder: React.FC<Props> = ({
 
   // ── helpers ───────────────────────────────────────────────────────────────────
 
-  const sectionPreview = (s: ReportSection) =>
+  const sectionPreview = (s: ReportSection) =>      // ← replace this whole assignment
     s.type === 'text'
       ? s.content.slice(0, 60).replace(/\n/g, ' ') || '(empty)'
-      : s.title || s.savedObjectId || '(no visualization selected)';
+      : s.type === 'pagebreak'
+      ? 'Page break'
+      : s.type === 'image'
+      ? s.alt || (s.src ? 'Image' : '(no image selected)')
+      : s.title || s.savedObjectTitle || s.savedObjectId || '(no visualization selected)';
+
 
   const isDraggingAny = dragIdx !== null;
 
@@ -528,7 +912,7 @@ export const TemplateBuilder: React.FC<Props> = ({
   const rowGroups = computeRowGroups(template.sections);
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto' }}>
+    <div ref={builderScrollRef} style={{ height: '100%', overflowY: 'auto' }}>
       <EuiFormRow label="Title" display="rowCompressed">
         <EuiFieldText
           compressed
@@ -536,9 +920,12 @@ export const TemplateBuilder: React.FC<Props> = ({
           onChange={(e) => update({ title: e.target.value })}
         />
       </EuiFormRow>
-      <EuiFormRow label="Description" display="rowCompressed">
-        <EuiFieldText
+      <EuiFormRow label="Description" display="rowCompressed" style={{ maxWidth: 'none' }}>
+        <EuiTextArea
           compressed
+          resize="both"
+          rows={2}
+          style={{ maxWidth: 800 }}
           value={template.description ?? ''}
           onChange={(e) => update({ description: e.target.value || undefined })}
           placeholder="Optional"
@@ -548,9 +935,25 @@ export const TemplateBuilder: React.FC<Props> = ({
       <EuiSpacer size="m" />
 
       {/* ── sections ── */}
-      <EuiFlexGroup alignItems="center" gutterSize="s" style={{ marginBottom: 6 }}>
+      <EuiFlexGroup
+        alignItems="center"
+        gutterSize="s"
+        style={{
+          marginBottom: 6,
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+          background: 'var(--euiColorEmptyShade, #1a1b1f)',
+          padding: '8px 4px',
+        }}
+      >
         <EuiFlexItem>
           <strong style={{ fontSize: 13 }}>Sections</strong>
+        </EuiFlexItem>
+        <EuiFlexItem grow={false}>
+          <EuiButton size="s" iconType="image" onClick={addImageSection}>
+            Image
+          </EuiButton>
         </EuiFlexItem>
         <EuiFlexItem grow={false}>
           <EuiButton size="s" iconType="plus" onClick={addTextSection}>
@@ -562,7 +965,12 @@ export const TemplateBuilder: React.FC<Props> = ({
             Visualization
           </EuiButton>
         </EuiFlexItem>
-        {vizSections.length > 0 && (
+        <EuiFlexItem grow={false}>
+          <EuiButton size="s" iconType="editorHorizontalRule" onClick={addPageBreakSection}>
+            Page Break
+          </EuiButton>
+        </EuiFlexItem>
+      {/* {vizSections.length > 0 && (
           <EuiFlexItem grow={false}>
             <EuiButton
               size="s"
@@ -573,7 +981,7 @@ export const TemplateBuilder: React.FC<Props> = ({
               {allVizShowAllRows ? 'Paginate all' : 'Expand all rows'}
             </EuiButton>
           </EuiFlexItem>
-        )}
+        )} */}
       </EuiFlexGroup>
 
       {template.sections.length === 0 && (
@@ -618,6 +1026,9 @@ export const TemplateBuilder: React.FC<Props> = ({
                       else group.forEach((i) => next.add(i));
                       return next;
                     });
+                    if (!allExpanded) {
+                      onSectionExpand?.(sectionIdx);
+                    }
                   };
                   const isSnapTarget =
                     dropInfo?.type === 'snap' && dropInfo.sectionIdx === sectionIdx;
@@ -626,20 +1037,17 @@ export const TemplateBuilder: React.FC<Props> = ({
                   return (
                     <div
                       key={sectionIdx}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.effectAllowed = 'move';
-                        setDragIdx(sectionIdx);
-                      }}
+                      ref={(el) => { sectionRefs.current[sectionIdx] = el; }}
                       onDragOver={(e) => {
                         e.preventDefault();
                         if (dragIdx === null || dragIdx === sectionIdx) return;
-                        // Only show snap target if the row isn't full (or dragged is already in this row)
+                        const draggedSection = template.sections[dragIdx];
+                        if (draggedSection.type === 'pagebreak' || section.type === 'pagebreak') return; // no snapping page breaks into rows
                         const groups = computeRowGroups(template.sections);
                         const dragGrp = groups.find((g) => g.includes(dragIdx));
                         const targetGrp = groups.find((g) => g.includes(sectionIdx));
                         const sameRow = dragGrp === targetGrp;
-                        if (!sameRow && rowFull) return; // row full, can't snap
+                        if (!sameRow && rowFull) return;
                         if (!sameRow) {
                           setDropInfo({ type: 'snap', sectionIdx });
                         }
@@ -683,6 +1091,11 @@ export const TemplateBuilder: React.FC<Props> = ({
                           {/* Drag handle */}
                           <EuiFlexItem
                             grow={false}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              setDragIdx(sectionIdx);
+                            }}
                             style={{
                               cursor: 'grab',
                               color: 'rgba(255,255,255,0.25)',
@@ -699,8 +1112,8 @@ export const TemplateBuilder: React.FC<Props> = ({
                             onClick={handleToggle}
                             style={{ cursor: 'pointer' }}
                           >
-                            <EuiBadge color={section.type === 'text' ? 'hollow' : 'primary'}>
-                              {section.type === 'text' ? 'TEXT' : 'VIZ'}
+                            <EuiBadge color={section.type === 'text' ? 'hollow' : section.type === 'pagebreak' || section.type === 'image' ? 'default' : 'primary'}>
+                              {section.type === 'text' ? 'TEXT' : section.type === 'pagebreak' ? 'BREAK' : section.type === 'image' ? 'IMG' : 'VIZ'}
                             </EuiBadge>
                           </EuiFlexItem>
                           {/* Only show preview text when not in a multi-column group (too narrow) */}
@@ -734,6 +1147,14 @@ export const TemplateBuilder: React.FC<Props> = ({
                             </EuiFlexItem>
                           )}
                           <EuiFlexItem grow={false}>
+                          <EuiButtonIcon
+                            iconType="copy"
+                            aria-label="Duplicate section"
+                            size="s"
+                            onClick={() => duplicateSection(sectionIdx)}
+                          />
+                        </EuiFlexItem>
+                          <EuiFlexItem grow={false}>
                             <EuiButtonIcon
                               iconType="cross"
                               aria-label="Delete section"
@@ -760,15 +1181,64 @@ export const TemplateBuilder: React.FC<Props> = ({
                                     }
                                   />
                                 </EuiFormRow>
-                                <TextTypographyPickers
-                                  style={section.style}
-                                  onChange={(p) => updateSectionStyle(sectionIdx, p)}
-                                />
-                                <SectionStylePickers
-                                  style={section.style}
-                                  onChange={(p) => updateSectionStyle(sectionIdx, p)}
-                                />
+                                <EuiAccordion
+                                  id={`style-text-${sectionIdx}`}
+                                  buttonContent={<strong style={{ fontSize: 12 }}>Section Style</strong>}
+                                >
+                                  <div style={{ paddingTop: 8 }}>
+                                    <TextTypographyPickers
+                                      style={section.style}
+                                      onChange={(p) => updateSectionStyle(sectionIdx, p)}
+                                    />
+                                    <SectionStylePickers
+                                      style={section.style}
+                                      onChange={(p) => updateSectionStyle(sectionIdx, p)}
+                                    />
+                                  </div>
+                                </EuiAccordion>
                               </>
+                            ) : section.type === 'image' ? (
+                                <>
+                                  <EuiFormRow label="Image" display="rowCompressed">
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        downscaleImage(file)
+                                          .then((dataUrl) => updateSection(sectionIdx, { src: dataUrl }))
+                                          .catch((err) => alert(err.message)); // TODO: Wire appropriate error.
+                                      }}
+                                    />
+                                  </EuiFormRow>
+                                  {section.src && (
+                                    <img src={section.src} alt="" style={{ maxWidth: '100%', maxHeight: 160, display: 'block', marginBottom: 8, borderRadius: 4 }} />
+                                  )}
+                                  <EuiFormRow label="Alt text" display="rowCompressed" helpText="Optional description, shown if the image fails to load.">
+                                    <EuiFieldText
+                                      compressed
+                                      fullWidth
+                                      value={section.alt ?? ''}
+                                      onChange={(e) => updateSection(sectionIdx, { alt: e.target.value || undefined })}
+                                    />
+                                  </EuiFormRow>
+                                  <EuiAccordion
+                                    id={`style-image-${sectionIdx}`}
+                                    buttonContent={<strong style={{ fontSize: 12 }}>Section Style</strong>}
+                                  >
+                                    <div style={{ paddingTop: 8 }}>
+                                      <SectionStylePickers
+                                        style={section.style}
+                                        onChange={(p) => updateSectionStyle(sectionIdx, p)}
+                                      />
+                                    </div>
+                                  </EuiAccordion>
+                                </>
+                            ) : section.type === 'pagebreak' ? (
+                              <EuiText size="xs" color="subdued">
+                                <p>Inserts a page break when exporting to PDF. No further settings.</p>
+                              </EuiText>
                             ) : (
                               <>
                                 <EuiFormRow label="Title" display="rowCompressed">
@@ -785,44 +1255,59 @@ export const TemplateBuilder: React.FC<Props> = ({
                                   <VizPicker
                                     adapter={adapter}
                                     savedObjectId={section.savedObjectId}
-                                    onChange={(id) =>
-                                      updateSection(sectionIdx, { savedObjectId: id })
+                                    savedObjectTitle={section.savedObjectTitle}
+                                    onChange={(id, title) =>
+                                      updateSection(sectionIdx, { savedObjectId: id, savedObjectTitle: title })
                                     }
                                   />
                                 </EuiFormRow>
-                                <EuiFormRow label="Height (px)" display="rowCompressed">
-                                  <EuiFieldNumber
-                                    compressed
-                                    value={section.height}
-                                    onChange={(e) =>
-                                      updateSection(sectionIdx, {
-                                        height: parseInt(e.target.value, 10) || 300,
-                                      })
-                                    }
-                                    min={100}
-                                    max={1200}
-                                    step={50}
-                                  />
-                                </EuiFormRow>
-                                <EuiFormRow
-                                  display="rowCompressed"
-                                  helpText="Removes UI pagination so all fetched rows display. Does not increase the aggregation size — edit the saved object to raise a 'Top N' limit."
-                                >
-                                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={!!section.showAllRows}
-                                      onChange={(e) =>
-                                        updateSection(sectionIdx, { showAllRows: e.target.checked || undefined } as any)
-                                      }
-                                    />
-                                    Show all rows (no pagination)
-                                  </label>
-                                </EuiFormRow>
-                                <SectionStylePickers
-                                  style={section.style}
-                                  onChange={(p) => updateSectionStyle(sectionIdx, p)}
+                                <VizFiltersEditor
+                                  adapter={adapter}
+                                  section={section}
+                                  sectionIdx={sectionIdx}
+                                  updateSection={updateSection}
                                 />
+                                <EuiAccordion
+                                  id={`style-viz-${sectionIdx}`}
+                                  buttonContent={<strong style={{ fontSize: 12 }}>Section Style</strong>}
+                                >
+                                  <div style={{ paddingTop: 8 }}>
+                                    <EuiFormRow label="Height (px)" display="rowCompressed">
+                                      <EuiFieldNumber
+                                        compressed
+                                        value={section.height}
+                                        onChange={(e) =>
+                                          updateSection(sectionIdx, {
+                                            height: parseInt(e.target.value, 10) || 300,
+                                          })
+                                        }
+                                        min={100}
+                                        max={1200}
+                                        step={50}
+                                      />
+                                    </EuiFormRow>
+                                    <EuiFormRow
+                                      display="rowCompressed"
+                                      helpText="Removes UI pagination so all fetched rows display. Does not increase the aggregation size — edit the saved object to raise a 'Top N' limit."
+                                    >
+                                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={!!section.showAllRows}
+                                          onChange={(e) =>
+                                            updateSection(sectionIdx, { showAllRows: e.target.checked || undefined } as any)
+                                          }
+                                        />
+                                        Show all rows (no pagination)
+                                      </label>
+                                    </EuiFormRow>
+                                    <SectionStylePickers
+                                      style={section.style}
+                                      onChange={(p) => updateSectionStyle(sectionIdx, p)}
+                                      bgPlaceholder="#1a1b1f (default for visualizations)"
+                                    />
+                                  </div>
+                                </EuiAccordion>
                               </>
                             )}
                           </div>
@@ -853,66 +1338,96 @@ export const TemplateBuilder: React.FC<Props> = ({
 
       <EuiSpacer size="m" />
 
-      {/* ── filter fields ── */}
-      <EuiFlexGroup alignItems="center" gutterSize="s" style={{ marginBottom: 6 }}>
-        <EuiFlexItem>
-          <strong style={{ fontSize: 13 }}>Filter Fields</strong>
-        </EuiFlexItem>
-        <EuiFlexItem grow={false}>
+      {/* ── global filter fields ── */}
+      <EuiAccordion
+        id="report-filter-fields"
+        buttonContent={<strong style={{ fontSize: 13 }}>Filter Fields</strong>}
+        extraAction={
           <EuiButton size="s" iconType="plus" onClick={addFilterField}>
             Add filter
           </EuiButton>
-        </EuiFlexItem>
-      </EuiFlexGroup>
+        }
+      >
+        <div style={{ paddingTop: 8 }}>
+          {template.filterFields.length === 0 && (
+            <EuiText color="subdued" size="s">
+              <p>No filter fields. Add one to let users scope the report at view time.</p>
+            </EuiText>
+          )}
 
-      {template.filterFields.length === 0 && (
-        <EuiText color="subdued" size="s">
-          <p>No filter fields. Add one to let users scope the report at view time.</p>
-        </EuiText>
-      )}
+          {template.filterFields.map((ff, idx) => (
+            <EuiPanel key={idx} paddingSize="s" style={{ marginBottom: 6 }}>
+              <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+                <EuiFlexItem grow={3}>
+                  <EuiFieldText
+                    compressed
+                    placeholder="field.path.keyword"
+                    value={ff.field}
+                    onChange={(e) => updateFilterField(idx, { field: e.target.value })}
+                  />
+                </EuiFlexItem>
 
-      {template.filterFields.map((ff, idx) => (
-        <EuiFlexGroup key={idx} alignItems="center" gutterSize="s" style={{ marginBottom: 4 }}>
-          <EuiFlexItem>
-            <EuiFieldText
-              compressed
-              placeholder="Label"
-              value={ff.label}
-              onChange={(e) => updateFilterField(idx, { label: e.target.value })}
-            />
-          </EuiFlexItem>
-          <EuiFlexItem grow={2}>
-            <EuiFieldText
-              compressed
-              placeholder="field.path.keyword"
-              value={ff.field}
-              onChange={(e) => updateFilterField(idx, { field: e.target.value })}
-            />
-          </EuiFlexItem>
-          <EuiFlexItem grow={false}>
-            <EuiSelect
-              compressed
-              options={[
-                { value: 'term', text: 'term' },
-                { value: 'range', text: 'range' },
-                { value: 'date_range', text: 'date_range' },
-              ]}
-              value={ff.type}
-              onChange={(e) =>
-                updateFilterField(idx, { type: e.target.value as FilterField['type'] })
-              }
-            />
-          </EuiFlexItem>
-          <EuiFlexItem grow={false}>
-            <EuiButtonIcon
-              iconType="cross"
-              aria-label="Remove filter"
-              color="danger"
-              onClick={() => deleteFilterField(idx)}
-            />
-          </EuiFlexItem>
-        </EuiFlexGroup>
-      ))}
+                {ff.type === 'term' && (
+                  <EuiFlexItem grow={3}>
+                    <EuiFieldText
+                      compressed
+                      placeholder="value"
+                      value={ff.value}
+                      onChange={(e) => updateFilterField(idx, { value: e.target.value })}
+                    />
+                  </EuiFlexItem>
+                )}
+                {ff.type === 'range' && (
+                  <>
+                    <EuiFlexItem grow={2}>
+                      <EuiFieldText compressed placeholder="min" value={ff.min ?? ''} onChange={(e) => updateFilterField(idx, { min: e.target.value })} />
+                    </EuiFlexItem>
+                    <EuiFlexItem grow={1}>
+                      <EuiFieldText compressed placeholder="max" value={ff.max ?? ''} onChange={(e) => updateFilterField(idx, { max: e.target.value })} />
+                    </EuiFlexItem>
+                  </>
+                )}
+                {ff.type === 'date_range' && (
+                  <>
+                    <EuiFlexItem grow={2}>
+                      <EuiFieldText compressed placeholder="from (now-7d, ISO date)" value={ff.from ?? ''} onChange={(e) => updateFilterField(idx, { from: e.target.value })} />
+                    </EuiFlexItem>
+                    <EuiFlexItem grow={1}>
+                      <EuiFieldText compressed placeholder="to (now, ISO date)" value={ff.to ?? ''} onChange={(e) => updateFilterField(idx, { to: e.target.value })} />
+                    </EuiFlexItem>
+                  </>
+                )}
+
+                <EuiFlexItem grow={false} style={{ width: 130 }}>
+                  <EuiSelect
+                    compressed
+                    options={[
+                      { value: 'term', text: 'term' },
+                      { value: 'range', text: 'range' },
+                      { value: 'date_range', text: 'date_range' },
+                    ]}
+                    value={ff.type}
+                    onChange={(e) => {
+                      const type = e.target.value as FilterField['type'];
+                      if (type === 'term') updateFilterField(idx, { field: ff.field, type, value: '' });
+                      else if (type === 'range') updateFilterField(idx, { field: ff.field, type, min: '', max: '' });
+                      else updateFilterField(idx, { field: ff.field, type, from: '', to: '' });
+                    }}
+                  />
+                </EuiFlexItem>
+                <EuiFlexItem grow={false}>
+                  <EuiButtonIcon
+                    iconType="cross"
+                    aria-label="Remove filter"
+                    color="danger"
+                    onClick={() => deleteFilterField(idx)}
+                  />
+                </EuiFlexItem>
+              </EuiFlexGroup>
+            </EuiPanel>
+          ))}
+        </div>
+      </EuiAccordion>
 
       <EuiSpacer size="m" />
 
@@ -968,4 +1483,5 @@ export const TemplateBuilder: React.FC<Props> = ({
       <EuiSpacer size="l" />
     </div>
   );
-};
+});
+TemplateBuilder.displayName = 'TemplateBuilder';

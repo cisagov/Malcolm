@@ -5,7 +5,7 @@ export class SmartReportsPlugin implements Plugin {
   setup(core: CoreSetup) {
     core.application.register({
       id: 'smartReports',
-      title: 'Smart Reports',
+      title: 'Reports',
       async mount(params) {
         const { renderApp } = await import('./application');
         const [coreStart, pluginsStart] = await core.getStartServices();

@@ -1,4 +1,4 @@
-import type { ReportTemplate, DataViewLike, VizSearchResult, TimeRange, TermFilter } from './types';
+import type { ReportTemplate, DataViewLike, VizSearchResult, TimeRange, SectionFilter } from './types';
 
 export interface IPlatformAdapter {
   getTemplates(): Promise<ReportTemplate[]>;
@@ -6,6 +6,13 @@ export interface IPlatformAdapter {
   updateTemplate(id: string, attrs: Omit<ReportTemplate, 'id'>): Promise<ReportTemplate>;
   deleteTemplate(id: string): Promise<void>;
   resolveDataView(id: string): Promise<DataViewLike>;
-  renderVisualization(savedObjectId: string, container: HTMLElement, timeRange: TimeRange, filters?: TermFilter[], showAllRows?: boolean): Promise<void>;
+  renderVisualization(savedObjectId: string, container: HTMLElement, timeRange: TimeRange, filters?: SectionFilter[], showAllRows?: boolean): Promise<void>;
   searchVisualizations(query: string): Promise<VizSearchResult[]>;
+  getVisualizationFields(savedObjectId: string): Promise<DataViewLike['fields']>;
+  getExistingFiltersForVisualization(savedObjectId: string): Promise<{
+    filters: Array<{ field: string; value: string }>;
+    query?: string;
+    isVega?: boolean;
+    hasVegaSignalFilter?: boolean;
+  }>;
 }
