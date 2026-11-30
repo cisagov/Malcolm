@@ -101,8 +101,8 @@ def _extract_lzip(archive, dest):
             if proc.wait() != 0:
                 raise subprocess.CalledProcessError(proc.returncode, 'lzip')
         except BaseException:
-            if proc.poll() is None:
-                proc.kill()
+            # kill() is a no-op if the child has already exited and been reaped
+            proc.kill()
             raise
 
 

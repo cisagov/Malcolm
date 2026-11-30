@@ -202,6 +202,7 @@ def control_module(monkeypatch, tmp_path):
     return control
 
 
+<<<<<<< HEAD
 @pytest.mark.parametrize('kubernetes', [False, True])
 def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path, kubernetes):
     control = control_module
@@ -222,10 +223,22 @@ def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path
             return 0, ['CREATE TABLE example (id integer);']
 
         monkeypatch.setattr(control, 'run_process', run_process)
+=======
+def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path):
+    control = control_module
+    recorded = []
+
+    def run_process(cmd, **kwargs):
+        recorded.append(cmd)
+        return 0, ['CREATE TABLE example (id integer);']
+
+    monkeypatch.setattr(control, 'run_process', run_process)
+>>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
     filename = str(tmp_path / 'requested-name.gz')
     backup, media = control.netboxBackup(filename)
     assert backup == filename
     assert 'CREATE TABLE' in gzip.open(backup, 'rt').read()
+<<<<<<< HEAD
     if kubernetes:
         assert recorded[0]['service'] == 'netbox'
         assert recorded[0]['container'] == 'netbox-container'
@@ -234,11 +247,18 @@ def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path
     else:
         assert recorded[0][-2:] == ['netbox', '/usr/local/bin/netbox-backup.sh']
         assert Path(media).is_file()
+=======
+    assert recorded[0][-2:] == ['netbox', '/usr/local/bin/netbox-backup.sh']
+    assert Path(media).is_file()
+>>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
 
 
 def test_control_backup_rejects_failed_dump(control_module, monkeypatch, tmp_path):
     control = control_module
+<<<<<<< HEAD
     monkeypatch.setattr(control, 'orchMode', control.OrchestrationFramework.DOCKER_COMPOSE)
+=======
+>>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
     monkeypatch.setattr(control, 'run_process', lambda *a, **k: (1, ['partial output']))
     filename = str(tmp_path / 'failed.gz')
     with pytest.raises(Exception, match='Error creating NetBox'):

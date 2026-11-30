@@ -233,7 +233,7 @@ source_pins:
   lua-resty-openidc:
     repo: zmartzone/lua-resty-openidc
     group: openidc
-    ref: v1.9.3
+    ref: v1.9.4
     commit_var: LUA_RESTY_OPENIDC_REVISION
     add_checksum: true
     note: re-read the rockspecs of every openidc dependency (see the nginx.Dockerfile comments)
@@ -255,7 +255,7 @@ source_pins:
     repo: fffonion/lua-resty-openssl
     group: openidc
     tag: '{version}'
-    ref: 1.8.0
+    ref: 1.10.0
     commit_var: LUA_RESTY_OPENSSL_REVISION
     add_checksum: true
   lua-ffi-zlib:
@@ -267,7 +267,7 @@ source_pins:
   lua-resty-jwt:
     repo: cdbattags/lua-resty-jwt
     group: openidc
-    ref: v0.3.2
+    ref: v0.4.0
     commit_var: LUA_RESTY_JWT_REVISION
     add_checksum: true
   lua-resty-hmac:
