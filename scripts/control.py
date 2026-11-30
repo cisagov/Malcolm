@@ -70,6 +70,7 @@ from malcolm_common import (
     ChooseOne,
     ClearScreen,
     DetermineYamlFileFormat,
+    DialogCanceledException,
     DisplayMessage,
     DisplayProgramBox,
     DotEnvDynamic,
@@ -265,7 +266,7 @@ def checkEnvFilesAndValues():
                             )
                             if not os.path.isfile(sourceEnvFileName):
                                 sourceEnvFileName = os.path.join(
-                                    examplesConfigDir, next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env'
+                                    examplesConfigDir, next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env.example'
                                 )
                             if os.path.isfile(sourceEnvFileName):
                                 sourceVars = dotenvImported.dotenv_values(sourceEnvFileName)
@@ -323,9 +324,12 @@ def checkEnvFilesAndValues():
                                             )
 
                                         elif isinstance(sourceKey, dict) and (
-                                            destVal := {
-                                                str(k): str(v) for k, v in sourceKey[sourceVarName].items()
-                                            }.get(str(sourceVars[sourceVarName]), None)
+                                            (
+                                                destVal := {
+                                                    str(k): str(v) for k, v in sourceKey[sourceVarName].items()
+                                                }.get(str(sourceVars[sourceVarName]), None)
+                                            )
+                                            is not None
                                         ):
                                             logging.info(
                                                 f"Creating {os.path.basename(destEnvFileName)}:{destKey} from {os.path.basename(sourceEnvFileName)}:{sourceVarName} ({type(sourceKey).__name__})"
@@ -339,10 +343,7 @@ def checkEnvFilesAndValues():
                                                 )
                                             )
                                 if destEnvValues:
-                                    UpdateEnvFiles(
-                                        destEnvValues,
-                                        stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
-                                    )
+                                    UpdateEnvFiles(destEnvValues)
 
                 # removed_environment_variables contains values that used to be in an environment variable file, but no longer belong there
                 if 'removed_environment_variables' in envVarActionsYaml:
@@ -630,7 +631,7 @@ def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
 
                 dockerCmd = None
 
-                # determine if Malcolm is running; if so, we'll use docker-compose exec, other wise we'll use docker run
+                # determine if Malcolm is running; if so, we'll use docker-compose exec; otherwise, we'll use docker run
                 err, out = run_process(
                     [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps', '-q', service],
                     env=osEnv,
@@ -664,7 +665,7 @@ def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
                     ]
 
                 else:
-                    # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the ocmmand
+                    # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
 
                     # "grep" the docker image out of the service's image: value from the docker-compose YML file
                     serviceImage = None
@@ -1414,20 +1415,30 @@ def start():
 
         # make sure the auth files exist. if we are in an interactive shell and we're
         # missing any of the auth files, prompt to create them now
-        if sys.__stdin__.isatty() and (
-            not MalcolmAuthFilesExist(
+        missingAuthFiles = MalcolmAuthFilesExist(
+            configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
+        )
+        if sys.__stdin__.isatty() and missingAuthFiles:
+            try:
+                authSetup()
+            except DialogCanceledException:
+                pass
+            missingAuthFiles = MalcolmAuthFilesExist(
                 configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
             )
-        ):
-            authSetup()
 
         # still missing? sorry charlie
-        if not MalcolmAuthFilesExist(
-            configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
-        ):
-            raise Exception(
-                'Files relating to authentication and/or secrets are missing, please run ./scripts/auth_setup to generate them'
+        if missingAuthFiles:
+            malcolmPathPrefix = GetMalcolmPath() + os.sep
+            missingAuthFileList = ", ".join(
+                p[len(malcolmPathPrefix) :] if p.startswith(malcolmPathPrefix) else p for p in missingAuthFiles
             )
+            missingAuthMessage = (
+                "Files relating to authentication and/or secrets are missing: "
+                f"{missingAuthFileList}; please run ./scripts/auth_setup to generate them"
+            )
+            DisplayMessage(missingAuthMessage)
+            raise Exception(missingAuthMessage)
 
         # if the OpenSearch keystore doesn't exist exist, create empty ones
         if ((orchMode is not OrchestrationFramework.DOCKER_COMPOSE) or (args.composeProfile == PROFILE_MALCOLM)) and (
@@ -1441,8 +1452,8 @@ def start():
             os.path.join(GetMalcolmPath(), os.path.join('htadmin', 'metadata')),
         ]:
             if os.path.isfile(authFile):
-                # chmod 644 authFile
-                os.chmod(authFile, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                # chmod 640 authFile
+                os.chmod(authFile, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
         for authFile in [
             os.path.join(GetMalcolmPath(), os.path.join('nginx', 'nginx_ldap.conf')),
             os.path.join(GetMalcolmPath(), '.opensearch.primary.curlrc'),
@@ -1872,9 +1883,9 @@ def authSetup():
             ),
             (
                 'arkime',
-                "Store password hash secret for Arkime viewer cluster",
+                "Store viewer password hash secret and WISE web config code for Arkime",
                 False,
-                (not args.cmdAuthSetupNonInteractive) or bool(args.authArkimePassword),
+                (not args.cmdAuthSetupNonInteractive) or bool(args.authArkimePassword) or bool(args.authArkimeWisePin),
                 [],
             ),
             (
@@ -2163,7 +2174,7 @@ def authSetup():
                             if args.cmdAuthSetupNonInteractive and username and args.authPasswordHtpasswd:
                                 f.write(f'{username}:{args.authPasswordHtpasswd}')
                             for line in htpasswdLines:
-                                # if the admininstrator username has changed, remove the previous administrator username from htpasswd
+                                # if the administrator username has changed, remove the previous administrator username from htpasswd
                                 if (
                                     (usernamePrevious is not None)
                                     and (usernamePrevious != username)
@@ -2309,7 +2320,7 @@ def authSetup():
                                     defaultBehavior=defaultBehavior,
                                 )
 
-                                # test the connection if we're intereractive
+                                # test the connection if we're interactive
                                 if (
                                     not args.cmdAuthSetupNonInteractive
                                     and (
@@ -2885,14 +2896,46 @@ def authSetup():
                     if (not arkimePassword) and args.cmdAuthSetupNonInteractive and args.authArkimePassword:
                         arkimePassword = args.authArkimePassword
 
+                    # prompt WISE pin
+                    arkimeWisePin = None
+                    arkimeWisePinConfirm = None
+
+                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid WISE web config code')
+                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
+                        arkimeWisePin = AskForPassword(
+                            f"Arkime WISE web config code: ",
+                            default='',
+                            defaultBehavior=defaultBehavior,
+                        )
+                        if arkimeWisePin:
+                            arkimeWisePinConfirm = AskForPassword(
+                                f"Arkime WISE web config code (again): ",
+                                default='',
+                                defaultBehavior=defaultBehavior,
+                            )
+                            if arkimeWisePin and (arkimeWisePin == arkimeWisePinConfirm):
+                                break
+                            logging.error("Values do not match")
+                        else:
+                            break
+
+                    if (not arkimeWisePin) and args.cmdAuthSetupNonInteractive and args.authArkimeWisePin:
+                        arkimeWisePin = args.authArkimeWisePin
+
                     with pushd(args.configDir):
                         UpdateEnvFiles(
                             [
                                 EnvValue(
-                                    True,
+                                    bool(arkimePassword),
                                     'arkime-secret.env',
                                     'ARKIME_PASSWORD_SECRET',
                                     arkimePassword,
+                                ),
+                                EnvValue(
+                                    bool(arkimeWisePin),
+                                    'arkime-secret.env',
+                                    'ARKIME_WISE_CONFIG_PIN_CODE',
+                                    arkimeWisePin,
                                 ),
                             ],
                             stat.S_IRUSR | stat.S_IWUSR,
@@ -2976,7 +3019,7 @@ def authSetup():
                                 labels=['Malcolm Server IP', 'Single-use Code Phrase'],
                                 defaultBehavior=defaultBehavior,
                             )
-                            if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 16):
+                            if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
                                 tx_ip = values[0]
                                 rx_token = values[1]
                                 break
@@ -3206,7 +3249,7 @@ def main():
         metavar='<string>',
         type=str,
         default=os.getenv('MALCOLM_IMAGE_TAG', None),
-        help='Tag for container images (e.g., "26.06.1"; only for "start" operation with Kubernetes)',
+        help='Tag for container images (e.g., "26.10.0"; only for "start" operation with Kubernetes)',
     )
     kubernetesGroup.add_argument(
         '--delete-namespace',
@@ -3307,8 +3350,17 @@ def main():
         required=False,
         metavar='<string>',
         type=str,
-        default='Malcolm',
-        help='Password hash secret for Arkime viewer cluster (for --auth-noninteractive)',
+        default='',
+        help='Password hash secret for Arkime viewer (for --auth-noninteractive)',
+    )
+    authSetupGroup.add_argument(
+        '--auth-arkime-wise-pin',
+        dest='authArkimeWisePin',
+        required=False,
+        metavar='<string>',
+        type=str,
+        default='',
+        help='WISE web config code for Arkime (for --auth-noninteractive)',
     )
     authSetupGroup.add_argument(
         '--auth-generate-webcerts',
@@ -3755,7 +3807,7 @@ def main():
         checkEnvFilesAndValues()
         checkWiseFile()
 
-        # stop Malcolm (and wipe data if requestsed)
+        # stop Malcolm (and wipe data if requested)
         if args.cmdRestart or args.cmdStop or args.cmdWipe:
             stop(wipe=args.cmdWipe)
 

@@ -10,10 +10,11 @@ if [ "$(id -u)" != "0" ]; then
    exit 1
 fi
 
+set -eo pipefail
+
 IMAGE_NAME=hedgehog
 IMAGE_PUBLISHER=idaholab
 IMAGE_VERSION=1.0.0
-IMAGE_DISTRIBUTION=trixie
 
 SENSOR_USER=sensor
 SENSOR_GROUP=sensor
@@ -33,7 +34,7 @@ MALCOLM_SRC='/opt/Malcolm'
 WORK_DIR="$(mktemp -d -p "$HOME" -t hedgehog-XXXXXX)"
 
 # Build time dependencies for htpdate
-BUILD_DEPS='build-essential libssl-dev checkinstall'
+BUILD_DEPS='build-essential libssl-dev checkinstall bsdextrautils'
 
 ################################
 ######### Functions ############
@@ -43,33 +44,51 @@ build_htpdate() {
 
     # Htpdate in Debian repos doesn't compile https functionality
     htpdate_url='https://github.com/twekkel/htpdate'
-    htpdate_vers="$(curl -sqI $htpdate_url/releases/latest | awk -F '/' '/^location/ {print substr($NF,2,length($NF)-2)}')"
+    # pinned version and SHA-256, shared with the ISO build
+    . "$MALCOLM_SRC/malcolm-iso/htpdate/htpdate.env"
+    htpdate_vers="$HTPDATE_VERSION"
     htpdate_release=1
 
     apt-get update
     apt-get install $BUILD_DEPS -y --no-install-suggests
 
     mkdir -p "${WORK_DIR}"/htpdate && cd "$_"
-    curl -sSL "$htpdate_url/tarball/v$htpdate_vers" | tar xzf - --strip-components=1
+    curl -fsSL -o "${WORK_DIR}/htpdate.tar.gz" "https://codeload.github.com/twekkel/htpdate/tar.gz/refs/tags/v${htpdate_vers}"
+    echo "${HTPDATE_SHA256}  ${WORK_DIR}/htpdate.tar.gz" | sha256sum -c -
+    tar xzf "${WORK_DIR}/htpdate.tar.gz" --strip-components=1
 
     sed -i '/.*man8.*/d' Makefile
     rm -f scripts/*
 
     make https
 
-    checkinstall -y -D --nodoc --strip=yes --stripso=yes --install=no --fstrans=no \
-    --pkgname=htpdate --pkgversion=$htpdate_vers --pkgarch="$ARCH" --pkgsource="$htpdate_url" \
-    --pkgrelease="$htpdate_release" --pakdir "$DEBS_DIR"
-
-    # htpdate is installed outside of dpkg with checkinstall
-    make uninstall
+    checkinstall \
+      -y -D \
+      --nodoc \
+      --strip=yes \
+      --stripso=yes \
+      --install=no \
+      --fstrans=yes \
+      --exclude=/usr/bin/install,/bin/install \
+      --pkgname=htpdate \
+      --pkgversion=$htpdate_vers \
+      --pkgarch="$ARCH" \
+      --pkgsource="$htpdate_url" \
+      --pkgrelease="$htpdate_release" \
+      --pakdir "$DEBS_DIR"
 
     cd "${WORK_DIR}"
+
+    dpkg-deb -c "${DEBS_DIR}/htpdate_${htpdate_vers}-${htpdate_release}_${ARCH}.deb"
 
     dpkg -i "${DEBS_DIR}/htpdate_${htpdate_vers}-${htpdate_release}_${ARCH}.deb"
 }
 
 clean_up() {
+    set +e
+
+    # Do not remain inside WORK_DIR while deleting it.
+    cd /
 
     # Remove network interface files left by installation
     rm -f /etc/network/interfaces.d/*
@@ -83,9 +102,9 @@ clean_up() {
     rm -rf $WORK_DIR \
            $SHARED_DIR \
            $MALCOLM_SRC \
-		   /opt/deps \
-		   /opt/hooks \
-		   /opt/patches \
+           /opt/deps \
+           /opt/hooks \
+           /opt/patches \
            /opt/requirements.txt \
            /root/.bash_history \
            /root/.wget-hsts \
@@ -93,9 +112,11 @@ clean_up() {
            /root/.local/share/gem \
            /root/.npm \
            "${DEBS_DIR}" \
-		   /tmp/*
+           /tmp/*
     find /var/log/ -type f -print0 2>/dev/null | \
         xargs -0 -r -I XXX bash -c "file 'XXX' | grep -q text && > 'XXX'"
+
+    set -e
 
     # Remove unnecessary build components
     apt-get remove $BUILD_DEPS -y
@@ -107,8 +128,6 @@ clean_up() {
     update-locale LANG=en_US.UTF-8 LANGUAGE=en.UTF-8
     sed -i -e 's/CHARMAP=.*/CHARMAP="UTF-8"/' -e 's/CODESET=.*/CODESET="Lat15"/' /etc/default/console-setup
     dpkg-reconfigure console-setup
-
-    umount -A -f /dev/pts /run /dev /proc /sys
 }
 
 create_user() {
@@ -117,7 +136,7 @@ create_user() {
     # create sensor user's group
     groupadd "$SENSOR_GROUP"
     # create sensor user, and add to netdev and sudo group
-    useradd -m -g "$SENSOR_GROUP" -G sudo,netdev -u 1000 -s /bin/bash -d "$SENSOR_HOME" "$SENSOR_USER"
+    useradd -m -g "$SENSOR_GROUP" -G sudo,netdev,plugdev,video -u 1000 -s /bin/bash -d "$SENSOR_HOME" "$SENSOR_USER"
     # set default password
     echo "${SENSOR_USER}:${pass}" | chpasswd --crypt-method YESCRYPT
     # force password change on first login
@@ -128,40 +147,72 @@ create_user() {
 }
 
 install_deps() {
-
     local deps=''
 
     rm -f "${DEPS_DIR}/"{desktopmanager,live,virtualguest}.list.chroot
     rm -f "${DEPS_DIR}/grub.list.binary"
+
+    local file
     for file in "${DEPS_DIR}/"*.chroot; do
         sed -i '$a\' "$file"
-        deps+=$(tr '\n' ' ' < "$file")
+        deps+="$(tr '\n' ' ' < "$file")"
+    done
+    deps+=' fake-hwclock'
+
+    # Remove packages not relevant to Raspberry Pi images.
+    # rar is excluded because Debian does not provide an ARM package.
+    # htpdate is excluded because the repository version does not support HTTPS.
+    # aide is excluded because the same hardening requirements are not applied.
+    local -a excluded_deps=(
+        aide aide-common efibootmgr fonts-dejavu fuseext2 fusefat fuseiso gdb
+        gparted gdebi google-perftools gvfs gvfs-daemons gvfs-fuse
+        ghostscript ghostscript-x hfsplus hfsprogs htpdate libgtk2.0-bin
+        menu pmount rar ssh-askpass udisks2 upower user-setup xbitmaps
+        zenity zenity-common libsmbclient samba-common samba-common-bin
+        samba-dsdb-modules samba-libs smbclient
+    )
+
+    local -A excluded=()
+    local -A seen=()
+    local package
+
+    for package in "${excluded_deps[@]}"; do
+        excluded["$package"]=1
     done
 
-    # Remove packages not relevant to RPI
-    # Rar is excluded because Debian doesn't have an ARM package
-    # htpdate removed because repo version doesn't support https
-    # aide is removed as we're not applying the same hardening requirements ot the rpi image
-    declare -a graphical_deps=( aide aide-common efibootmgr fonts-dejavu fuseext2 fusefat fuseiso gdb )
-    graphical_deps+=( gparted gdebi  google-perftools gvfs gvfs-daemons gvfs-fuse ghostscript ghostscript-x )
-    graphical_deps+=( hfsplus hfsprogs htpdate libgtk2.0-bin menu pmount rar )
-    graphical_deps+=( ssh-askpass udisks2 upower user-setup xbitmaps zenity zenity-common )
-    graphical_deps+=( libsmbclient samba-common samba-common-bin samba-dsdb-modules samba-libs smbclient )
-
-    deps=$(echo ${deps} ${graphical_deps[@]} | tr ' ' '\n' | sort | uniq -u | tr '\n' ' ')
+    local -a filtered_deps=()
+    for package in $deps; do
+        if [[ ! -v "excluded[$package]" && ! -v "seen[$package]" ]]; then
+            filtered_deps+=("$package")
+            seen["$package"]=1
+        fi
+    done
 
     apt-get update
-    # Hedgehog conf files are copied into env before this runs; keep those config files by default
-    apt-get -o Dpkg::Options::="--force-confold" install -q $deps -y --no-install-suggests
+
+    # Hedgehog configuration files are copied into the environment before
+    # this runs; preserve those files by default.
+    apt-get \
+        -o Dpkg::Options::="--force-confold" \
+        install \
+        -q \
+        -y \
+        --no-install-suggests \
+        "${filtered_deps[@]}"
+
     apt-get clean
 
-    dpkg -s docker-ce >/dev/null 2>&1 && usermod -a -G docker "$SENSOR_USER"
+    if dpkg -s docker-ce >/dev/null 2>&1; then
+        usermod -a -G docker "$SENSOR_USER"
+    fi
 }
 
 install_files() {
 
     cp -r "$MALCOLM_SRC/malcolm-iso/config/requirements.txt" "/opt/requirements.txt"
     cp -r "$MALCOLM_SRC/shared/bin/"* "/usr/local/bin"
+    mkdir -p /usr/local/share
+    cp "$MALCOLM_SRC/shared/checksums/binaries.sha256" /usr/local/share/
     cp "$MALCOLM_SRC/scripts/malcolm_utils.py" "/usr/local/bin/"
     cp "$MALCOLM_SRC/scripts/malcolm_constants.py" "/usr/local/bin/"
     cp "$MALCOLM_SRC/malcolm-iso/config/archives/fluentbit.list.chroot" "/etc/apt/sources.list.d/fluentbit.list"
@@ -272,13 +323,14 @@ install_hooks() {
 ########## Main ################
 ################################
 
-# Make sure necessary virtual filesystems available in chroot
+# Mount virtual filesystems for the sensor installation phase. These are
+# intentionally separate from the temporary mounts around vmdb2's initial
+# apt step in raspi_master.yaml.
 mount -t proc /proc /proc
 mount -t devtmpfs /dev /dev
 mount -t devpts /dev/pts /dev/pts
 mount -t sysfs /sys /sys
 mount -t tmpfs /run /run
-
 
 [[ -f "$SHARED_DIR/environment.chroot" ]] && \
   . "$SHARED_DIR/environment.chroot"

@@ -70,7 +70,7 @@ Run `./scripts/configure` to configure Malcolm. For an in-depth treatment of the
 
 ### <a name="OpenSearchInstances"></a> OpenSearch and Elasticsearch Instances
 
-While Malcolm can manage its own single-node OpenSearch instance as part of its Kubernetes deployment, users may want to use an existing multi-node OpenSearch or Elasticsearch cluster hosted on Kubernetes or some other provider (see, for example, ["Setup OpenSearch multi-node cluster on Kubernetes using Helm Charts"](https://opensearch.org/blog/setup-multinode-cluster-kubernetes/) on the OpenSearch blog and ["OpenSearch Kubernetes Operator"](https://opensearch.org/docs/latest/tools/k8s-operator/) in the OpenSearch documentation). Review Malcolm's documentation on [OpenSearch and Elasticsearch instances](opensearch-instances.md#OpenSearchInstance) to configure a Malcolm deployment to use an OpenSearch or Elasticesarch cluster.
+While Malcolm can manage its own single-node OpenSearch instance as part of its Kubernetes deployment, users may want to use an existing multi-node OpenSearch or Elasticsearch cluster hosted on Kubernetes or some other provider (see, for example, ["Setup OpenSearch multi-node cluster on Kubernetes using Helm Charts"](https://opensearch.org/blog/setup-multinode-cluster-kubernetes/) on the OpenSearch blog and ["OpenSearch Kubernetes Operator"](https://opensearch.org/docs/latest/tools/k8s-operator/) in the OpenSearch documentation). Review Malcolm's documentation on [OpenSearch and Elasticsearch instances](opensearch-instances.md#OpenSearchInstance) to configure a Malcolm deployment to use an OpenSearch or Elasticsearch cluster.
 
 ### <a name="PVC"></a> PersistentVolumeClaim Definitions
 
@@ -296,25 +296,26 @@ Select an item number to configure, or an action:
 ├── 42. Enrich with Reverse DNS Lookups (current: No)
 ├── 43. Enrich with Manufacturer (OUI) Lookups (current: Yes)
 ├── 44. Enrich with Frequency Scoring (current: Yes)
-├── 45. NetBox Mode (current: Local)
-│   ├── 46. Auto-Create Subnet Prefixes (current: Yes)
-│   ├── 47. Auto-Populate NetBox Inventory (current: Yes)
-│   ├── 48. NetBox Enrichment (current: Yes)
-│   ├── 49. NetBox IP Autopopulation Filter (current: empty)
-│   └── 50. NetBox Site Name (current: Malcolm)
-├── 51. Expose Malcolm Service Ports (current: Yes)
-│   └── 52. Expose Filebeat TCP (current: Yes)
-│       └── 53. Use Filebeat TCP Listener Defaults (current: Yes)
-├── 54. Network Traffic Node Name (current: vagrant)
-└── 55. Capture Live Network Traffic (current: Yes)
-    ├── 56. Analyze Live Traffic with Suricata (current: Yes)
-    ├── 57. Analyze Live Traffic with Zeek (current: Yes)
-    ├── 58. Capture Filter (current: empty)
-    ├── 59. Capture Interface(s) (current: eth0)
-    ├── 60. Capture Live Traffic with netsniff-ng (current: Yes)
-    ├── 61. Capture Live Traffic with tcpdump (current: No)
-    ├── 62. Gather Traffic Capture Statistics (current: Yes)
-    └── 63. Optimize Interface Settings for Capture (current: Yes)
+├── 45. Enrich with Community ID (current: Yes)
+├── 46. NetBox Mode (current: Local)
+│   ├── 47. Auto-Create Subnet Prefixes (current: Yes)
+│   ├── 48. Auto-Populate NetBox Inventory (current: Yes)
+│   ├── 49. NetBox Enrichment (current: Yes)
+│   ├── 50. NetBox IP Autopopulation Filter (current: empty)
+│   └── 51. NetBox Site Name (current: Malcolm)
+├── 52. Expose Malcolm Service Ports (current: Yes)
+│   └── 53. Expose Filebeat TCP (current: Yes)
+│       └── 54. Use Filebeat TCP Listener Defaults (current: Yes)
+├── 55. Network Traffic Node Name (current: vagrant)
+└── 56. Capture Live Network Traffic (current: Yes)
+    ├── 57. Analyze Live Traffic with Suricata (current: Yes)
+    ├── 58. Analyze Live Traffic with Zeek (current: Yes)
+    ├── 59. Capture Filter (current: empty)
+    ├── 60. Capture Interface(s) (current: eth0)
+    ├── 61. Capture Live Traffic with netsniff-ng (current: Yes)
+    ├── 62. Capture Live Traffic with tcpdump (current: No)
+    ├── 63. Gather Traffic Capture Statistics (current: Yes)
+    └── 64. Optimize Interface Settings for Capture (current: Yes)
 
 --- Actions ---
   s. Save and Continue

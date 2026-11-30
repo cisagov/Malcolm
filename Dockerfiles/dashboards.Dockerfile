@@ -1,4 +1,27 @@
-FROM opensearchproject/opensearch-dashboards:3.7.0
+FROM opensearchproject/opensearch-dashboards:3.9.0 AS permissions
+
+ENV PUSER="opensearch-dashboards"
+ENV PGROUP="opensearch-dashboards"
+ENV OPENSEARCH_DASHBOARDS_HOME=/usr/share/opensearch-dashboards
+
+USER root
+RUN yum install -y findutils && \
+    rm -rf $OPENSEARCH_DASHBOARDS_HOME/config/opensearch.example.org.key \
+           $OPENSEARCH_DASHBOARDS_HOME/config/opensearch.example.org.cert \
+           $OPENSEARCH_DASHBOARDS_HOME/node/fallback && \
+    mkdir -p $OPENSEARCH_DASHBOARDS_HOME/config $OPENSEARCH_DASHBOARDS_HOME/data && \
+    chown -R root:root $OPENSEARCH_DASHBOARDS_HOME && \
+    find $OPENSEARCH_DASHBOARDS_HOME -type d -exec chmod a+rx,go-w {} + && \
+    find $OPENSEARCH_DASHBOARDS_HOME -type f -exec chmod a+r,go-w {} + && \
+    mkdir -p $OPENSEARCH_DASHBOARDS_HOME/config $OPENSEARCH_DASHBOARDS_HOME/data && \
+    chown --silent -R ${PUSER}:${PGROUP} \
+      $OPENSEARCH_DASHBOARDS_HOME/config \
+      $OPENSEARCH_DASHBOARDS_HOME/data && \
+    chmod -R u+rwX,go-rwx \
+      $OPENSEARCH_DASHBOARDS_HOME/config \
+      $OPENSEARCH_DASHBOARDS_HOME/data
+
+FROM redhat/ubi9-minimal:latest AS ubi-micro-build
 
 LABEL maintainer="malcolm@inl.gov"
 LABEL org.opencontainers.image.authors='malcolm@inl.gov'
@@ -25,33 +48,50 @@ ENV TINI_URL=https://github.com/krallin/tini/releases/download/${TINI_VERSION}/t
 
 ARG NODE_OPTIONS="--max_old_space_size=4096"
 ENV NODE_OPTIONS=$NODE_OPTIONS
-
-ENV PATH="/data:${PATH}"
+ENV OPENSEARCH_DASHBOARDS_HOME=/usr/share/opensearch-dashboards
+ENV PATH="$PATH:$OPENSEARCH_DASHBOARDS_HOME/bin"
 
 USER root
 
-RUN export BINARCH=$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/') && \
-    yum install -y curl-minimal psmisc findutils util-linux jq openssl rsync procps-ng python3 zip unzip && \
-    yum remove -y vim-* && \
+RUN --mount=type=bind,source=shared/bin/install-verified-binary.sh,target=/usr/local/share/install-verified-binary.sh,ro \
+    --mount=type=bind,source=shared/checksums/binaries.sha256,target=/usr/local/share/binaries.sha256,ro \
+    microdnf install -y \
+        bash \
+        curl-minimal \
+        findutils \
+        gawk \
+        gzip \
+        jq \
+        nss \
+        openssl \
+        procps-ng \
+        psmisc \
+        python3 \
+        rsync \
+        shadow-utils \
+        tar \
+        unzip \
+        util-linux \
+        which \
+        xorg-x11-fonts-Type1 \
+        zip && \
+    groupadd -g $DEFAULT_GID $PGROUP && \
+        adduser -u $DEFAULT_UID -g $DEFAULT_GID -d $OPENSEARCH_DASHBOARDS_HOME $PUSER && \
     usermod -a -G tty ${PUSER} && \
-    mkdir -p /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    chown -R root:root /usr/share/opensearch-dashboards && \
-    find /usr/share/opensearch-dashboards -type d -exec chmod a+rx,go-w {} + && \
-    find /usr/share/opensearch-dashboards -type f -exec chmod a+r,go-w {} + && \
-    chown --silent -R ${PUSER}:${PGROUP} /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    chmod -R u+rwX,go-rwx /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    curl -sSLf -o /usr/bin/tini "${TINI_URL}-${BINARCH}" && \
-      chmod +x /usr/bin/tini && \
-    yum clean all && \
-    rm -rf /var/cache/yum
+    sh /usr/local/share/install-verified-binary.sh /usr/bin/tini "${TINI_URL}-{arch}" "tini_${TINI_VERSION}_linux_{arch}" && \
+    microdnf clean all && \
+    rm -rf /var/cache/dnf /var/cache/yum
 
-COPY --from=ghcr.io/mmguero-dev/gostatic --chmod=755 /goStatic /usr/bin/goStatic
+COPY --from=ghcr.io/mmguero-dev/gostatic:latest@sha256:cba944f026b430ba5db45f563b32b0ad849703ae5996d3a30ce5deffd1ef9112 --chmod=755 /goStatic /usr/bin/goStatic
 ADD --chmod=755 shared/bin/docker-uid-gid-setup.sh /usr/local/bin/
 ADD --chmod=755 shared/bin/service_check_passthrough.sh /usr/local/bin/
 ADD --chmod=755 container-health-scripts/dashboards.sh /usr/local/bin/container_health.sh
 ADD --chmod=755 dashboards/scripts/docker_entrypoint.sh /usr/local/bin/
-ADD --chmod=644 dashboards/opensearch_dashboards.yml /usr/share/opensearch-dashboards/config/opensearch_dashboards.orig.yml
-ADD --chmod=755 dashboards/scripts/docker_entrypoint.sh /usr/local/bin/
+COPY --from=permissions $OPENSEARCH_DASHBOARDS_HOME $OPENSEARCH_DASHBOARDS_HOME
+ADD --chmod=644 dashboards/opensearch_dashboards.yml $OPENSEARCH_DASHBOARDS_HOME/config/opensearch_dashboards.orig.yml
+ADD --chmod=644 dashboards/scripts/keepalive-finish-fix.js /usr/local/lib/keepalive-finish-fix.js
+ADD --chmod=644 dashboards/scripts/socket-timeout-guard.js /usr/local/lib/socket-timeout-guard.js
+ENV NODE_OPTIONS="$NODE_OPTIONS --require /usr/local/lib/keepalive-finish-fix.js --require /usr/local/lib/socket-timeout-guard.js"
 ADD --chmod=644 scripts/malcolm_utils.py /usr/local/bin/
 ADD --chmod=644 scripts/malcolm_constants.py /usr/local/bin/
 
@@ -60,7 +100,7 @@ ADD --chmod=644 scripts/malcolm_constants.py /usr/local/bin/
 #   in the Dockerfile is getting set with an ownership of 999:999.
 #   This is to override that, although I'm not yet sure if there are
 #   other implications. See containers/podman#23347.
-ENV PUSER_CHOWN="/usr/share/opensearch-dashboards/config;/usr/share/opensearch-dashboards/data"
+ENV PUSER_CHOWN="$OPENSEARCH_DASHBOARDS_HOME/config;$OPENSEARCH_DASHBOARDS_HOME/data"
 
 # see PUSER_CHOWN comment above
 VOLUME ["/usr/share/opensearch-dashboards/config"]

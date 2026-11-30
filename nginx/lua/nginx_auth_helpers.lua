@@ -91,6 +91,21 @@ local path_role_envs = {
         "ROLE_EXTRACTED_FILES"
     }},
 
+    -- OpenSearch proxy: read-only search operations (reader tier)
+    { pattern = "^/mapi/opensearch/(?:[^/_][^/]*/|_all/)?(?:_search|_msearch|_count|_field_caps|_validate/query)$", roles = {
+        "ROLE_ADMIN",
+        "ROLE_DASHBOARDS_READ_ACCESS",
+        "ROLE_DASHBOARDS_READ_ALL_APPS_ACCESS",
+        "ROLE_DASHBOARDS_READ_WRITE_ACCESS",
+        "ROLE_DASHBOARDS_READ_WRITE_ALL_APPS_ACCESS",
+        "ROLE_READ_ACCESS",
+        "ROLE_READ_WRITE_ACCESS"
+    }},
+    -- OpenSearch proxy: everything else (admin only)
+    { pattern = "^/mapi/opensearch", roles = {
+        "ROLE_ADMIN"
+    }},
+
     -- Dashboards & related paths
     { pattern = "^/((mapi/)?dashboards|idark2dash)", roles = {
         "ROLE_ADMIN",
@@ -154,6 +169,53 @@ function _M.get_environment_variable(name)
     local val = os.getenv(name)
     return (val and val ~= "") and val or nil
 end
+
+-- Normalize a raw request URI for RBAC matching.
+-- Uses request_uri (pre-rewrite) rather than ngx.var.uri (post-rewrite), but
+-- decodes percent-encoding and resolves path segments (dropping empty segments,
+-- . and ..) to match how nginx's ngx_http_parse_complex_uri normalizes the URI
+-- before location selection. Without this, an authenticated low-privilege user
+-- could reach a role-restricted location by percent-encoding, slash-doubling,
+-- case-varying, or inserting dot segments into the path, since nginx's location
+-- dispatch normalizes before matching but this function previously did not.
+local function normalize_uri_for_rbac(raw_uri)
+    local path = raw_uri:match("^[^?]+") or ""
+
+    -- Percent-decode BEFORE segment resolution, so encoded traversal sequences
+    -- (e.g. %2e%2e%2f, %2e) can't sneak past undetected.
+    path = ngx.unescape_uri(path)
+
+    -- Resolve path segments the same way nginx's ngx_http_parse_complex_uri
+    -- does before location selection: drop empty segments (repeated slashes),
+    -- skip . segments, and pop on .. segments. Do it with a single pass that
+    -- handles all interactions, including interleaved . and .. segments
+    -- (e.g. /x/./../upload, /a/./b/../../upload).
+    local trailing_slash = path:sub(-1) == "/"
+    local segments = {}
+    for segment in (path .. "/"):gmatch("([^/]*)/") do
+        if segment == ".." then
+            if #segments > 0 then
+                table.remove(segments)
+            end
+        elseif segment ~= "." and segment ~= "" then
+            segments[#segments + 1] = segment
+        end
+    end
+    path = "/" .. table.concat(segments, "/")
+    if trailing_slash and #segments > 0 then
+        path = path .. "/"
+    end
+
+    -- Case-fold: nginx's htadmin/admin_login location is matched with the
+    -- case-insensitive `~*` modifier, but path_role_envs patterns are matched
+    -- with case-sensitive ngx.re.find (no "i" flag). Lowercasing here keeps
+    -- matching consistent without touching every ngx.re.find/match call site.
+    path = path:lower()
+
+    return path
+end
+_M._normalize_uri_for_rbac = normalize_uri_for_rbac  -- exported for unit testing only
+_M._path_role_envs = path_role_envs  -- exported for unit testing only
 
 local role_based_access_enabled = false
 local keycloak_ssl_verify = false
@@ -225,7 +287,7 @@ function _M.set_headers(username, token, groups, roles)
                 role_set[role] = true
             end
             -- Apply role expansion logic based on current request URI
-            local request_uri = ngx.var.request_uri:match("^[^?]+") or ""
+            local request_uri = normalize_uri_for_rbac(ngx.var.request_uri)
             for pattern, expansion in pairs(role_expansion_map) do
                 local m, err = ngx.re.match(request_uri, pattern)
                 if m then
@@ -386,8 +448,9 @@ function _M.check_rbac(token_data)
         return ngx.HTTP_OK
     end
 
-    -- URI -> ENV VARS mapping
-    local uri = ngx.var.request_uri:match("^[^?]+") or ""
+    -- Normalize request_uri for RBAC matching: use the pre-rewrite path but
+    -- collapse traversal sequences so that patterns like /x/../upload/ cannot bypass role checks.
+    local uri = normalize_uri_for_rbac(ngx.var.request_uri)
     local username = token_data.preferred_username or ""
     local roles = (token_data.realm_access and token_data.realm_access.roles) or {}
 

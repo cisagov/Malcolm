@@ -46,7 +46,7 @@ Building the image should take under 30 minutes on a native ARM64 system; howeve
 
 ## <a name="HedgehogRaspiBurn"></a>Writing the Image to Flash Media
 
-The resulting `.img.xz` file can be written to a microSD card or other bootable media using the [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/getting-started.html#raspberry-pi-imager) or `dd`.
+The resulting `.img.xz` file can be written to a microSD card or other bootable media using the [Raspberry Pi Imager](https://www.raspberrypi.com/software/) or `dd`.
 
 ![Using the Raspberry Pi Imager](./images/screenshots/raspi_imager_hedgehog.png)
 
@@ -74,6 +74,8 @@ passwd: password updated successfully
 ## <a name="HedgehogRaspiConfig"></a>Configuration
 
 Once Hedgehog Linux has booted, [configuration](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig) can proceed using Malcolm's [`./scripts/configure` script](ubuntu-install-example.md#UIOpts).
+
+Since Hedgehog on Raspberry Pi does not have a graphical user interface, users should utilize NetworkManager's command-line utilities such as [`nmcli`](https://networkmanager.dev/docs/api/latest/nmcli.html) or [`nmtui`](https://networkmanager.dev/docs/api/latest/nmtui.html) to [configure network interfaces](malcolm-hedgehog-e2e-iso-install.md#NetConf).
 
 ## <a name="HedgehogRaspiPerformance"></a>Performance Considerations
 

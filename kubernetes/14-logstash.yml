@@ -42,7 +42,7 @@ spec:
     spec:
       containers:
       - name: logstash-container
-        image: ghcr.io/idaholab/malcolm/logstash-oss:26.06.1
+        image: ghcr.io/idaholab/malcolm/logstash-oss:26.10.0
         imagePullPolicy: Always
         stdin: false
         tty: true
@@ -84,6 +84,8 @@ spec:
               name: lookup-common-env
           - configMapRef:
               name: logstash-env
+          - secretRef:
+              name: logstash-secret-env
         livenessProbe:
           exec:
             command:
@@ -105,9 +107,10 @@ spec:
           - name: logstash-config-persist-volume
             mountPath: /usr/share/logstash/config/persist
             subPath: "logstash"
+      terminationGracePeriodSeconds: 120
       initContainers:
       - name: logstash-dirinit-container
-        image: ghcr.io/idaholab/malcolm/dirinit:26.06.1
+        image: ghcr.io/idaholab/malcolm/dirinit:26.10.0
         imagePullPolicy: Always
         stdin: false
         tty: true

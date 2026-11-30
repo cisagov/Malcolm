@@ -19,7 +19,7 @@ if [[ -r "$SCRIPT_PATH"/common-init.sh ]]; then
     # setup initial user's home directory if it hasn't been done
     InjectSkeleton "$MAIN_USER"
 
-    # fix some permisions to make sure things belong to the right person
+    # fix some permissions to make sure things belong to the right person
     FixPermissions "$MAIN_USER"
 
     MAIN_USER_HOME="$(getent passwd "$MAIN_USER" | cut -d: -f6)"
@@ -72,7 +72,7 @@ EOF
     fi
 
     # make sure read permission is set correctly for the nginx worker processes
-    chmod 644 "$MAIN_USER_HOME"/Malcolm/nginx/htpasswd "$MAIN_USER_HOME"/Malcolm/htadmin/metadata >/dev/null 2>&1
+    chmod 640 "$MAIN_USER_HOME"/Malcolm/nginx/htpasswd "$MAIN_USER_HOME"/Malcolm/htadmin/metadata >/dev/null 2>&1
   fi
 
   # set the default wallpaper based on ISO variant

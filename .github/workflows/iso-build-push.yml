@@ -7,11 +7,14 @@ on:
         required: true
         type: string
 
+concurrency:
+  group: iso-build-push-${{ inputs.profile }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
     permissions:
-      actions: write
       packages: write
       contents: read
       security-events: write
@@ -27,18 +30,11 @@ jobs:
         shell: bash
     steps:
       -
-        name: Cancel previous run in progress
-        uses: styfle/cancel-workflow-action@d07a454dad7609a92316b57b23c9ccfd4f59af66 # v0.13.1
-        with:
-          ignore_sha: true
-          all_but_latest: true
-          access_token: ${{ secrets.GITHUB_TOKEN }}
-      -
         name: Set up Docker Buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
         with:
           driver-opts: |
-            image=moby/buildkit:master
+            image=moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
       -
         name: Build environment setup
         run: |
@@ -140,7 +136,6 @@ jobs:
           done
           pushd ./malcolm-iso
           mkdir -p ./shared
-          echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" > ./shared/environment.chroot
           echo "MALCOLM_PROFILE=${{ inputs.profile }}" > ./shared/environment.chroot
           sudo /usr/bin/env bash ./build.sh -r -i ${{ inputs.profile }} -d "$DEST_IMAGES_TXZ"
           rm -rf ./shared/ "$DEST_IMAGES_TXZ"

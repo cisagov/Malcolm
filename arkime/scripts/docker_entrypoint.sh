@@ -11,7 +11,7 @@ function urlencodeall() {
 ARKIME_DIR=${ARKIME_DIR:-"/opt/arkime"}
 ARKIME_RULES_DIR=${ARKIME_RULES_DIR:-"/opt/arkime/rules"}
 ARKIME_CONFIG_FILE="${ARKIME_DIR}"/etc/config.ini
-ARKIME_PASSWORD_SECRET=${ARKIME_PASSWORD_SECRET:-$(cat /dev/urandom | tr -dc 'a-z0-9' | fold -w 32 | head -n 1)}
+ARKIME_PASSWORD_SECRET=${ARKIME_PASSWORD_SECRET:-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 32)}
 ARKIME_FREESPACEG=${ARKIME_FREESPACEG:-"10%"}
 ARKIME_ROTATE_INDEX=${ARKIME_ROTATE_INDEX:-"daily"}
 ARKIME_QUERY_ALL_INDICES=${ARKIME_QUERY_ALL_INDICES:-"false"}
@@ -27,7 +27,7 @@ NODE_NAME=${PCAP_NODE_NAME:-malcolm}
 ROLE_BASED_ACCESS=${ROLE_BASED_ACCESS:-false}
 ARKIME_EXPOSE_WISE_GUI=${ARKIME_EXPOSE_WISE_GUI:-"true"}
 ARKIME_ALLOW_WISE_GUI_CONFIG=${ARKIME_ALLOW_WISE_GUI_CONFIG:-"false"}
-ARKIME_WISE_CONFIG_PIN_CODE=${ARKIME_WISE_CONFIG_PIN_CODE:-"WISE2019"}
+ARKIME_WISE_CONFIG_PIN_CODE=${ARKIME_WISE_CONFIG_PIN_CODE:-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8)}
 ARKIME_WISE_EXAMPLE_FILE="${ARKIME_DIR}"/etc/wise.ini.example
 ARKIME_WISE_CONFIG_FILE="${ARKIME_DIR}"/wiseini/wise.ini
 ARKIME_WISE_SERVICE_SCRIPT=/usr/local/bin/wise_service.sh
@@ -89,7 +89,7 @@ if [[ ! -f "${ARKIME_CONFIG_FILE}" ]] && [[ -r "${ARKIME_DIR}"/etc/config.orig.i
     # note: when setting the node name, the viewer_service.sh script needs to match
     sed -i "s/MALCOLM_PCAP_NODE_NAME/${NODE_NAME}-upload/g" "${ARKIME_CONFIG_FILE}"
 
-    # certFile/keyFile is cleared based on ARKIME_SSL, or overriden via ARKIME_CERTFILE/ARKIME_KEYFILE
+    # certFile/keyFile is cleared based on ARKIME_SSL, or overridden via ARKIME_CERTFILE/ARKIME_KEYFILE
     [[ "${ARKIME_SSL:-true}" == "false" ]] && \
       ( sed -r -i "s/(certFile)\s*=\s*.*/\1=/" "${ARKIME_CONFIG_FILE}" ; sed -r -i "s/(keyFile)\s*=\s*.*/\1=/" "${ARKIME_CONFIG_FILE}" )
     [[ -n "$ARKIME_CERTFILE" ]] && \
@@ -186,13 +186,14 @@ if [[ ! -f "${ARKIME_CONFIG_FILE}" ]] && [[ -r "${ARKIME_DIR}"/etc/config.orig.i
 
     if [[ "$MALCOLM_PROFILE" == "hedgehog" ]] || [[ "$LIVE_CAPTURE" == "true" ]]; then
       # comment-out features that are unused in hedgehog run profile mode and in live-capture mode
-        sed -i "s/^\(userNameHeader=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i "s/^\(userAuthIps=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i "s/^\(userAutoCreateTmpl=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i "s/^\(wiseHost=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i "s/^\(wisePort=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i "s/^\(viewerPlugins=\)/# \1/" "${ARKIME_CONFIG_FILE}"
-        sed -i '/^\[custom-fields\]/,$d' "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(userNameHeader=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(userAuthIps=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(userAutoCreateTmpl=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(wiseHost=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(wisePort=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i "s/^\(viewerPlugins=\)/# \1/" "${ARKIME_CONFIG_FILE}"
+      sed -i '/^\[custom-fields\]/,$d' "${ARKIME_CONFIG_FILE}"
+      sed -r -i "s/(authMode)\s*=\s*.*/\1=s2s/" "${ARKIME_CONFIG_FILE}"
     fi
 
     # enable ja4+ plugin if it's present
@@ -262,7 +263,7 @@ fi
 
 
 # An example wise.ini file is baked into the container image by the Dockerfile as $ARKIME_DIR/etc/wise.ini.example
-# After the container is booted we copy wise.ini.example from $ARMIKE_DIR/etc/ to $ARKIME_DIR/wiseini/
+# After the container is booted we copy wise.ini.example from $ARKIME_DIR/etc/ to $ARKIME_DIR/wiseini/
 # if $ARKIME_DIR/wiseini/wise.ini does not already exist.
 # $ARKIME_DIR/wiseini/wise.ini will either be a R/W mounted file, when run under Docker Compose or
 # $ARKIME_DIR/wiseini/ will be a persistent volume when run under Kubernetes.
@@ -285,6 +286,9 @@ fi
 if [[ "${ARKIME_EXPOSE_WISE_GUI}"  == "true" ]]; then
   sed "s|^\(elasticsearch=\).*|\1"${OPENSEARCH_URL_FINAL}"|" "${ARKIME_WISE_CONFIG_FILE}" > ./wise.tmp
   sed -i "s|^\(wiseHost=\).*|\1""0.0.0.0""|" ./wise.tmp
+  if [[ "$MALCOLM_PROFILE" == "hedgehog" ]] || [[ "$LIVE_CAPTURE" == "true" ]]; then
+    sed -r -i "s/(authMode)\s*=\s*.*/\1=s2s/" ./wise.tmp
+  fi
   if [[ "${ARKIME_ALLOW_WISE_GUI_CONFIG}"  == "true" ]]; then
     sed -i "s|^\(usersElasticsearch=\).*|\1"${OPENSEARCH_URL_FINAL}"|"  ./wise.tmp
     sed -i "s|^\(\s*\$ARKIME_DIR\/bin\/node wiseService.js\).*|\1 --webcode "${ARKIME_WISE_CONFIG_PIN_CODE}" --webconfig --insecure -c \$ARKIME_DIR/wiseini/wise.ini|" "${ARKIME_WISE_SERVICE_SCRIPT}"
