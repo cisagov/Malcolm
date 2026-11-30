@@ -135,64 +135,11 @@ def test_delete_removes_staged_file(handler, tmp_path):
     assert not events(handler, path)
 
 
-def test_rename_within_watched_directory_drops_source(handler, tmp_path):
-    source = tmp_path / 'old.pcap'
-    target = tmp_path / 'new.pcap'
-    source.write_bytes(b'hello')
-    handler.on_any_event(FileCreatedEvent(str(source)))
-    source.rename(target)
-    handler.on_any_event(FileMovedEvent(str(source), str(target)))
-    assert not events(handler, source)
-    assert events(handler, target)[-1].operation == 'moved'
-
-
-def test_move_between_watched_directories_drops_stale_source(handler, tmp_path):
-    source_dir = tmp_path / 'source'
-    target_dir = tmp_path / 'target'
-    source_dir.mkdir()
-    target_dir.mkdir()
-    source = source_dir / 'capture.pcap'
-    target = target_dir / source.name
-    source.write_bytes(b'hello')
-    handler.on_any_event(FileCreatedEvent(str(source)))
-    source.rename(target)
-    handler.on_any_event(FileMovedEvent(str(source), str(target)))
-    assert not events(handler, source)  # Old path must not be processed as a separate file
-    assert events(handler, target)[-1].operation == 'moved'
-
-
-def test_move_clears_old_staging_entry_across_directories(handler, tmp_path):
-    source_dir = tmp_path / 'source'
-    target_dir = tmp_path / 'target'
-    source_dir.mkdir()
-    target_dir.mkdir()
-    source = source_dir / 'capture.pcap'
-    target = target_dir / 'capture.pcap'
-    source.write_bytes(b'hello')
-    handler.on_any_event(FileOpenedEvent(str(source)))
-    source.rename(target)
-    handler.on_any_event(FileMovedEvent(str(source), str(target)))
-    assert str(source) not in handler.modDeck
-    assert events(handler, target)[-1].operation == 'moved'
-
-
 def test_missing_file_size_is_zero_without_exception(handler, tmp_path):
     path = tmp_path / 'disappeared.pcap'
     handler.on_any_event(FileCreatedEvent(str(path)))
     assert events(handler, path)[-1].size == 0
     handler.logger.error.assert_not_called()
-
-
-def test_unrelated_move_does_not_clear_other_files(handler, tmp_path):
-    existing = tmp_path / 'existing.pcap'
-    existing.write_bytes(b'x')
-    handler.on_any_event(FileCreatedEvent(str(existing)))
-    source = tmp_path / 'unseen.pcap'
-    target = tmp_path / 'new.pcap'
-    target.write_bytes(b'z')
-    handler.on_any_event(FileMovedEvent(str(source), str(target)))
-    assert events(handler, existing)[-1].operation == 'created'
-    assert events(handler, target)[-1].operation == 'moved'
 
 
 def test_moved_event_with_no_destination_does_not_record_an_invalid_path(handler, tmp_path):

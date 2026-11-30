@@ -138,6 +138,9 @@ class FileOperationEventHandler(FileSystemEventHandler):
     def _track_existing(self, deck, filename, event, operation):
         """Update the primary queue, ignoring metadata-only modifications."""
         entries = deck[filename]
+        # The polling observer reports any mtime change (touch or utime) as a
+        # FileModifiedEvent, even when contents have not changed. An equal
+        # positive size is therefore not evidence of another write.
         if (
             isinstance(event, FileModifiedEvent)
             and operation.size > 0
@@ -167,8 +170,8 @@ class FileOperationEventHandler(FileSystemEventHandler):
             deck[filename].append(operation)
             return deck
 
-        # Keep staging updates in modDeck, not the primary queue: otherwise
-        # an open followed by a same-sized modify used to raise KeyError.
+        # No write has been confirmed yet, so keep this history in modDeck
+        # rather than making the file eligible for processing.
         if staged and staged[-1].operation == operation.operation and operation.operation != EVENT_TYPE_OPENED:
             staged[-1] = operation
         else:
@@ -226,7 +229,11 @@ class FileOperationEventHandler(FileSystemEventHandler):
 
     def on_any_event(self, event):
         """Convert a watchdog notification into a bounded file history entry."""
-        # Watchdog 7+ reports metadata changes and lost-event notifications separately.
+        # Watchdog 7+ reports chmod, chown, utime and xattr changes as attrib
+        # events, which do not represent new file contents. On watchdog 6 the
+        # tuple is empty; the size comparison in _track_existing covers
+        # metadata-only modify events instead.
+        # Lost-event notifications are handled separately by on_events_lost.
         if isinstance(event, ATTRIB_EVENT_TYPES) or event.event_type == EVENT_TYPE_EVENTS_LOST:
             return
         if isinstance(event, FileClosedNoWriteEvent):
@@ -244,11 +251,11 @@ class FileOperationEventHandler(FileSystemEventHandler):
             filename, old_filename = event.src_path, None
             self.logger.debug(f"🗲\t{event.event_type: <10}\t{filename}\t{self.workerPid}")
 
-        # Watchdog can emit metadata-only modify events. The queue uses file
-        # size to ignore no-content-change modifications when possible.
         if not filename:
-            # Unmatched moves out of the watched tree have no destination to
-            # queue, but any history for the source must still be retired.
+            # Defensive handling for a destinationless move: only the full
+            # inotify emitter produces these. Malcolm uses the ordinary
+            # Observer (or PollingObserver), so a move-out is a delete event.
+            # If a destinationless event does arrive, retire its source.
             if old_filename:
                 with self.deck as deck:
                     deck.pop(old_filename, None)
@@ -260,7 +267,8 @@ class FileOperationEventHandler(FileSystemEventHandler):
             # Preserve the existing tolerance for disappearing/inaccessible
             # entries and platform-specific watchdog path irregularities.
             file_size = 0
-        # Closed file notifications from inotify may be processed immediately.
+        # Only the inotify observer emits FileClosedEvent, never polling.
+        # A timestamp of zero marks a file ready for immediate processing.
         operation = OperationEvent(0 if isinstance(event, FileClosedEvent) else self.nowTime, event.event_type, file_size)
         self._record_event(filename, old_filename, event, operation)
 
