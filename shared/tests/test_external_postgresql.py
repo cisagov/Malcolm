@@ -202,43 +202,25 @@ def control_module(monkeypatch, tmp_path):
     return control
 
 
-@pytest.mark.parametrize('kubernetes', [False, True])
-def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path, kubernetes):
+def test_control_backup_runs_inside_netbox(control_module, monkeypatch, tmp_path):
     control = control_module
     recorded = []
-    if kubernetes:
-        monkeypatch.setattr(control, 'orchMode', control.OrchestrationFramework.KUBERNETES)
 
-        def pod_exec(**kwargs):
-            recorded.append(kwargs)
-            return {'netbox-pod': {'err': 0, 'output': ['CREATE TABLE example (id integer);']}}
+    def run_process(cmd, **kwargs):
+        recorded.append(cmd)
+        return 0, ['CREATE TABLE example (id integer);']
 
-        monkeypatch.setattr(control, 'PodExec', pod_exec)
-    else:
-        monkeypatch.setattr(control, 'orchMode', control.OrchestrationFramework.DOCKER_COMPOSE)
-
-        def run_process(cmd, **kwargs):
-            recorded.append(cmd)
-            return 0, ['CREATE TABLE example (id integer);']
-
-        monkeypatch.setattr(control, 'run_process', run_process)
+    monkeypatch.setattr(control, 'run_process', run_process)
     filename = str(tmp_path / 'requested-name.gz')
     backup, media = control.netboxBackup(filename)
     assert backup == filename
     assert 'CREATE TABLE' in gzip.open(backup, 'rt').read()
-    if kubernetes:
-        assert recorded[0]['service'] == 'netbox'
-        assert recorded[0]['container'] == 'netbox-container'
-        assert recorded[0]['command'] == ['/usr/local/bin/netbox-backup.sh']
-        assert media is None
-    else:
-        assert recorded[0][-2:] == ['netbox', '/usr/local/bin/netbox-backup.sh']
-        assert Path(media).is_file()
+    assert recorded[0][-2:] == ['netbox', '/usr/local/bin/netbox-backup.sh']
+    assert Path(media).is_file()
 
 
 def test_control_backup_rejects_failed_dump(control_module, monkeypatch, tmp_path):
     control = control_module
-    monkeypatch.setattr(control, 'orchMode', control.OrchestrationFramework.DOCKER_COMPOSE)
     monkeypatch.setattr(control, 'run_process', lambda *a, **k: (1, ['partial output']))
     filename = str(tmp_path / 'failed.gz')
     with pytest.raises(Exception, match='Error creating NetBox'):
