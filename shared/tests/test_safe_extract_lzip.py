@@ -1,13 +1,9 @@
 """Check subprocess lifetime during single-stream lzip extraction."""
 
 import importlib.util
-<<<<<<< HEAD
-from pathlib import Path
-=======
 import os
 from pathlib import Path
 import shutil
->>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
 import subprocess
 import sys
 
@@ -15,8 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-<<<<<<< HEAD
-=======
 needs_lzip = pytest.mark.skipif(shutil.which("lzip") is None, reason="lzip binary not installed")
 
 
@@ -33,7 +27,6 @@ class _SubprocessShim:
     def __getattr__(self, name):
         return getattr(subprocess, name)
 
->>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
 
 @pytest.fixture
 def extractor(monkeypatch):
@@ -48,20 +41,6 @@ def extractor(monkeypatch):
 
 @pytest.fixture
 def child_process(extractor, monkeypatch):
-<<<<<<< HEAD
-    """Substitute a real, controlled child for the external lzip executable."""
-    processes = []
-    real_popen = subprocess.Popen
-
-    def install(source):
-        def spawn(command, **kwargs):
-            assert command[:3] == ["lzip", "-d", "-c"]
-            proc = real_popen([sys.executable, "-c", source], **kwargs)
-            processes.append(proc)
-            return proc
-
-        monkeypatch.setattr(extractor.subprocess, "Popen", spawn)
-=======
     """Track the decoder child, optionally substituting a controlled Python child for lzip.
 
     install(source) runs `python -c source` in place of lzip; install() runs the real
@@ -78,7 +57,6 @@ def child_process(extractor, monkeypatch):
             return proc
 
         monkeypatch.setattr(extractor, "subprocess", _SubprocessShim(spawn))
->>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
         return processes
 
     yield install
@@ -142,8 +120,6 @@ def test_decoder_failure_reaps_child(extractor, child_process, tmp_path):
 
     assert error.value.returncode == 7
     assert_reaped(processes)
-<<<<<<< HEAD
-=======
 
 
 def _lzip_file(path, data):
@@ -196,4 +172,3 @@ def test_real_lzip_corrupt_input(extractor, child_process, tmp_path):
 
     assert error.value.returncode != 0
     assert_reaped(processes)
->>>>>>> 5055a29bb02b848fc1d7383301cfab5c14c6d731
