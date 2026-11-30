@@ -58,7 +58,7 @@ $ docker compose exec -u $(id -u) suricata bash -c 'suricata_config_populate.py 
 
 Alternately, both Suricata services could be completely restarted with `./scripts/restart -s suricata suricata-live`.
 
-For [Kubernetes deployments of Malcolm](kubernetes.md#Kubernetes), recreating the `suricata-offline-custom-rules-volume` and `suricata-live-custom-rules-volume` configMaps used by the [`suricata`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes/11-suricata.yml) and [`suricata-live`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes/22-suricata-live.yml) containers, respectively, and restarting those containers, will cause changes to custom rules files to be applied.
+For [Kubernetes deployments of Malcolm](kubernetes.md#Kubernetes), custom Suricata rules are mounted from the `suricata-rules` ConfigMap. See the `rule_mount_override` and `suricata_chart_overrides` values in the [Malcolm Helm chart](https://github.com/idaholab/Malcolm-Helm/blob/main/chart/values.yaml) for supplying your own rules, then restart the Suricata pods to apply them.
 
 If the `SURICATA_CUSTOM_RULES_ONLY` [environment variable](malcolm-config.md#MalcolmConfigEnvVars) is set to `true`, Malcolm will bypass the default Suricata rulesets and use only the user-defined rules.
 

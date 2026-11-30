@@ -49,7 +49,6 @@ _base_config +CAPTURE_FLAG:
     CAPTURE_ARKIME_NODE_HOST=
   fi
 
-  ( [[ "${MALCOLM_CONTAINER_RUNTIME:-docker}" == "docker" ]] || [[ "${MALCOLM_CONTAINER_RUNTIME}" == "podman" ]] ) && ORCH_MODE=DOCKER_COMPOSE || ORCH_MODE=KUBERNETES
   ( [[ "${ZEEK_INTEL_ON_STARTUP:-false}" == "true" ]] || [[ -n "${ZEEK_INTEL_CRON_EXPRESSION}" ]] ) && ZEEK_INTEL=true || ZEEK_INTEL=false
   ( [[ -z "${OPENSEARCH_PATH}" ]] || [[ -z "${OPENSEARCH_SNAPSHOT_PATH}" ]] || [[ -z "${FILESCAN_PATH}" ]] || [[ -z "${PCAP_PATH}" ]] || [[ -z "${SURICATA_PATH}" ]] || [[ -z "${ZEEK_PATH}" ]] ) && \
     DEFAULT_PATHS=true || DEFAULT_PATHS=false
@@ -94,7 +93,6 @@ _base_config +CAPTURE_FLAG:
     | .configuration.containerNetworkName = "${NETWORK_NAME}"
     | .configuration.dashboardsDarkMode = ${DARK_MODE:-true}
     | .configuration.dashboardsUrl = "${DASHBOARDS_URL:-http://dashboards:5601/dashboards}"
-    | .configuration.dockerOrchestrationMode = "${ORCH_MODE}"
     | .configuration.exposeFilebeatTcp = ${FILEBEAT_TCP_EXPOSE:-false}
     | .configuration.exposeLogstash = ${LOGSTASH_EXPOSE:-false}
     | .configuration.exposeOpenSearch = ${OPENSEARCH_EXPOSE:-false}
@@ -279,7 +277,6 @@ auth-setup:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
     --profile "${MALCOLM_PROFILE:-malcolm}" \
     --auth-method "${AUTH_METHOD:-basic}" \
     --auth-generate-opensearch-internal-creds "${AUTH_GENERATE_OPENSEARCH_CREDS}" \
@@ -313,7 +310,6 @@ logs *SERVICES:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
     --profile "${MALCOLM_PROFILE:-malcolm}" \
     -s {{SERVICES}}
 
@@ -324,7 +320,6 @@ status *SERVICES:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
     --profile "${MALCOLM_PROFILE:-malcolm}" \
     -s {{SERVICES}}
 
@@ -335,9 +330,7 @@ wipe:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
-    --profile "${MALCOLM_PROFILE:-malcolm}" \
-    --delete-namespace "${MALCOLM_K8S_DELETE_NAMESPACE:-false}"
+    --profile "${MALCOLM_PROFILE:-malcolm}"
 
 nuke:
   {{call_recipe}} wipe
@@ -351,7 +344,6 @@ stop:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
     --profile "${MALCOLM_PROFILE:-malcolm}"
 
 start:
@@ -362,16 +354,7 @@ start:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
-    --profile "${MALCOLM_PROFILE:-malcolm}" \
-    --image-source "${MALCOLM_K8S_IMAGE_SOURCE:-ghcr.io/idaholab/Malcolm}" \
-    --image-tag "${MALCOLM_K8S_IMAGE_TAG:-main}" \
-    --inject-resources "${MALCOLM_K8S_INJECT_RESOURCES:-false}" \
-    --no-capabilities "${MALCOLM_K8S_NO_CAPABILITIES:-false}" \
-    --no-capture-pods "${MALCOLM_K8S_NO_CAPTURE_PODS:-true}" \
-    --dry-run "${MALCOLM_K8S_DRY_RUN:-false}" \
-    --separate-heavy-workloads "${MALCOLM_K8S_SEPARATE_HEAVY_WORKLOADS:-false}" \
-    --skip-persistent-volume-checks "${MALCOLM_K8S_SKIP_PERSISTENT_VOLUME_CHECKS:-false}"
+    --profile "${MALCOLM_PROFILE:-malcolm}"
 
 restart *SERVICES:
   #!/usr/bin/env bash
@@ -381,14 +364,7 @@ restart *SERVICES:
     --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
     --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --namespace "${MALCOLM_K8S_NAMESPACE:-malcolm}" \
     --profile "${MALCOLM_PROFILE:-malcolm}" \
-    --image-source "${MALCOLM_K8S_IMAGE_SOURCE:-ghcr.io/idaholab/Malcolm}" \
-    --image-tag "${MALCOLM_K8S_IMAGE_TAG:-main}" \
-    --inject-resources "${MALCOLM_K8S_INJECT_RESOURCES:-false}" \
-    --no-capabilities "${MALCOLM_K8S_NO_CAPABILITIES:-false}" \
-    --no-capture-pods "${MALCOLM_K8S_NO_CAPTURE_PODS:-true}" \
-    --skip-persistent-volume-checks "${MALCOLM_K8S_SKIP_PERSISTENT_VOLUME_CHECKS:-false}" \
     -s {{SERVICES}}
 
 build *SERVICES:

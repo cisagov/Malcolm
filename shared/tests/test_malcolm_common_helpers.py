@@ -10,37 +10,6 @@ import pytest
 import malcolm_common
 
 ###################################################################################################
-# ParseK8sMemoryToMib
-
-
-@pytest.mark.parametrize(
-    'value, expected',
-    [
-        ('512Mi', 512),
-        ('2Gi', 2048),
-        ('1.5Gi', 1536),
-        ('1Ti', 1024 * 1024),
-        ('1024Ki', 1),
-        ('2G', 1907),
-        ('500M', 476),
-        ('2000000k', 1907),
-        ('1073741824', 1024),
-        ('1e9', 953),
-        ('1E', 953674316406),  # exabyte suffix, not an exponent
-        (' 4Gi ', 4096),
-        (2147483648, 2048),
-    ],
-)
-def test_parse_k8s_memory_to_mib(value, expected):
-    assert malcolm_common.ParseK8sMemoryToMib(value) == expected
-
-
-@pytest.mark.parametrize('value', ['', 'junk', 'Gi', '2g', '2gi', '2 Gi', None])
-def test_parse_k8s_memory_to_mib_unparseable(value):
-    assert malcolm_common.ParseK8sMemoryToMib(value) == 0
-
-
-###################################################################################################
 # GetExposedPorts
 
 
@@ -320,25 +289,6 @@ def test_build_bound_path_replacers_uses_supplied_dirs():
 
 ###################################################################################################
 # memory, CPU and value parsing
-
-
-@pytest.mark.parametrize(
-    'value, expected',
-    [
-        ('-Xmx4g -Xms4g', 4096),
-        ('-Xms1g -Xmx4g', 4096),  # Xmx wins over Xms regardless of order
-        ('-Xms2g', 2048),
-        ('-Xmx512m', 512),
-        ('-XMX2G', 2048),
-        ('-Xmx512k', 1),
-        ('-Xmx2048k', 2),
-        ('-Xmx4096', 0),
-        ('-Dfoo=bar', 0),
-        ('', 0),
-    ],
-)
-def test_get_mem_megabytes_from_java_opts_line(value, expected):
-    assert malcolm_common.GetMemMegabytesFromJavaOptsLine(value) == expected
 
 
 @pytest.mark.parametrize(

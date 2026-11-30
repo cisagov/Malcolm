@@ -10,7 +10,6 @@ import pytest
 
 import malcolm_utils
 
-
 ###################################################################################################
 # isprivateip / isipaddress
 

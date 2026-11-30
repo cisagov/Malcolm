@@ -601,9 +601,7 @@ def WriteLogstash(records, f):
     print('\n}', file=f)
 
     # time fields (other than ts) need to be converted from epoch seconds in 1400_zeek_convert.conf
-    timeFields = [
-        f'"[zeek][{r["log"]}][{x["name"]}]"' for r in records for x in LoggedFields(r) if x['type'] == 'time'
-    ]
+    timeFields = [f'"[zeek][{r["log"]}][{x["name"]}]"' for r in records for x in LoggedFields(r) if x['type'] == 'time']
     if timeFields:
         print('', file=f)
         print('# time fields to add to @zeek_time_fields in ./logstash/pipelines/zeek/1400_zeek_convert.conf', file=f)

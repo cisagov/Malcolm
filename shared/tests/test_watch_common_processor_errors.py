@@ -35,9 +35,7 @@ def test_processor_exception_is_logged_and_the_worker_continues(tmp_path, monkey
     logger = Mock()
     monkeypatch.setattr(watch_common.time, 'sleep', lambda _: None)
 
-    watch_common.ProcessFileEventWorker(
-        [handler, observer, processor, {}, 0, AtomicInt(value=0), [False], logger]
-    )
+    watch_common.ProcessFileEventWorker([handler, observer, processor, {}, 0, AtomicInt(value=0), [False], logger])
 
     assert processed == [str(good)]
     logger.exception.assert_called_once()

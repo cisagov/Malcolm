@@ -18,6 +18,7 @@ from anyio.from_thread import start_blocking_portal
 from watchdog.events import DirCreatedEvent, EventsLostEvent
 from watchdog.observers.polling import PollingObserver
 
+
 @pytest.fixture(params=['asyncio', 'trio'])
 def portal(request):
     if request.param == 'trio' and importlib.util.find_spec('trio') is None:

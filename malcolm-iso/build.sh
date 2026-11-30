@@ -223,7 +223,6 @@ PYCODE
   cp ./config/*.yml "$MALCOLM_DEST_DIR/config/"
   cp ./scripts/malcolm_common.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/malcolm_constants.py "$MALCOLM_DEST_DIR/scripts/"
-  cp ./scripts/malcolm_kubernetes.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/malcolm_utils.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/package_zeek_logs.sh "$MALCOLM_DEST_DIR/scripts/"
   cp ./arkime/etc/wise.ini.example "$MALCOLM_DEST_DIR/arkime/etc/"
