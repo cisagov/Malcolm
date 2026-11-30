@@ -46,9 +46,7 @@ def observers(filescan_watcher, monkeypatch):
     created = {'inotify': [], 'polling': []}
 
     def install(fail_in=None, error=errno.ENOSPC):
-        monkeypatch.setattr(
-            filescan_watcher, 'Observer', make_fake_observer_class(created['inotify'], fail_in, error)
-        )
+        monkeypatch.setattr(filescan_watcher, 'Observer', make_fake_observer_class(created['inotify'], fail_in, error))
         monkeypatch.setattr(filescan_watcher, 'PollingObserver', make_fake_observer_class(created['polling']))
         return created
 

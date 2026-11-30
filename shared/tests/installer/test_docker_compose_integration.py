@@ -233,13 +233,12 @@ class TestDockerComposeIntegration(BaseInstallerTest):
         """Test the complete ancillary configs generation flow."""
         from scripts.installer.platforms.linux import LinuxInstaller
         from scripts.installer.core.install_context import InstallContext
-        from scripts.malcolm_constants import OrchestrationFramework
 
         malcolm_config = MalcolmConfig()
         malcolm_config.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, "podman")
 
         # Create platform and context for the run function
-        platform = LinuxInstaller(OrchestrationFramework.DOCKER_COMPOSE, None, debug=True)
+        platform = LinuxInstaller(None, debug=True)
         ctx = InstallContext()
 
         result = update_compose_files(malcolm_config, self.config_dir, None, platform, ctx)
@@ -286,10 +285,9 @@ def run_standalone_test():
 
     from scripts.installer.platforms.linux import LinuxInstaller
     from scripts.installer.core.install_context import InstallContext
-    from scripts.malcolm_constants import OrchestrationFramework
 
     # Create platform and context for the run function
-    platform = LinuxInstaller(OrchestrationFramework.DOCKER_COMPOSE, None, debug=True)
+    platform = LinuxInstaller(None, debug=True)
     ctx = InstallContext()
 
     result = update_compose_files(malcolm_config, config_dir, None, platform, ctx)

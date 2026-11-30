@@ -107,7 +107,7 @@ Contributors adding a service should use `expose` rather than `ports`, and route
 
 #### Kubernetes
 
-Kubernetes deployments have their own exposure model and the reasoning above does not carry over. The example ingress manifests expose the forwarder ports through load balancers, which in a cloud deployment means they are internet-facing unless restricted. A Kubernetes cluster may also run workloads that are not part of Malcolm and are therefore outside the trust domain described above, so restricting access to Malcolm's internal services with a `NetworkPolicy`, such that only `nginx-proxy` and Malcolm's own services can reach them, is recommended.
+Kubernetes deployments, which use the [Malcolm Helm chart](kubernetes.md#Kubernetes), have their own exposure model and the reasoning above does not carry over. What is reachable from outside the cluster depends on the chart's ingress and service settings and on any additional load balancers an operator creates for the forwarder ports, which in a cloud deployment are internet-facing unless restricted. A Kubernetes cluster may also run workloads that are not part of Malcolm and are therefore outside the trust domain described above, so restricting access to Malcolm's internal services with a `NetworkPolicy`, such that only `nginx-proxy` and Malcolm's own services can reach them, is recommended.
 
 ### <a name="SensorEnclave"></a>The aggregator and sensor enclave
 
@@ -132,7 +132,7 @@ The startup work that needs root is in [`shared/bin/docker-uid-gid-setup.sh`]({{
 * `chown` files that belonged to the image's build-time UID over to the configured one, and create directories named in `PUSER_MKDIR`.
 * Copy any CA certificates from `PUSER_CA_TRUST` into the image's trust store and run `update-ca-certificates`, which writes to root-owned paths.
 * Apply `ulimit` values that cannot be raised after privileges are dropped.
-* Rsync Kubernetes configmap directories into their parent directories, since configmap mounts are read-only and several services need to write alongside their configuration files.
+* Rsync Kubernetes ConfigMap directories (as mounted by the Malcolm Helm chart) into their parent directories, since ConfigMap mounts are read-only and several services need to write alongside their configuration files.
 
 None of that is reachable by an attacker: it happens before the service starts, and it does not process attacker-controlled input.
 

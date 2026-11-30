@@ -5,7 +5,7 @@
 
 import enum
 from collections import defaultdict
-from enum import Enum, Flag, auto
+from enum import Enum, auto
 
 ###################################################################################################
 PROFILE_KEY = "MALCOLM_PROFILE"
@@ -53,14 +53,9 @@ class PresentationMode(Enum):
 
 
 ###################################################################################################
-# Constants for Malcolm image prefix and dotfile secret key
+# Constants for Malcolm image prefix and version
 MALCOLM_IMAGE_PREFIX = "ghcr.io/idaholab/malcolm/"
 MALCOLM_VERSION = "26.11.0"
-
-###################################################################################################
-# Constants for Malcolm configmap directory replacer
-MALCOLM_DOTFILE_SECRET_KEY = "K8S_SECRET"
-MALCOLM_CONFIGMAP_DIR_REPLACER = "_MALDIR_"
 
 ###################################################################################################
 # Directory path constants
@@ -451,15 +446,6 @@ DATABASE_MODE_ENUMS["elasticsearch-remote"] = DatabaseMode.ElasticsearchRemote
 class ImageArchitecture(Enum):
     AMD64 = "amd64"
     ARM64 = "arm64"
-
-
-class OrchestrationFramework(Flag):
-    UNKNOWN = auto()
-    DOCKER_COMPOSE = auto()
-    KUBERNETES = auto()
-
-
-OrchestrationFrameworksSupported = OrchestrationFramework.DOCKER_COMPOSE | OrchestrationFramework.KUBERNETES
 
 
 class WidgetType(Enum):

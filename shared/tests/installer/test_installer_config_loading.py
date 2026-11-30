@@ -23,7 +23,7 @@ if (_repo_root := str(Path(__file__).resolve().parents[3])) not in sys.path:
     sys.path.append(_repo_root)
 
 from scripts.malcolm_common import SYSTEM_INFO
-from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM, OrchestrationFramework
+from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM
 from scripts.installer.utils.logger_utils import InstallerLogger
 
 InstallerLogger.set_console_output(False)
@@ -39,7 +39,6 @@ from scripts.installer.utils.env_file_utils import restore_raw_env_files, write_
 from scripts.installer.utils.exceptions import FileOperationError
 from scripts.installer.utils.settings_file_handler import SETTINGS_FILE_FORMAT_VERSION, SettingsFileHandler
 from scripts.malcolm_utils import base64_encode_files_in_dir
-
 
 # ---------------------------------------------------------------------------------------------
 # helpers
@@ -189,7 +188,7 @@ def test_iso_prune_settings_do_not_turn_pcap_management_back_on(tmp_path):
     loaded = MalcolmConfig()
     with loaded.bulk_load():
         loaded.load_from_env_files(str(env_dir))
-        loaded.load_from_orchestration_file(str(env_dir), compose)
+        loaded.load_from_compose_file(str(env_dir), compose)
 
     assert loaded.get_value(KEY_CONFIG_ITEM_CLEAN_UP_OLD_ARTIFACTS) is True
     assert loaded.get_value(KEY_CONFIG_ITEM_ARKIME_MANAGE_PCAP) is False
@@ -205,7 +204,7 @@ def test_iso_reachback_acl_from_compose_is_kept_until_remote_host_changes(tmp_pa
     loaded = MalcolmConfig()
     with loaded.bulk_load():
         loaded.load_from_env_files(str(env_dir))
-        loaded.load_from_orchestration_file(str(env_dir), compose)
+        loaded.load_from_compose_file(str(env_dir), compose)
     assert loaded.get_value(KEY_CONFIG_ITEM_REACHBACK_REQUEST_ACL) == ["10.0.0.5"]
 
     loaded.set_value(KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST, "192.168.1.20")
@@ -258,15 +257,27 @@ def test_raw_backup_fills_in_what_the_configuration_section_lacks(tmp_path):
     assert loaded.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 5  # configuration section wins
 
 
-def test_command_line_orchestration_mode_beats_imported_settings(tmp_path):
-    export_settings(MalcolmConfig(), tmp_path / "settings.json")  # docker compose
+def test_command_line_value_beats_imported_settings(tmp_path):
+    exported = MalcolmConfig()
+    exported.set_value(KEY_CONFIG_ITEM_LS_WORKERS, 3)
+    export_settings(exported, tmp_path / "settings.json")
     cfg = MalcolmConfig()
     with cfg.bulk_load():
-        cfg.load_value(
-            KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, OrchestrationFramework.KUBERNETES, LoadSource.COMMAND_LINE
-        )
+        cfg.load_value(KEY_CONFIG_ITEM_LS_WORKERS, 7, LoadSource.COMMAND_LINE)
         import_settings(tmp_path / "settings.json", cfg)
-    assert cfg.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE) == OrchestrationFramework.KUBERNETES
+    assert cfg.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 7
+
+
+def test_settings_file_with_removed_orchestration_mode_still_loads(tmp_path):
+    # settings files exported before orchestration mode was removed carry a dockerOrchestrationMode item
+    exported = MalcolmConfig()
+    exported.set_value(KEY_CONFIG_ITEM_LS_WORKERS, 5)
+    data = export_settings(exported, tmp_path / "settings.json")
+    data["configuration"]["dockerOrchestrationMode"] = "KUBERNETES"
+    (tmp_path / "settings.json").write_text(json.dumps(data))
+    loaded = import_settings(tmp_path / "settings.json")
+    assert loaded.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 5
+    assert loaded.get_item("dockerOrchestrationMode") is None
 
 
 def test_compose_storage_path_beats_iso_preseed():
@@ -441,15 +452,13 @@ def test_env_var_lookup_by_item_key():
     assert "ARKIME_LIVE_CAPTURE" in names
 
 
-def test_suggested_memory_sizes_survive_env_load_on_kubernetes(tmp_path):
-    # a value equal to this host's suggested size used to be skipped on load, which let the
-    #   Kubernetes defaults replace it
+def test_suggested_memory_sizes_survive_env_load(tmp_path):
+    # a value equal to this host's suggested size used to be skipped on load, which let another
+    #   default replace it
     cfg = MalcolmConfig()
-    cfg.set_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, OrchestrationFramework.KUBERNETES)
     cfg.set_value(KEY_CONFIG_ITEM_LS_MEMORY, SYSTEM_INFO["suggested_ls_memory"])
     cfg.set_value(KEY_CONFIG_ITEM_OS_MEMORY, SYSTEM_INFO["suggested_os_memory"])
     loaded = env_round_trip(cfg, tmp_path)
-    assert loaded.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE) == OrchestrationFramework.KUBERNETES
     assert loaded.get_value(KEY_CONFIG_ITEM_LS_MEMORY) == SYSTEM_INFO["suggested_ls_memory"]
     assert loaded.get_value(KEY_CONFIG_ITEM_OS_MEMORY) == SYSTEM_INFO["suggested_os_memory"]
 
@@ -648,7 +657,11 @@ def test_blank_in_settings_file_for_a_setting_that_cannot_be_blank_keeps_the_def
     export_settings(MalcolmConfig(), tmp_path / "settings.json")
     settings = json.loads((tmp_path / "settings.json").read_text())
     defaults = MalcolmConfig()
-    for key in (KEY_CONFIG_ITEM_LS_MEMORY, KEY_CONFIG_ITEM_OS_MEMORY, KEY_CONFIG_ITEM_INDEX_MANAGEMENT_SPI_DATA_RETENTION):
+    for key in (
+        KEY_CONFIG_ITEM_LS_MEMORY,
+        KEY_CONFIG_ITEM_OS_MEMORY,
+        KEY_CONFIG_ITEM_INDEX_MANAGEMENT_SPI_DATA_RETENTION,
+    ):
         assert not defaults.get_item(key).accept_blank
         settings["configuration"][key] = ""
     settings["configuration"][KEY_CONFIG_ITEM_ZEEK_INTEL_CRON_EXPRESSION] = ""  # this one accepts a blank
@@ -657,7 +670,11 @@ def test_blank_in_settings_file_for_a_setting_that_cannot_be_blank_keeps_the_def
     imported = import_settings(tmp_path / "settings.json")
     assert imported.get_load_issues() == {}
     assert validate_required(imported) == []
-    for key in (KEY_CONFIG_ITEM_LS_MEMORY, KEY_CONFIG_ITEM_OS_MEMORY, KEY_CONFIG_ITEM_INDEX_MANAGEMENT_SPI_DATA_RETENTION):
+    for key in (
+        KEY_CONFIG_ITEM_LS_MEMORY,
+        KEY_CONFIG_ITEM_OS_MEMORY,
+        KEY_CONFIG_ITEM_INDEX_MANAGEMENT_SPI_DATA_RETENTION,
+    ):
         assert imported.get_value(key) == defaults.get_value(key), key
     assert imported.get_value(KEY_CONFIG_ITEM_ZEEK_INTEL_CRON_EXPRESSION) == ""
 

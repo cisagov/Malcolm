@@ -260,9 +260,9 @@ def collect_image_downloads(orgs, api_session, html_session, image_patterns, tag
         for package in iter_api_pages(api_session, url, {'package_type': 'container'}):
             if not isinstance(package, dict) or not matches_any(package.get('name'), image_patterns):
                 continue
-            pulls.update(collect_package_pull_counts(
-                package, api_session, html_session, tag_patterns, date_from, date_to
-            ))
+            pulls.update(
+                collect_package_pull_counts(package, api_session, html_session, tag_patterns, date_from, date_to)
+            )
     return pulls
 
 
@@ -303,11 +303,13 @@ def main():
 
     gh = github.login(token=args.githubToken)
     api_session = requests.Session()
-    api_session.headers.update({
-        'Accept': 'application/vnd.github.v3+json',
-        'Authorization': f'token {args.githubToken}',
-        'X-GitHub-Api-Version': '2022-11-28',
-    })
+    api_session.headers.update(
+        {
+            'Accept': 'application/vnd.github.v3+json',
+            'Authorization': f'token {args.githubToken}',
+            'X-GitHub-Api-Version': '2022-11-28',
+        }
+    )
     html_session = requests.Session()
 
     asset_downloads = defaultdict(int)
@@ -321,9 +323,13 @@ def main():
         orgs.append(owner)
         if asset_patterns:
             repo = gh.repository(owner, name)
-            collect_release_downloads(repo, owner, date_from, date_to, asset_patterns, release_patterns, asset_downloads)
+            collect_release_downloads(
+                repo, owner, date_from, date_to, asset_patterns, release_patterns, asset_downloads
+            )
 
-    image_pulls = collect_image_downloads(orgs, api_session, html_session, image_patterns, tag_patterns, date_from, date_to)
+    image_pulls = collect_image_downloads(
+        orgs, api_session, html_session, image_patterns, tag_patterns, date_from, date_to
+    )
     print(json.dumps(combine_statistics(asset_downloads, image_pulls)))
     return 0
 

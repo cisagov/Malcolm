@@ -476,7 +476,7 @@ options:
   -v [DEBUG], --verbose [DEBUG]
                         Verbose output
   -f <string>, --file <string>
-                        Docker compose or kubeconfig YML file
+                        docker-compose YML file
   -e <string>, --environment-dir <string>
                         Directory containing Malcolm's .env files
 

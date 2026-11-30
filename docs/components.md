@@ -27,7 +27,7 @@ Malcolm leverages the following excellent open source tools, among others:
     - [Docker](https://www.docker.com/)
     - [Podman](https://podman.io/)
         - Note: when using rootless Podman, Malcolm cannot perform [traffic capture on local network interfaces](live-analysis.md#LocalPCAP), though it can accept metadata forwarded from a [network sensor appliance](live-analysis.md#Hedgehog)
-* For distributed or cloud deployment, Malcolm can be deployed using [Kubernetes](kubernetes.md#Kubernetes) (on-prem or, for example, on [AWS](aws.md#AWS)) via standard manifests or, for scalable deployments, the [Malcolm Helm chart](github.com/idaholab/Malcolm-Helm) (currently in beta)
+* For distributed or cloud deployment, Malcolm can be deployed on [Kubernetes](kubernetes.md#Kubernetes) (on-prem or, for example, on [AWS](aws.md#AWSEKSAuto)) using the [Malcolm Helm chart](https://github.com/idaholab/Malcolm-Helm)
 * [NetBox](https://netbox.dev/) - a suite for modeling and documenting modern networks; used to [enrich](asset-interaction-analysis.md#AssetInteractionAnalysis) network log data with asset inventory information
 * [PostgreSQL](https://www.postgresql.org/) - a relational database used for storing configuration and state for several Malcolm components
 * [Valkey](https://valkey.io/) - an in-memory data store for caching session information for various Malcolm components

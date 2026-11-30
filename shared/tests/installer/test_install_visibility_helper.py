@@ -3,7 +3,6 @@
 
 import unittest
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.core.config_item import ConfigItem
 from scripts.installer.core.visibility import install_item_is_visible as installation_item_is_visible
 from scripts.installer.configs.constants.installation_item_keys import (
@@ -14,44 +13,6 @@ from scripts.installer.configs.constants.installation_item_keys import (
 
 
 class TestInstallVisibilityHelper(unittest.TestCase):
-    def test_k8s_hides_docker_and_podman_items(self):
-        # item visible only for docker
-        docker_item = ConfigItem(
-            key="dummyDocker",
-            label="Docker-only",
-            default_value=False,
-        )
-        docker_item.metadata["visible_when_runtime"] = "docker"
-
-        # item visible only for podman
-        podman_item = ConfigItem(
-            key="dummyPodman",
-            label="Podman-only",
-            default_value=False,
-        )
-        podman_item.metadata["visible_when_runtime"] = "podman"
-
-        self.assertFalse(
-            installation_item_is_visible(
-                ctx=None,
-                key=docker_item.key,
-                item=docker_item,
-                orchestration_mode=OrchestrationFramework.KUBERNETES,
-                runtime_bin="docker",
-                image_archive_path=None,
-            )
-        )
-        self.assertFalse(
-            installation_item_is_visible(
-                ctx=None,
-                key=podman_item.key,
-                item=podman_item,
-                orchestration_mode=OrchestrationFramework.KUBERNETES,
-                runtime_bin="podman",
-                image_archive_path=None,
-            )
-        )
-
     def test_runtime_filtering(self):
         item = ConfigItem(
             key="rtItem",
@@ -65,7 +26,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=item.key,
                 item=item,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="docker",
                 image_archive_path=None,
             )
@@ -75,7 +35,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=item.key,
                 item=item,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="podman",
                 image_archive_path=None,
             )
@@ -94,7 +53,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=load_item.key,
                 item=load_item,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="docker",
                 image_archive_path=None,
             )
@@ -105,7 +63,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=load_item.key,
                 item=load_item,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="docker",
                 image_archive_path="/tmp/images.tar",
             )
@@ -125,7 +82,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=docker_install.key,
                 item=docker_install,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="docker",
                 image_archive_path=None,
                 docker_installed=True,
@@ -146,7 +102,6 @@ class TestInstallVisibilityHelper(unittest.TestCase):
                 ctx=None,
                 key=compose_install.key,
                 item=compose_install,
-                orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
                 runtime_bin="docker",
                 image_archive_path=None,
                 docker_installed=True,

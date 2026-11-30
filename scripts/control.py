@@ -14,7 +14,6 @@ import fileinput
 import getpass
 import glob
 import gzip
-import json
 import logging
 import os
 from pathlib import Path
@@ -69,7 +68,6 @@ from malcolm_common import (
     BoundPath,
     ChooseOne,
     ClearScreen,
-    DetermineYamlFileFormat,
     DialogCanceledException,
     DisplayMessage,
     DisplayProgramBox,
@@ -78,13 +76,11 @@ from malcolm_common import (
     GetExposedPorts,
     GetMalcolmPath,
     GetUidGidFromEnv,
-    KubernetesDynamic,
+    IsDockerComposeFile,
     LocalPathForContainerBindMount,
     MainDialog,
     MalcolmAuthFilesExist,
     MalcolmTmpPath,
-    OrchestrationFramework,
-    OrchestrationFrameworksSupported,
     posInt,
     ProcessLogLine,
     ScriptPath,
@@ -100,7 +96,6 @@ from malcolm_utils import (
     CountUntilException,
     bool_to_str,
     deep_get,
-    dictsearch,
     EscapeAnsi,
     EscapeForCurl,
     flatten,
@@ -122,23 +117,10 @@ from malcolm_utils import (
     which,
 )
 
-from malcolm_kubernetes import (
-    CheckPersistentStorageDefs,
-    get_node_hostnames_and_ips,
-    GetPodNamesForService,
-    PodExec,
-    PrintNodeStatus,
-    PrintPodStatus,
-    REQUIRED_VOLUME_OBJECTS,
-    StartMalcolm,
-    StopMalcolm,
-)
-
 from base64 import b64encode
 from collections import defaultdict, namedtuple
 from subprocess import PIPE, STDOUT, DEVNULL, Popen, TimeoutExpired
 from urllib.parse import urlparse
-from itertools import chain, groupby
 
 try:
     from contextlib import nullcontext
@@ -166,9 +148,7 @@ dockerBin = None
 #   it will be flattened in run_process
 dockerComposeBin = None
 dockerComposeYaml = None
-kubeImported = None
 opensslBin = None
-orchMode = None
 shuttingDown = [False]
 yamlImported = None
 dotenvImported = None
@@ -201,7 +181,6 @@ def shutdown_handler(signum, frame):
 def checkEnvFilesAndValues():
     global args
     global dockerComposeBin
-    global orchMode
     global dotenvImported
     global yamlImported
 
@@ -266,7 +245,8 @@ def checkEnvFilesAndValues():
                             )
                             if not os.path.isfile(sourceEnvFileName):
                                 sourceEnvFileName = os.path.join(
-                                    examplesConfigDir, next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env.example'
+                                    examplesConfigDir,
+                                    next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env.example',
                                 )
                             if os.path.isfile(sourceEnvFileName):
                                 sourceVars = dotenvImported.dotenv_values(sourceEnvFileName)
@@ -362,12 +342,8 @@ def checkEnvFilesAndValues():
                             ]
                             # if changes were made, update the .env file
                             if allLines != filteredLines:
-                                # if all that remains are comments, blank lines, or the K8S_SECRET key, just delete the .env file
-                                remainingLines = [
-                                    x
-                                    for x in filteredLines
-                                    if (len(x) > 0) and (not x.startswith('#')) and (not x.startswith('K8S_SECRET'))
-                                ]
+                                # if all that remains are comments or blank lines, just delete the .env file
+                                remainingLines = [x for x in filteredLines if (len(x) > 0) and (not x.startswith('#'))]
                                 if remainingLines:
                                     # write the remaining unfiltered lines to the .env file
                                     logging.info(f"Removing {keys} from {os.path.basename(envFileName)}")
@@ -408,16 +384,10 @@ def checkEnvFilesAndValues():
                             print(f"{missingVar}={exampleValues[missingVar]}", file=envFileHandle)
 
         # files or directories that need to be relocated, only if:
-        #   - deployment mode is docker compose
         #   - Malcolm is not running
         #   - the source exists
         #   - the destination does not exist
-        if (
-            envVarActionsYaml
-            and isinstance(envVarActionsYaml, dict)
-            and (orchMode is OrchestrationFramework.DOCKER_COMPOSE)
-            and ('relocated_files' in envVarActionsYaml)
-        ):
+        if envVarActionsYaml and isinstance(envVarActionsYaml, dict) and ('relocated_files' in envVarActionsYaml):
             osEnv = os.environ.copy()
             if not args.noTmpDirOverride:
                 osEnv['TMPDIR'] = MalcolmTmpPath
@@ -484,7 +454,6 @@ def getNginxAuthMethod():
 
 def malcolm_iso_services_op(start):
     global args
-    global orchMode
     global dockerComposeYaml
     global dotenvImported
 
@@ -530,7 +499,6 @@ def malcolm_iso_services_op(start):
         if (
             SYSTEM_INFO["malcolm_iso_install"]
             and dockerComposeYaml
-            and (orchMode is OrchestrationFramework.DOCKER_COMPOSE)
             and (service_settings := deep_get(dockerComposeYaml, [COMPOSE_MALCOLM_EXTENSION, service_type], {}))
             and isinstance(service_settings, dict)
         ):
@@ -585,7 +553,6 @@ def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global orchMode
 
     err = -1
     results = []
@@ -594,204 +561,168 @@ def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
     keystoreBinProc = f"/usr/share/{service}/bin/{service}-keystore"
     uidGidDict = GetUidGidFromEnv(args.configDir)
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # if we're using docker-uid-gid-setup.sh to drop privileges as we spin up a container
-        dockerUidGuidSetup = "/usr/local/bin/docker-uid-gid-setup.sh"
+    # if we're using docker-uid-gid-setup.sh to drop privileges as we spin up a container
+    dockerUidGuidSetup = "/usr/local/bin/docker-uid-gid-setup.sh"
 
-        # compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
+    # compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
 
-        # open up the docker-compose file and "grep" for the line where the keystore file
-        # is bind-mounted into the service container (once and only once). the bind
-        # mount needs to exist in the YML file and the local directory containing the
-        # keystore file needs to exist (although the file itself might not yet).
-        # also get PUID and PGID variables from the docker-compose file.
-        localKeystore = None
-        localKeystoreDir = None
-        localKeystorePreExists = False
-        composeFileKeystore = f"/usr/share/{service}/config/persist/{service}.keystore"
-        volumeKeystore = f"/usr/share/{service}/config/{service}.keystore"
-        volumeKeystoreDir = os.path.dirname(volumeKeystore)
+    # open up the docker-compose file and "grep" for the line where the keystore file
+    # is bind-mounted into the service container (once and only once). the bind
+    # mount needs to exist in the YML file and the local directory containing the
+    # keystore file needs to exist (although the file itself might not yet).
+    # also get PUID and PGID variables from the docker-compose file.
+    localKeystore = None
+    localKeystoreDir = None
+    localKeystorePreExists = False
+    composeFileKeystore = f"/usr/share/{service}/config/persist/{service}.keystore"
+    volumeKeystore = f"/usr/share/{service}/config/{service}.keystore"
+    volumeKeystoreDir = os.path.dirname(volumeKeystore)
 
-        try:
-            localKeystore = LocalPathForContainerBindMount(
-                service,
-                dockerComposeYaml,
-                composeFileKeystore,
-                GetMalcolmPath(),
+    try:
+        localKeystore = LocalPathForContainerBindMount(
+            service,
+            dockerComposeYaml,
+            composeFileKeystore,
+            GetMalcolmPath(),
+        )
+        if localKeystore:
+            localKeystore = os.path.realpath(localKeystore)
+            localKeystoreDir = os.path.dirname(localKeystore)
+
+        if (localKeystore is not None) and os.path.isdir(localKeystoreDir):
+            localKeystorePreExists = os.path.isfile(localKeystore)
+
+            dockerCmd = None
+
+            # determine if Malcolm is running; if so, we'll use docker-compose exec; otherwise, we'll use docker run
+            err, out = run_process(
+                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps', '-q', service],
+                env=osEnv,
+                stderr=False,
+                debug=log_level_is_debug(args.verbose),
             )
-            if localKeystore:
-                localKeystore = os.path.realpath(localKeystore)
-                localKeystoreDir = os.path.dirname(localKeystore)
+            out[:] = [x for x in out if x]
+            if (err == 0) and (len(out) > 0):
+                # Malcolm is running, we can use an existing container
 
-            if (localKeystore is not None) and os.path.isdir(localKeystoreDir):
-                localKeystorePreExists = os.path.isfile(localKeystore)
+                # assemble the service-keystore command
+                dockerCmd = [
+                    dockerComposeBin,
+                    '--profile',
+                    args.composeProfile,
+                    '-f',
+                    args.composeFile,
+                    'exec',
+                    # if using stdin, indicate the container is "interactive", else noop (duplicate --rm)
+                    '-T' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
+                    # execute as UID:GID in docker-compose.yml file
+                    '-u',
+                    f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
+                    # the work directory in the container is the directory to contain the keystore file
+                    '-w',
+                    volumeKeystoreDir,
+                    # the service name
+                    service,
+                    # the executable filespec
+                    keystoreBinProc,
+                ]
 
-                dockerCmd = None
+            else:
+                # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
 
-                # determine if Malcolm is running; if so, we'll use docker-compose exec; otherwise, we'll use docker run
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps', '-q', service],
-                    env=osEnv,
-                    stderr=False,
-                    debug=log_level_is_debug(args.verbose),
-                )
-                out[:] = [x for x in out if x]
-                if (err == 0) and (len(out) > 0):
-                    # Malcolm is running, we can use an existing container
+                # "grep" the docker image out of the service's image: value from the docker-compose YML file
+                serviceImage = None
+                composeFileLines = list()
+                with open(args.composeFile, 'r') as f:
+                    composeFileLines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
+                if (len(composeFileLines) > 0) and (len(composeFileLines[0]) > 0):
+                    imageLineValues = composeFileLines[0].split()
+                    if len(imageLineValues) > 1:
+                        serviceImage = imageLineValues[1]
 
+                if serviceImage is not None:
                     # assemble the service-keystore command
                     dockerCmd = [
-                        dockerComposeBin,
-                        '--profile',
-                        args.composeProfile,
-                        '-f',
-                        args.composeFile,
-                        'exec',
-                        # if using stdin, indicate the container is "interactive", else noop (duplicate --rm)
-                        '-T' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                        # execute as UID:GID in docker-compose.yml file
-                        '-u',
-                        f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
+                        dockerBin,
+                        'run',
+                        # remove the container when complete
+                        '--rm',
+                        # if using podman, use --userns keep-id
+                        ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
+                        # if using stdin, indicate the container is "interactive", else noop
+                        '-i' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
+                        # if     dropPriv, dockerUidGuidSetup will take care of dropping privileges for the correct UID/GID
+                        # if NOT dropPriv, enter with the keystore executable directly
+                        '--entrypoint',
+                        dockerUidGuidSetup if dropPriv else keystoreBinProc,
+                        '--env',
+                        f'PUID={uidGidDict["PUID"]}',
+                        '--env',
+                        f'DEFAULT_UID={uidGidDict["PUID"]}',
+                        '--env',
+                        f'PGID={uidGidDict["PGID"]}',
+                        '--env',
+                        f'DEFAULT_GID={uidGidDict["PGID"]}',
+                        '--env',
+                        f'PUSER_CHOWN={volumeKeystoreDir}',
+                        # rw bind mount the local directory to contain the keystore file to the container directory
+                        '-v',
+                        f'{localKeystoreDir}:{volumeKeystoreDir}:rw',
                         # the work directory in the container is the directory to contain the keystore file
                         '-w',
                         volumeKeystoreDir,
-                        # the service name
-                        service,
-                        # the executable filespec
-                        keystoreBinProc,
+                        # if     dropPriv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
+                        # if NOT dropPriv, execute as UID:GID in docker-compose.yml file
+                        '-u',
+                        'root' if dropPriv else f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
+                        # the service image name grepped from the YML file
+                        serviceImage,
                     ]
 
-                else:
-                    # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
-
-                    # "grep" the docker image out of the service's image: value from the docker-compose YML file
-                    serviceImage = None
-                    composeFileLines = list()
-                    with open(args.composeFile, 'r') as f:
-                        composeFileLines = [
-                            x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x
-                        ]
-                    if (len(composeFileLines) > 0) and (len(composeFileLines[0]) > 0):
-                        imageLineValues = composeFileLines[0].split()
-                        if len(imageLineValues) > 1:
-                            serviceImage = imageLineValues[1]
-
-                    if serviceImage is not None:
-                        # assemble the service-keystore command
-                        dockerCmd = [
-                            dockerBin,
-                            'run',
-                            # remove the container when complete
-                            '--rm',
-                            # if using podman, use --userns keep-id
-                            ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
-                            # if using stdin, indicate the container is "interactive", else noop
-                            '-i' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                            # if     dropPriv, dockerUidGuidSetup will take care of dropping privileges for the correct UID/GID
-                            # if NOT dropPriv, enter with the keystore executable directly
-                            '--entrypoint',
-                            dockerUidGuidSetup if dropPriv else keystoreBinProc,
-                            '--env',
-                            f'PUID={uidGidDict["PUID"]}',
-                            '--env',
-                            f'DEFAULT_UID={uidGidDict["PUID"]}',
-                            '--env',
-                            f'PGID={uidGidDict["PGID"]}',
-                            '--env',
-                            f'DEFAULT_GID={uidGidDict["PGID"]}',
-                            '--env',
-                            f'PUSER_CHOWN={volumeKeystoreDir}',
-                            # rw bind mount the local directory to contain the keystore file to the container directory
-                            '-v',
-                            f'{localKeystoreDir}:{volumeKeystoreDir}:rw',
-                            # the work directory in the container is the directory to contain the keystore file
-                            '-w',
-                            volumeKeystoreDir,
-                            # if     dropPriv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
-                            # if NOT dropPriv, execute as UID:GID in docker-compose.yml file
-                            '-u',
-                            'root' if dropPriv else f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-                            # the service image name grepped from the YML file
-                            serviceImage,
-                        ]
-
-                        if dropPriv:
-                            # the keystore executable filespec (as we used dockerUidGuidSetup as the entrypoint)
-                            dockerCmd.append(keystoreBinProc)
-
-                    else:
-                        raise Exception(f'Unable to identify docker image for {service} in {args.composeFile}')
-
-                if dockerCmd is not None:
-                    # append whatever other arguments to pass to the executable filespec
-                    if keystore_args:
-                        dockerCmd.extend(list(keystore_args))
-
-                    dockerCmd[:] = [x for x in dockerCmd if x]
-
-                    # execute the command, passing through run_process_kwargs to run_process as expanded keyword arguments
-                    err, results = run_process(
-                        dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose), **run_process_kwargs
-                    )
-                    if (err != 0) or (not os.path.isfile(localKeystore)):
-                        raise Exception(f'Error processing command {service} keystore: {results}')
+                    if dropPriv:
+                        # the keystore executable filespec (as we used dockerUidGuidSetup as the entrypoint)
+                        dockerCmd.append(keystoreBinProc)
 
                 else:
-                    raise Exception(f'Unable formulate keystore command for {service} in {args.composeFile}')
+                    raise Exception(f'Unable to identify docker image for {service} in {args.composeFile}')
 
-            else:
-                raise Exception(
-                    f'Unable to identify a unique keystore file bind mount for {service} in {args.composeFile}'
+            if dockerCmd is not None:
+                # append whatever other arguments to pass to the executable filespec
+                if keystore_args:
+                    dockerCmd.extend(list(keystore_args))
+
+                dockerCmd[:] = [x for x in dockerCmd if x]
+
+                # execute the command, passing through run_process_kwargs to run_process as expanded keyword arguments
+                err, results = run_process(
+                    dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose), **run_process_kwargs
                 )
+                if (err != 0) or (not os.path.isfile(localKeystore)):
+                    raise Exception(f'Error processing command {service} keystore: {results}')
 
-        except Exception as e:
-            if err == 0:
-                err = -1
-
-            if (
-                list(keystore_args)
-                and (len(list(keystore_args)) > 0)
-                and (list(keystore_args)[0].lower() in ('create', 'remove'))
-                and localKeystorePreExists
-            ):
-                # don't be so whiny if the "create" failed just because it already existed or a 'remove' failed on a nonexistent item
-                logging.info(e)
             else:
-                logging.warning(e)
+                raise Exception(f'Unable formulate keystore command for {service} in {args.composeFile}')
 
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        cmd = [keystoreBinProc]
-        if keystore_args:
-            cmd.extend(list(keystore_args))
-        cmd = [x for x in cmd if x]
+        else:
+            raise Exception(f'Unable to identify a unique keystore file bind mount for {service} in {args.composeFile}')
 
-        podsResults = PodExec(
-            service,
-            args.namespace,
-            [x for x in cmd if x],
-            stdin=(
-                run_process_kwargs['stdin'] if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else None
-            ),
-        )
+    except Exception as e:
+        if err == 0:
+            err = -1
 
-        err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-        results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-
-        logging.debug(
-            f"{len(podsResults)} pods: {cmd}({run_process_kwargs['stdin'][:80] + bool(run_process_kwargs['stdin'][80:]) * '...' if 'stdin' in run_process_kwargs and run_process_kwargs['stdin'] else ''}) returned {err}: {results}"
-        )
-        for podname, podResults in podsResults.items():
-            logging.debug(
-                f"{podname}: {cmd}({run_process_kwargs['stdin'][:80] + bool(run_process_kwargs['stdin'][80:]) * '...' if 'stdin' in run_process_kwargs and run_process_kwargs['stdin'] else ''}) returned {deep_get(podResults, ['err'], 1)}: {deep_get(podResults, ['output'], 'unknown')}"
-            )
-
-    else:
-        raise Exception(
-            f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-        )
+        if (
+            list(keystore_args)
+            and (len(list(keystore_args)) > 0)
+            and (list(keystore_args)[0].lower() in ('create', 'remove'))
+            and localKeystorePreExists
+        ):
+            # don't be so whiny if the "create" failed just because it already existed or a 'remove' failed on a nonexistent item
+            logging.info(e)
+        else:
+            logging.warning(e)
 
     return (err == 0), results
 
@@ -800,65 +731,31 @@ def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
 def status():
     global args
     global dockerComposeBin
-    global orchMode
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # docker-compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
+    # docker-compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
 
-        cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
-        if args.service is not None:
-            cmd.append(args.service)
+    cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
+    if args.service is not None:
+        cmd.append(args.service)
 
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
-        )
-        if err == 0:
-            print("\n".join(out))
-        else:
-            logging.warning("Failed to display Malcolm status\n")
-            logging.warning("\n".join(out))
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        try:
-            PrintNodeStatus()
-            print()
-        except Exception as e:
-            logging.debug(f'Error getting node status: {e}')
-        try:
-            PrintPodStatus(namespace=args.namespace)
-            print()
-        except Exception as e:
-            logging.error(f'Error getting {args.namespace} status: {e}')
-
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    if err == 0:
+        print("\n".join(out))
     else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+        logging.warning("Failed to display Malcolm status\n")
+        logging.warning("\n".join(out))
 
 
 ###################################################################################################
 def printURLs():
-    global orchMode
-
-    if orchMode is OrchestrationFramework.KUBERNETES:
-        addrs = get_node_hostnames_and_ips(mastersOnly=True)
-        if not any((addrs['external'], addrs['hostname'])):
-            addrs = get_node_hostnames_and_ips(mastersOnly=False)
-        if addrs['external']:
-            myIp = addrs['external'][0]
-        elif addrs['hostname']:
-            myIp = addrs['hostname'][0]
-        elif addrs['internal']:
-            myIp = addrs['internal'][0]
-        else:
-            myIp = '<cluster IP>'
-    else:
-        myIp = get_primary_ip()
-
-    print(f"\nMalcolm services can be accessed at https://{myIp}/")
+    print(f"\nMalcolm services can be accessed at https://{get_primary_ip()}/")
     print("------------------------------------------------------------------------------")
 
 
@@ -866,7 +763,6 @@ def printURLs():
 def netboxBackup(backupFileName=None):
     global args
     global dockerComposeBin
-    global orchMode
     global dotenvImported
 
     backupFileName, backupMediaFileName = None, None
@@ -878,7 +774,7 @@ def netboxBackup(backupFileName=None):
     if os.path.isfile(postgresEnvFile):
         postgresEnvs.update(dotenvImported.dotenv_values(postgresEnvFile))
 
-    if (orchMode is OrchestrationFramework.DOCKER_COMPOSE) and (args.composeProfile == PROFILE_MALCOLM):
+    if args.composeProfile == PROFILE_MALCOLM:
         # docker-compose use local temporary path
         osEnv = os.environ.copy()
         if not args.noTmpDirOverride:
@@ -920,44 +816,8 @@ def netboxBackup(backupFileName=None):
         backupMediaFileName = backupFileParts[0] + ".media.tar.gz"
         with tarfile.open(backupMediaFileName, 'w:gz') as t:
             t.add(os.path.join(os.path.join(GetMalcolmPath(), 'netbox'), 'media'), arcname='.')
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if podsResults := PodExec(
-            service='postgres',
-            container='postgres-container',
-            namespace=args.namespace,
-            command=[
-                'pg_dump',
-                '--username',
-                postgresEnvs.get('POSTGRES_NETBOX_USER', 'netbox'),
-                '-d',
-                postgresEnvs.get('POSTGRES_NETBOX_DB', 'netbox'),
-            ],
-            maxPodsToExec=1,
-        ):
-            podName = next(iter(podsResults))
-            err = podsResults[podName]['err']
-            results = podsResults[podName]['output']
-        else:
-            err = 1
-            results = []
-
-        if (err != 0) or (len(results) == 0):
-            raise Exception('Error creating NetBox configuration database backup')
-
-        if (backupFileName is None) or (len(backupFileName) == 0):
-            backupFileName = f"malcolm_netbox_backup_{time.strftime('%Y%m%d-%H%M%S')}.gz"
-
-        with gzip.GzipFile(backupFileName, "wb") as f:
-            f.write(bytes('\n'.join(results), 'utf-8'))
-
-        # TODO: can't backup netbox/media directory via kubernetes at the moment
-        backupMediaFileName = None
-
     else:
-        raise Exception(
-            f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-        )
+        raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
 
     return backupFileName, backupMediaFileName
 
@@ -966,12 +826,11 @@ def netboxBackup(backupFileName=None):
 def netboxRestore(backupFileName=None):
     global args
     global dockerComposeBin
-    global orchMode
 
     if backupFileName and os.path.isfile(backupFileName):
         uidGidDict = GetUidGidFromEnv(args.configDir)
 
-        if (orchMode is OrchestrationFramework.DOCKER_COMPOSE) and (args.composeProfile == PROFILE_MALCOLM):
+        if args.composeProfile == PROFILE_MALCOLM:
             # docker-compose use local temporary path
             osEnv = os.environ.copy()
             if not args.noTmpDirOverride:
@@ -1047,75 +906,8 @@ def netboxRestore(backupFileName=None):
                         f"rm -f {tmpRestoreDir}/{os.path.splitext(backupFileName)[0]}*",
                     ]
                 run_process(dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose))
-
-        elif orchMode is OrchestrationFramework.KUBERNETES:
-            # copy database backup and media backup to remote temporary directory
-            try:
-                service_name = "netbox"
-                container_name = "netbox-container"
-                tmpRestoreDir = '/tmp'
-                tmpRestoreFile = os.path.join(
-                    tmpRestoreDir, os.path.splitext(os.path.basename(backupFileName))[0] + '.txt'
-                )
-                with gzip.open(backupFileName, 'rt') as f:
-                    if podsResults := PodExec(
-                        service=service_name,
-                        namespace=args.namespace,
-                        command=['tee', tmpRestoreFile],
-                        stdout=False,
-                        stderr=True,
-                        stdin=f.read(),
-                        container=container_name,
-                    ):
-                        err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-                        results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-                    else:
-                        err = 1
-                        results = []
-                if err != 0:
-                    raise Exception(
-                        f'Error {err} copying backed-up NetBox file {os.path.basename(backupFileName)} to {tmpRestoreFile}: {results}'
-                    )
-
-                # perform the restore inside the container
-                if podsResults := PodExec(
-                    service=service_name,
-                    namespace=args.namespace,
-                    command=[
-                        '/opt/netbox/venv/bin/python',
-                        '/usr/local/bin/netbox_init.py',
-                        '--preload-backup',
-                        tmpRestoreFile,
-                    ],
-                    container=container_name,
-                ):
-                    err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-                    results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-                else:
-                    err = 1
-                    results = []
-                if err != 0:
-                    raise Exception(
-                        f'Error {err} restoring NetBox database {os.path.basename(backupFileName)}: {results}'
-                    )
-
-            finally:
-                # cleanup on other side
-                PodExec(
-                    service=service_name,
-                    namespace=args.namespace,
-                    command=[
-                        'bash',
-                        '-c',
-                        f"rm -f {tmpRestoreDir}/{os.path.splitext(backupFileName)[0]}*",
-                    ],
-                    container=container_name,
-                )
-
         else:
-            raise Exception(
-                f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-            )
+            raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
 
 
 ###################################################################################################
@@ -1123,7 +915,6 @@ def logs():
     global args
     global dockerBin
     global dockerComposeBin
-    global orchMode
     global shuttingDown
 
     finishedStartingRegEx = re.compile(r'.+Pipelines\s+running\s+\{.*non_running_pipelines:\s*\[\]\}')
@@ -1135,66 +926,32 @@ def logs():
 
     cmd = []
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
-        osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
+    # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
+    osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
 
-        cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
-        if args.service is not None:
-            cmd.append(args.service)
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
-        )
-        print("\n".join(out))
+    cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
+    if args.service is not None:
+        cmd.append(args.service)
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    print("\n".join(out))
 
-        cmd = [
-            dockerComposeBin,
-            '--profile',
-            args.composeProfile,
-            '-f',
-            args.composeFile,
-            'logs',
-            '--tail',
-            str(args.logLineCount) if args.logLineCount else 'all',
-            '-f',
-        ]
-        if args.service is not None:
-            cmd.append(args.service)
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if which("stern"):
-            cmd = [
-                "stern",
-                "--kubeconfig",
-                args.composeFile,
-                "--only-log-lines",
-                "--color",
-                'auto' if coloramaImported else 'never',
-                "--template",
-                (
-                    '{{.Namespace}}/{{color .PodColor .PodName}}/{{color .ContainerColor .ContainerName}} | {{.Message}}{{"\\n"}}'
-                    if log_level_is_debug(args.verbose)
-                    else '{{color .ContainerColor .ContainerName}} | {{.Message}}{{"\\n"}}'
-                ),
-                '--tail',
-                str(args.logLineCount) if args.logLineCount else '-1',
-            ]
-
-            if args.namespace:
-                cmd.extend(['--namespace', args.namespace])
-            else:
-                cmd.append('--all-namespaces')
-            cmd.append(args.service if args.service else '.*')
-
-        else:
-            logging.error(
-                f'{sys._getframe().f_code.co_name} with orchestration mode {orchMode} requires "stern" (https://github.com/stern/stern/releases/latest)'
-            )
-
-    else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+    cmd = [
+        dockerComposeBin,
+        '--profile',
+        args.composeProfile,
+        '-f',
+        args.composeFile,
+        'logs',
+        '--tail',
+        str(args.logLineCount) if args.logLineCount else 'all',
+        '-f',
+    ]
+    if args.service is not None:
+        cmd.append(args.service)
 
     if cmd:
         process = Popen(
@@ -1239,162 +996,139 @@ def stop(wipe=False):
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global orchMode
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # docker-compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
+    # docker-compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
 
-        if args.service is not None:
-            # stopping a single (or multiple services)
-            err, out = run_process(
-                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'stop'] + args.service,
-                env=osEnv,
-                debug=log_level_is_debug(args.verbose),
-            )
-            if err == 0:
-                logging.info(f"Stopped Malcolm's {args.service} services\n")
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'rm', '--force']
-                    + args.service,
-                    env=osEnv,
-                    debug=log_level_is_debug(args.verbose),
-                )
-                if err == 0:
-                    logging.info(f"Removed Malcolm's {args.service} services\n")
-                else:
-                    logging.critical(f"Malcolm's {args.service} services failed to remove\n")
-                    logging.critical("\n".join(out))
-                    exit(err)
-            else:
-                logging.critical(f"Malcolm's {args.service} services failed to stop\n")
-                logging.critical("\n".join(out))
-                exit(err)
-
-        else:
-            # stopping malcolm
-            # if stop.sh is being called with wipe.sh (after the docker-compose file)
-            # then also remove named and anonymous volumes (not external volumes, of course)
-            err, out = run_process(
-                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'down', '--volumes'][
-                    : 7 if wipe else -1
-                ],
-                env=osEnv,
-                debug=log_level_is_debug(args.verbose),
-            )
-            if err == 0:
-                logging.info("Stopped Malcolm\n")
-            else:
-                logging.critical("Malcolm failed to stop\n")
-                logging.critical("\n".join(out))
-                exit(err)
-
-            # stop auxiliary forwarders (fluent bit)
-            malcolm_iso_services_op(start=False)
-
-            if wipe:
-                # there is some overlap here among some of these containers, but it doesn't matter
-                boundPathsToWipe = (
-                    BoundPath("filebeat", "/zeek", True, None, None),
-                    BoundPath("filescan", "/filescan/data/logs", True, None, ["."]),
-                    BoundPath("opensearch", "/usr/share/opensearch/data", True, ["nodes"], None),
-                    BoundPath("pcap-monitor", "/pcap", True, ["arkime-live", "processed", "upload"], None),
-                    BoundPath("valkey", "/data", True, None, None),
-                    BoundPath("suricata", "/var/log/suricata", True, None, ["."]),
-                    BoundPath(
-                        "upload",
-                        "/var/www/upload/server/php/chroot/files",
-                        True,
-                        [os.path.join('tmp', 'spool'), "variants"],
-                        None,
-                    ),
-                    BoundPath("zeek", "/zeek/extract_files", True, None, None),
-                    BoundPath("zeek", "/zeek/upload", True, None, None),
-                    BoundPath("zeek-live", "/zeek/live", True, ["spool"], None),
-                    BoundPath(
-                        "filebeat",
-                        "/zeek",
-                        False,
-                        ["processed", "current", "live"],
-                        ["processed", "current", "live"],
-                    ),
-                )
-                for boundPath in boundPathsToWipe:
-                    localPath = LocalPathForContainerBindMount(
-                        boundPath.service,
-                        dockerComposeYaml,
-                        boundPath.target,
-                        GetMalcolmPath(),
-                    )
-                    if localPath and os.path.isdir(localPath):
-                        # delete files
-                        if boundPath.files:
-                            logging.info(f'Walking "{localPath}" for file deletion')
-                            for root, dirnames, filenames in os.walk(localPath, topdown=True, onerror=None):
-                                for file in filenames:
-                                    fileSpec = os.path.join(root, file)
-                                    if (os.path.isfile(fileSpec) or os.path.islink(fileSpec)) and (
-                                        not file.startswith('.git')
-                                    ):
-                                        try:
-                                            os.remove(fileSpec)
-                                        except Exception:
-                                            pass
-                        # delete whole directories
-                        if boundPath.relative_dirs:
-                            for relDir in get_iterable(boundPath.relative_dirs):
-                                tmpPath = os.path.join(localPath, relDir)
-                                if os.path.isdir(tmpPath):
-                                    logging.info(f'Performing rmtree_except on "{tmpPath}"')
-                                    rmtree_except(tmpPath, exclude_patterns=['.gitignore'], ignore_errors=True)
-                        # cleanup empty directories
-                        if boundPath.clean_empty_dirs:
-                            for cleanDir in get_iterable(boundPath.clean_empty_dirs):
-                                tmpPath = os.path.join(localPath, cleanDir)
-                                if os.path.isdir(tmpPath):
-                                    logging.info(f'Performing RemoveEmptyFolders on "{tmpPath}"')
-                                    RemoveEmptyFolders(tmpPath, removeRoot=False)
-
-                # wipe interrupted old zeek intel files as a one-off
-                if (
-                    localPath := LocalPathForContainerBindMount(
-                        "zeek",
-                        dockerComposeYaml,
-                        "/usr/local/zeek/share/zeek/site/intel",
-                        GetMalcolmPath(),
-                    )
-                ) and os.path.isdir(localPath):
-                    for f in Path(localPath).glob("*.zeek." + "?" * 16):
-                        if f.is_file():
-                            try:
-                                f.unlink()
-                            except:
-                                pass
-
-                logging.info("Malcolm has been stopped and its data cleared\n")
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        stopResults = StopMalcolm(
-            namespace=args.namespace,
-            deleteNamespace=args.deleteNamespace and wipe,
-            deletePVCsAndPVs=wipe,
+    if args.service is not None:
+        # stopping a single (or multiple services)
+        err, out = run_process(
+            [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'stop'] + args.service,
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
         )
-        if dictsearch(stopResults, 'error'):
-            logging.error(f"Removing resources in the {args.namespace} namespace returned the following error(s):\n")
-            logging.error(stopResults)
-        else:
-            logging.info(f"The resources in the {args.namespace} namespace have been removed\n")
-            logging.debug(stopResults)
-
-        if wipe:
-            logging.warning(
-                f'Underlying storage artifacts on PersistentVolumes cannot be deleted by {ScriptName}: they must be deleted manually\n'
+        if err == 0:
+            logging.info(f"Stopped Malcolm's {args.service} services\n")
+            err, out = run_process(
+                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'rm', '--force']
+                + args.service,
+                env=osEnv,
+                debug=log_level_is_debug(args.verbose),
             )
+            if err == 0:
+                logging.info(f"Removed Malcolm's {args.service} services\n")
+            else:
+                logging.critical(f"Malcolm's {args.service} services failed to remove\n")
+                logging.critical("\n".join(out))
+                exit(err)
+        else:
+            logging.critical(f"Malcolm's {args.service} services failed to stop\n")
+            logging.critical("\n".join(out))
+            exit(err)
 
     else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+        # stopping malcolm
+        # if stop.sh is being called with wipe.sh (after the docker-compose file)
+        # then also remove named and anonymous volumes (not external volumes, of course)
+        err, out = run_process(
+            [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'down', '--volumes'][
+                : 7 if wipe else -1
+            ],
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
+        )
+        if err == 0:
+            logging.info("Stopped Malcolm\n")
+        else:
+            logging.critical("Malcolm failed to stop\n")
+            logging.critical("\n".join(out))
+            exit(err)
+
+        # stop auxiliary forwarders (fluent bit)
+        malcolm_iso_services_op(start=False)
+
+        if wipe:
+            # there is some overlap here among some of these containers, but it doesn't matter
+            boundPathsToWipe = (
+                BoundPath("filebeat", "/zeek", True, None, None),
+                BoundPath("filescan", "/filescan/data/logs", True, None, ["."]),
+                BoundPath("opensearch", "/usr/share/opensearch/data", True, ["nodes"], None),
+                BoundPath("pcap-monitor", "/pcap", True, ["arkime-live", "processed", "upload"], None),
+                BoundPath("valkey", "/data", True, None, None),
+                BoundPath("suricata", "/var/log/suricata", True, None, ["."]),
+                BoundPath(
+                    "upload",
+                    "/var/www/upload/server/php/chroot/files",
+                    True,
+                    [os.path.join('tmp', 'spool'), "variants"],
+                    None,
+                ),
+                BoundPath("zeek", "/zeek/extract_files", True, None, None),
+                BoundPath("zeek", "/zeek/upload", True, None, None),
+                BoundPath("zeek-live", "/zeek/live", True, ["spool"], None),
+                BoundPath(
+                    "filebeat",
+                    "/zeek",
+                    False,
+                    ["processed", "current", "live"],
+                    ["processed", "current", "live"],
+                ),
+            )
+            for boundPath in boundPathsToWipe:
+                localPath = LocalPathForContainerBindMount(
+                    boundPath.service,
+                    dockerComposeYaml,
+                    boundPath.target,
+                    GetMalcolmPath(),
+                )
+                if localPath and os.path.isdir(localPath):
+                    # delete files
+                    if boundPath.files:
+                        logging.info(f'Walking "{localPath}" for file deletion')
+                        for root, dirnames, filenames in os.walk(localPath, topdown=True, onerror=None):
+                            for file in filenames:
+                                fileSpec = os.path.join(root, file)
+                                if (os.path.isfile(fileSpec) or os.path.islink(fileSpec)) and (
+                                    not file.startswith('.git')
+                                ):
+                                    try:
+                                        os.remove(fileSpec)
+                                    except Exception:
+                                        pass
+                    # delete whole directories
+                    if boundPath.relative_dirs:
+                        for relDir in get_iterable(boundPath.relative_dirs):
+                            tmpPath = os.path.join(localPath, relDir)
+                            if os.path.isdir(tmpPath):
+                                logging.info(f'Performing rmtree_except on "{tmpPath}"')
+                                rmtree_except(tmpPath, exclude_patterns=['.gitignore'], ignore_errors=True)
+                    # cleanup empty directories
+                    if boundPath.clean_empty_dirs:
+                        for cleanDir in get_iterable(boundPath.clean_empty_dirs):
+                            tmpPath = os.path.join(localPath, cleanDir)
+                            if os.path.isdir(tmpPath):
+                                logging.info(f'Performing RemoveEmptyFolders on "{tmpPath}"')
+                                RemoveEmptyFolders(tmpPath, removeRoot=False)
+
+            # wipe interrupted old zeek intel files as a one-off
+            if (
+                localPath := LocalPathForContainerBindMount(
+                    "zeek",
+                    dockerComposeYaml,
+                    "/usr/local/zeek/share/zeek/site/intel",
+                    GetMalcolmPath(),
+                )
+            ) and os.path.isdir(localPath):
+                for f in Path(localPath).glob("*.zeek." + "?" * 16):
+                    if f.is_file():
+                        try:
+                            f.unlink()
+                        except:
+                            pass
+
+            logging.info("Malcolm has been stopped and its data cleared\n")
 
 
 ###################################################################################################
@@ -1402,7 +1136,6 @@ def start():
     global args
     global dockerBin
     global dockerComposeBin
-    global orchMode
     global dockerComposeYaml
     global dotenvImported
 
@@ -1441,7 +1174,7 @@ def start():
             raise Exception(missingAuthMessage)
 
         # if the OpenSearch keystore doesn't exist exist, create empty ones
-        if ((orchMode is not OrchestrationFramework.DOCKER_COMPOSE) or (args.composeProfile == PROFILE_MALCOLM)) and (
+        if (args.composeProfile == PROFILE_MALCOLM) and (
             not os.path.isfile(os.path.join(GetMalcolmPath(), os.path.join('opensearch', 'opensearch.keystore')))
         ):
             keystore_op('opensearch', True, 'create')
@@ -1476,206 +1209,157 @@ def start():
             os.path.join(GetMalcolmPath(), os.path.join('zeek', os.path.join('intel', 'lock'))), ignore_errors=True
         )
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        if args.service is None:
-            # make sure some directories exist before we start
-            boundPathsToCreate = (
-                BoundPath("filescan", "/filescan/data/logs", False, None, None),
-                BoundPath("filescan", "/filescan/data/files", False, None, None),
-                BoundPath("nginx-proxy", "/var/local/ca-trust", False, None, None),
-                BoundPath("netbox", "/opt/netbox/netbox/media", False, None, None),
-                BoundPath("postgres", "/var/lib/postgresql/data", False, None, None),
-                BoundPath("valkey", "/data", False, None, None),
-                BoundPath("opensearch", "/usr/share/opensearch/data", False, ["nodes"], None),
-                BoundPath("opensearch", "/opt/opensearch/backup", False, None, None),
-                BoundPath("pcap-monitor", "/pcap", False, ["arkime-live", "processed", "upload"], None),
-                BoundPath("suricata", "/var/log/suricata", False, ["live"], None),
-                BoundPath(
-                    "upload",
-                    "/var/www/upload/server/php/chroot/files",
-                    False,
-                    [os.path.join('tmp', 'spool'), "variants"],
-                    None,
-                ),
-                BoundPath("zeek", "/zeek/extract_files", False, ["filescan"], None),
-                BoundPath("zeek", "/zeek/upload", False, None, None),
-                BoundPath("zeek", "/usr/local/zeek/share/zeek/site/custom", False, None, None),
-                BoundPath("zeek", "/usr/local/zeek/share/zeek/site/intel", False, ["Mandiant", "MISP", "STIX"], None),
-                BoundPath("zeek-live", "/zeek/live", False, ["spool"], None),
-                BoundPath(
-                    "filebeat", "/zeek", False, ["processed", "current", "live", "extract_files", "upload"], None
-                ),
-            )
-            for boundPath in boundPathsToCreate:
-                localPath = LocalPathForContainerBindMount(
-                    boundPath.service,
-                    dockerComposeYaml,
-                    boundPath.target,
-                    GetMalcolmPath(),
-                )
-                if localPath:
-                    try:
-                        logging.info(f'Ensuring "{localPath}" exists')
-                        os.makedirs(localPath)
-                    except OSError as exc:
-                        if (exc.errno == errno.EEXIST) and os.path.isdir(localPath):
-                            pass
-                        else:
-                            raise
-                    if boundPath.relative_dirs:
-                        for relDir in get_iterable(boundPath.relative_dirs):
-                            tmpPath = os.path.join(localPath, relDir)
-                            try:
-                                logging.info(f'Ensuring "{tmpPath}" exists')
-                                os.makedirs(tmpPath)
-                            except OSError as exc:
-                                if (exc.errno == errno.EEXIST) and os.path.isdir(tmpPath):
-                                    pass
-                                else:
-                                    raise
-
-        ###################################
-        # steps that are *specific* for a Malcolm ISO install
-        if SYSTEM_INFO["malcolm_iso_install"] and dockerComposeYaml:
-
-            # if we can control the UFW firewall clear it now
-            ufw_manager_cmd = 'ufw_manager.sh'
-            if not which(ufw_manager_cmd):
-                if os.path.isfile(os.path.join('/usr/local/bin/', ufw_manager_cmd)):
-                    ufw_manager_cmd = os.path.join('/usr/local/bin/', ufw_manager_cmd)
-                else:
-                    ufw_manager_cmd = None
-
-            if ufw_manager_cmd:
-                ufw_manager_cmd = ["sudo", ufw_manager_cmd]
-
-                # clear out the firewall
-                err, out = run_process([ufw_manager_cmd, '-a', 'reset'], debug=log_level_is_debug(args.verbose))
-                if err == 0:
-                    logging.info('Reset the UFW firewall')
-                else:
-                    logging.error(f"Resetting UFW firewall failed: {out}")
-
-                # open ports in the docker-compose.yml that are exposed (e.g., 0.0.0.0),
-                # with the exception of those controlled by ACL (arkime and extracted file reachback)
-                for port in GetExposedPorts(
-                    dockerComposeYaml,
-                    exclude_ports={
-                        str(SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER),
-                        str(SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES),
-                    },
-                ):
-                    err, out = run_process(
-                        [ufw_manager_cmd, '-a', 'allow', str(port)], debug=log_level_is_debug(args.verbose)
-                    )
-                    if err == 0:
-                        logging.info(f'Allowing port {port} through the UFW firewall')
-                    else:
-                        logging.error(f"Setting UFW 'allow {port}' failed: {out}")
-
-                # open the reachback ports for the IPs in the ACL
-                if reachback_request_acl_list := deep_get(
-                    dockerComposeYaml,
-                    [
-                        COMPOSE_MALCOLM_EXTENSION,
-                        COMPOSE_MALCOLM_EXTENSION_HEDGEHOG,
-                        COMPOSE_MALCOLM_EXTENSION_HEDGEHOG_REACHBACK_REQUEST_ACL,
-                    ],
-                    [],
-                ):
-                    for ip in reachback_request_acl_list:
-                        for port in [
-                            SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER,
-                            SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES,
-                        ]:
-                            err, out = run_process(
-                                [ufw_manager_cmd, '-a', 'allow', 'from', ip, 'to', 'any', 'port', port],
-                                debug=log_level_is_debug(args.verbose),
-                            )
-                            if err == 0:
-                                logging.info(f'Allowing port {port} from {ip} through the UFW firewall')
-                            else:
-                                logging.error(f"Setting UFW 'allow from {ip}' failed: {out}")
-
-            # start/stop auxiliary forwarders (fluent bit)
-            malcolm_iso_services_op(start=True)
-
-        # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
-        osEnv = os.environ.copy()
-        osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
-        # docker-compose use local temporary path
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
-
-        # start docker
-        cmd = [
-            dockerComposeBin,
-            '--profile',
-            args.composeProfile,
-            '-f',
-            args.composeFile,
-            'up',
-            '--detach',
-        ]
-        if args.service is not None:
-            cmd.append(['--no-deps', args.service])
-
-        print("\nStarting Malcolm\n")
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
+    if args.service is None:
+        # make sure some directories exist before we start
+        boundPathsToCreate = (
+            BoundPath("filescan", "/filescan/data/logs", False, None, None),
+            BoundPath("filescan", "/filescan/data/files", False, None, None),
+            BoundPath("nginx-proxy", "/var/local/ca-trust", False, None, None),
+            BoundPath("netbox", "/opt/netbox/netbox/media", False, None, None),
+            BoundPath("postgres", "/var/lib/postgresql/data", False, None, None),
+            BoundPath("valkey", "/data", False, None, None),
+            BoundPath("opensearch", "/usr/share/opensearch/data", False, ["nodes"], None),
+            BoundPath("opensearch", "/opt/opensearch/backup", False, None, None),
+            BoundPath("pcap-monitor", "/pcap", False, ["arkime-live", "processed", "upload"], None),
+            BoundPath("suricata", "/var/log/suricata", False, ["live"], None),
+            BoundPath(
+                "upload",
+                "/var/www/upload/server/php/chroot/files",
+                False,
+                [os.path.join('tmp', 'spool'), "variants"],
+                None,
+            ),
+            BoundPath("zeek", "/zeek/extract_files", False, ["filescan"], None),
+            BoundPath("zeek", "/zeek/upload", False, None, None),
+            BoundPath("zeek", "/usr/local/zeek/share/zeek/site/custom", False, None, None),
+            BoundPath("zeek", "/usr/local/zeek/share/zeek/site/intel", False, ["Mandiant", "MISP", "STIX"], None),
+            BoundPath("zeek-live", "/zeek/live", False, ["spool"], None),
+            BoundPath("filebeat", "/zeek", False, ["processed", "current", "live", "extract_files", "upload"], None),
         )
-        if err != 0:
-            logging.critical("Malcolm failed to start\n")
-            logging.critical("\n".join(out))
-            exit(err)
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if args.skipPerVolChecks or CheckPersistentStorageDefs(
-            namespace=args.namespace,
-            malcolmPath=GetMalcolmPath(),
-            profile=args.composeProfile,
-        ):
-            print("\nStarting Malcolm\n")
-            startResults = StartMalcolm(
-                namespace=args.namespace,
-                malcolmPath=GetMalcolmPath(),
-                configPath=args.configDir,
-                profile=args.composeProfile,
-                imageSource=args.imageSource,
-                imageTag=args.imageTag,
-                injectResources=args.injectResources,
-                preferHeavyWorkloadSeparation=args.preferHeavyWorkloadSeparation,
-                startCapturePods=not args.noCapturePodsStart,
-                noCapabilities=args.noCapabilities,
-                dryrun=args.dryRun,
+        for boundPath in boundPathsToCreate:
+            localPath = LocalPathForContainerBindMount(
+                boundPath.service,
+                dockerComposeYaml,
+                boundPath.target,
+                GetMalcolmPath(),
             )
+            if localPath:
+                try:
+                    logging.info(f'Ensuring "{localPath}" exists')
+                    os.makedirs(localPath)
+                except OSError as exc:
+                    if (exc.errno == errno.EEXIST) and os.path.isdir(localPath):
+                        pass
+                    else:
+                        raise
+                if boundPath.relative_dirs:
+                    for relDir in get_iterable(boundPath.relative_dirs):
+                        tmpPath = os.path.join(localPath, relDir)
+                        try:
+                            logging.info(f'Ensuring "{tmpPath}" exists')
+                            os.makedirs(tmpPath)
+                        except OSError as exc:
+                            if (exc.errno == errno.EEXIST) and os.path.isdir(tmpPath):
+                                pass
+                            else:
+                                raise
 
-            if dictsearch(startResults, 'error'):
-                logging.error(
-                    f"Starting the {args.namespace} namespace and creating its underlying resources returned the following error(s):\n"
-                )
-                logging.error(startResults)
-            elif args.dryRun:
-                logging.info(json.dumps(startResults))
+    ###################################
+    # steps that are *specific* for a Malcolm ISO install
+    if SYSTEM_INFO["malcolm_iso_install"] and dockerComposeYaml:
+
+        # if we can control the UFW firewall clear it now
+        ufw_manager_cmd = 'ufw_manager.sh'
+        if not which(ufw_manager_cmd):
+            if os.path.isfile(os.path.join('/usr/local/bin/', ufw_manager_cmd)):
+                ufw_manager_cmd = os.path.join('/usr/local/bin/', ufw_manager_cmd)
             else:
-                logging.debug(startResults)
+                ufw_manager_cmd = None
 
-        else:
-            groupedStorageEntries = {
-                i: [j[0] for j in j]
-                for i, j in groupby(
-                    sorted(REQUIRED_VOLUME_OBJECTS.items(), key=lambda x: tuple(x[1].items())),
-                    lambda x: tuple(x[1].items()),
+        if ufw_manager_cmd:
+            ufw_manager_cmd = ["sudo", ufw_manager_cmd]
+
+            # clear out the firewall
+            err, out = run_process([ufw_manager_cmd, '-a', 'reset'], debug=log_level_is_debug(args.verbose))
+            if err == 0:
+                logging.info('Reset the UFW firewall')
+            else:
+                logging.error(f"Resetting UFW firewall failed: {out}")
+
+            # open ports in the docker-compose.yml that are exposed (e.g., 0.0.0.0),
+            # with the exception of those controlled by ACL (arkime and extracted file reachback)
+            for port in GetExposedPorts(
+                dockerComposeYaml,
+                exclude_ports={
+                    str(SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER),
+                    str(SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES),
+                },
+            ):
+                err, out = run_process(
+                    [ufw_manager_cmd, '-a', 'allow', str(port)], debug=log_level_is_debug(args.verbose)
                 )
-            }
-            raise Exception(
-                f'Storage objects required by Malcolm are not defined in {os.path.join(GetMalcolmPath(), "kubernetes")}: {groupedStorageEntries}'
-            )
+                if err == 0:
+                    logging.info(f'Allowing port {port} through the UFW firewall')
+                else:
+                    logging.error(f"Setting UFW 'allow {port}' failed: {out}")
 
-    else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+            # open the reachback ports for the IPs in the ACL
+            if reachback_request_acl_list := deep_get(
+                dockerComposeYaml,
+                [
+                    COMPOSE_MALCOLM_EXTENSION,
+                    COMPOSE_MALCOLM_EXTENSION_HEDGEHOG,
+                    COMPOSE_MALCOLM_EXTENSION_HEDGEHOG_REACHBACK_REQUEST_ACL,
+                ],
+                [],
+            ):
+                for ip in reachback_request_acl_list:
+                    for port in [
+                        SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER,
+                        SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES,
+                    ]:
+                        err, out = run_process(
+                            [ufw_manager_cmd, '-a', 'allow', 'from', ip, 'to', 'any', 'port', port],
+                            debug=log_level_is_debug(args.verbose),
+                        )
+                        if err == 0:
+                            logging.info(f'Allowing port {port} from {ip} through the UFW firewall')
+                        else:
+                            logging.error(f"Setting UFW 'allow from {ip}' failed: {out}")
+
+        # start/stop auxiliary forwarders (fluent bit)
+        malcolm_iso_services_op(start=True)
+
+    # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
+    osEnv = os.environ.copy()
+    osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
+    # docker-compose use local temporary path
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
+
+    # start docker
+    cmd = [
+        dockerComposeBin,
+        '--profile',
+        args.composeProfile,
+        '-f',
+        args.composeFile,
+        'up',
+        '--detach',
+    ]
+    if args.service is not None:
+        cmd.append(['--no-deps', args.service])
+
+    print("\nStarting Malcolm\n")
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    if err != 0:
+        logging.critical("Malcolm failed to start\n")
+        logging.critical("\n".join(out))
+        exit(err)
 
 
 ###################################################################################################
@@ -3067,9 +2751,7 @@ def main():
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global kubeImported
     global opensslBin
-    global orchMode
     global shuttingDown
     global yamlImported
     global dotenvImported
@@ -3096,7 +2778,7 @@ def main():
         metavar='<string>',
         type=str,
         default=os.getenv('MALCOLM_COMPOSE_FILE', os.path.join(GetMalcolmPath(), 'docker-compose.yml')),
-        help='docker-compose or kubeconfig YML file',
+        help='docker-compose YML file',
     )
     parser.add_argument(
         '-e',
@@ -3175,99 +2857,6 @@ def main():
         const=True,
         default=False,
         help="Stop Malcolm and delete all data",
-    )
-
-    kubernetesGroup = parser.add_argument_group('Kubernetes')
-    kubernetesGroup.add_argument(
-        '-n',
-        '--namespace',
-        required=False,
-        dest='namespace',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_NAMESPACE', 'malcolm'),
-        help="Kubernetes namespace",
-    )
-    kubernetesGroup.add_argument(
-        '--skip-persistent-volume-checks',
-        dest='skipPerVolChecks',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Skip checks for PersistentVolumes/PersistentVolumeClaims in manifests (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--no-capture-pods',
-        dest='noCapturePodsStart',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Do not deploy pods for traffic live capture/analysis (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--no-capabilities',
-        dest='noCapabilities',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Do not specify modifications to container capabilities (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--inject-resources',
-        dest='injectResources',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Inject container resources from kubernetes-container-resources.yml (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--separate-heavy-workloads',
-        dest='preferHeavyWorkloadSeparation',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Attempt to schedule "workload-group: heavy" deployments on different nodes (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--image-source',
-        required=False,
-        dest='imageSource',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_IMAGE_SOURCE', None),
-        help='Source for container images (e.g., "ghcr.io/idaholab/malcolm"; only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--image-tag',
-        required=False,
-        dest='imageTag',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_IMAGE_TAG', None),
-        help='Tag for container images (e.g., "26.11.0"; only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--delete-namespace',
-        dest='deleteNamespace',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Delete Kubernetes namespace (only for "wipe" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--dry-run',
-        dest='dryRun',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="Dry run, don't actually deploy (only for \"start\" operation with Kubernetes)",
     )
 
     authSetupGroup = parser.add_argument_group('Authentication Setup')
@@ -3646,8 +3235,11 @@ def main():
     if not dotenvImported:
         exit(2)
 
-    if not ((orchMode := DetermineYamlFileFormat(args.composeFile)) and (orchMode in OrchestrationFrameworksSupported)):
-        raise Exception(f'{args.composeFile} must be a docker-compose or kubeconfig YAML file')
+    if not IsDockerComposeFile(args.composeFile):
+        raise Exception(
+            f'{args.composeFile} must be a docker-compose YAML file '
+            '(to deploy Malcolm on Kubernetes, use the Malcolm Helm chart: https://github.com/idaholab/Malcolm-Helm)'
+        )
 
     with pushd(GetMalcolmPath()):
         # don't run this as root
@@ -3686,74 +3278,66 @@ def main():
         if not args.noTmpDirOverride:
             osEnv['TMPDIR'] = MalcolmTmpPath
 
-        if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-            # identify runtime engine
-            runtimeBinSrc = ''
-            if args.runtimeBin:
-                dockerBin = args.runtimeBin
-                runtimeBinSrc = 'specified'
-            else:
-                processEnvFile = os.path.join(args.configDir, 'process.env')
-                try:
-                    if os.path.isfile(processEnvFile):
-                        dockerBin = dotenvImported.get_key(processEnvFile, CONTAINER_RUNTIME_KEY)
-                        runtimeBinSrc = os.path.basename(processEnvFile)
-                    else:
-                        runtimeBinSrc = 'process.env not found'
-                except Exception as e:
-                    runtimeBinSrc = f'exception ({e})'
-            if not dockerBin:
-                dockerBin = 'docker.exe' if ((pyPlatform == PLATFORM_WINDOWS) and which('docker.exe')) else 'docker'
-                runtimeBinSrc = 'default'
-            logging.info(f"Container runtime ({runtimeBinSrc}): {dockerBin}")
+        # identify runtime engine
+        runtimeBinSrc = ''
+        if args.runtimeBin:
+            dockerBin = args.runtimeBin
+            runtimeBinSrc = 'specified'
+        else:
+            processEnvFile = os.path.join(args.configDir, 'process.env')
+            try:
+                if os.path.isfile(processEnvFile):
+                    dockerBin = dotenvImported.get_key(processEnvFile, CONTAINER_RUNTIME_KEY)
+                    runtimeBinSrc = os.path.basename(processEnvFile)
+                    # process.env files written for Malcolm's old Kubernetes deployment method say "kubernetes" here
+                    if dockerBin == 'kubernetes':
+                        dockerBin = None
+                else:
+                    runtimeBinSrc = 'process.env not found'
+            except Exception as e:
+                runtimeBinSrc = f'exception ({e})'
+        if not dockerBin:
+            dockerBin = 'docker.exe' if ((pyPlatform == PLATFORM_WINDOWS) and which('docker.exe')) else 'docker'
+            runtimeBinSrc = 'default'
+        logging.info(f"Container runtime ({runtimeBinSrc}): {dockerBin}")
 
-            # make sure docker and docker compose are available
-            err, out = run_process([dockerBin, 'info'], debug=log_level_is_debug(args.verbose))
-            if err != 0:
-                raise Exception(f'{ScriptName} requires docker, please run install.py')
-            # first check if compose is available as a docker plugin
-            dockerComposeBin = (dockerBin, 'compose')
+        # make sure docker and docker compose are available
+        err, out = run_process([dockerBin, 'info'], debug=log_level_is_debug(args.verbose))
+        if err != 0:
+            raise Exception(f'{ScriptName} requires docker, please run install.py')
+        # first check if compose is available as a docker plugin
+        dockerComposeBin = (dockerBin, 'compose')
+        err, out = run_process(
+            [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
+        )
+        if err != 0:
+            if (pyPlatform == PLATFORM_WINDOWS) and which('docker-compose.exe'):
+                dockerComposeBin = 'docker-compose.exe'
+            elif which('docker-compose'):
+                dockerComposeBin = 'docker-compose'
+            elif os.path.isfile('/usr/libexec/docker/cli-plugins/docker-compose'):
+                dockerComposeBin = '/usr/libexec/docker/cli-plugins/docker-compose'
+            elif os.path.isfile('/usr/local/opt/docker-compose/bin/docker-compose'):
+                dockerComposeBin = '/usr/local/opt/docker-compose/bin/docker-compose'
+            elif os.path.isfile('/usr/local/bin/docker-compose'):
+                dockerComposeBin = '/usr/local/bin/docker-compose'
+            elif os.path.isfile('/usr/bin/docker-compose'):
+                dockerComposeBin = '/usr/bin/docker-compose'
+            else:
+                dockerComposeBin = 'docker-compose'
             err, out = run_process(
                 [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
                 env=osEnv,
                 debug=log_level_is_debug(args.verbose),
             )
-            if err != 0:
-                if (pyPlatform == PLATFORM_WINDOWS) and which('docker-compose.exe'):
-                    dockerComposeBin = 'docker-compose.exe'
-                elif which('docker-compose'):
-                    dockerComposeBin = 'docker-compose'
-                elif os.path.isfile('/usr/libexec/docker/cli-plugins/docker-compose'):
-                    dockerComposeBin = '/usr/libexec/docker/cli-plugins/docker-compose'
-                elif os.path.isfile('/usr/local/opt/docker-compose/bin/docker-compose'):
-                    dockerComposeBin = '/usr/local/opt/docker-compose/bin/docker-compose'
-                elif os.path.isfile('/usr/local/bin/docker-compose'):
-                    dockerComposeBin = '/usr/local/bin/docker-compose'
-                elif os.path.isfile('/usr/bin/docker-compose'):
-                    dockerComposeBin = '/usr/bin/docker-compose'
-                else:
-                    dockerComposeBin = 'docker-compose'
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
-                    env=osEnv,
-                    debug=log_level_is_debug(args.verbose),
-                )
-            if err != 0:
-                raise Exception(f'{ScriptName} requires docker compose, please run install.py')
+        if err != 0:
+            raise Exception(f'{ScriptName} requires docker compose, please run install.py')
 
-            # load compose file YAML (used to find some volume bind mount locations)
-            with open(args.composeFile, 'r') as cf:
-                dockerComposeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
-
-        elif orchMode is OrchestrationFramework.KUBERNETES:
-            kubeImported = KubernetesDynamic(debug=log_level_is_debug(args.verbose))
-            logging.info(f"Imported kubernetes: {kubeImported}")
-            if kubeImported:
-                kubeImported.config.load_kube_config(args.composeFile)
-            else:
-                raise Exception(
-                    f'{ScriptName} requires the official Python client library for kubernetes for {orchMode} mode'
-                )
+        # load compose file YAML (used to find some volume bind mount locations)
+        with open(args.composeFile, 'r') as cf:
+            dockerComposeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
 
         # identify running profile
         runProfileSrc = ''

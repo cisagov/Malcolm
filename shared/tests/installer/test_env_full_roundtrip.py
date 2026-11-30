@@ -9,7 +9,6 @@ import tempfile
 import unittest
 
 from scripts.installer.core.malcolm_config import MalcolmConfig
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.core.config_item import ConfigItem
 from scripts.installer.configs.constants.enums import ContainerRuntime
 from scripts.installer.configs.constants.configuration_item_keys import (
@@ -20,7 +19,6 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_URL,
     KEY_CONFIG_ITEM_PCAP_NETSNIFF,
     KEY_CONFIG_ITEM_PCAP_TCPDUMP,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
     KEY_CONFIG_ITEM_RUNTIME_BIN,
 )
 
@@ -58,7 +56,7 @@ def _pick_valid_value(item: ConfigItem, current_value):
     """
 
     choices = list(getattr(item, "choices", []) or [])
-    if choices and (item.key != 'dockerOrchestrationMode'):
+    if choices:
         # Normalize enum-like choices to their literal value
         alt_choices = [c for c in choices if c != current_value]
         if alt_choices:
@@ -108,9 +106,6 @@ def _pick_valid_value(item: ConfigItem, current_value):
         alts = [o for o in opts if o != current_value]
         if alts:
             return random.choice(alts)
-
-    if item.key == 'dockerOrchestrationMode':
-        return random.choice([OrchestrationFramework.DOCKER_COMPOSE, OrchestrationFramework.KUBERNETES])
 
     candidates = []
 
@@ -235,15 +230,11 @@ class TestEnvFullRoundtrip(unittest.TestCase):
                     cfg1.set_value(KEY_CONFIG_ITEM_LIVE_ARKIME, False, ignore_errors=True)
                     cfg1.set_value(KEY_CONFIG_ITEM_PCAP_TCPDUMP, False, ignore_errors=True)
 
-                # makesure orchestration mode and runtime bin match
-                if cfg1.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE) == OrchestrationFramework.KUBERNETES:
-                    cfg1.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, "kubernetes", ignore_errors=True)
-                else:
-                    cfg1.set_value(
-                        KEY_CONFIG_ITEM_RUNTIME_BIN,
-                        random.choice([ContainerRuntime.DOCKER.value, ContainerRuntime.PODMAN.value]),
-                        ignore_errors=True,
-                    )
+                cfg1.set_value(
+                    KEY_CONFIG_ITEM_RUNTIME_BIN,
+                    random.choice([ContainerRuntime.DOCKER.value, ContainerRuntime.PODMAN.value]),
+                    ignore_errors=True,
+                )
 
                 # Ensure NetBox URL is emitted: require remote mode when URL is non-empty
                 nb_url = cfg1.get_value(KEY_CONFIG_ITEM_NETBOX_URL)
@@ -255,7 +246,7 @@ class TestEnvFullRoundtrip(unittest.TestCase):
                 pass
 
             # Settle the randomized values the way loading them will: INVARIANT rules override values
-            #   that can't go together (e.g., Hedgehog exposing WISE, or Kubernetes not exposing services),
+            #   that can't go together (e.g., Hedgehog exposing WISE),
             #   while the values set above are left alone by the other rules.
             with cfg1.bulk_load():
                 pass

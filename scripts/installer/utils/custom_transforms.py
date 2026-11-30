@@ -17,7 +17,6 @@ from scripts.malcolm_utils import (
     DATABASE_MODE_ENUMS,
 )
 from scripts.malcolm_common import FormatNetBoxSubnetFilter
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.configs.constants.constants import SERVICE_PORT_LOGSTASH, LOCAL_LOGSTASH_HOST
 from scripts.installer.configs.constants.enums import SearchEngineMode
 
@@ -30,20 +29,6 @@ def _env_str_to_bool(value: Optional[str]) -> bool:
     if value is None:
         return False
     return str(value).strip().lower() == "true"
-
-
-def _orch_is_k8s(orch_mode: Any) -> bool:
-    """Return True for Kubernetes orchestration from enum or string input."""
-    if isinstance(orch_mode, OrchestrationFramework):
-        return orch_mode == OrchestrationFramework.KUBERNETES
-    return str(orch_mode).strip().upper() == "KUBERNETES"
-
-
-def _orch_from_bool_str(value: str):
-    """Map 'true' to KUBERNETES, everything else to DOCKER_COMPOSE."""
-    from scripts.malcolm_constants import OrchestrationFramework
-
-    return OrchestrationFramework.KUBERNETES if _env_str_to_bool(value) else OrchestrationFramework.DOCKER_COMPOSE
 
 
 def _db_mode_to_label(mode: Any) -> str:
@@ -143,24 +128,6 @@ def custom_reverse_transform_zeek_rotated_pcap(value: str):
     return ("", live_zeek)
 
 
-def custom_transform_pcap_pipeline_polling(orch_mode) -> str:
-    return true_or_false_no_quotes(_orch_is_k8s(orch_mode))
-
-
-def custom_reverse_transform_pcap_pipeline_polling(value: str):
-    """Return the appropriate OrchestrationFramework value based on the polling flag."""
-    return _orch_from_bool_str(value)
-
-
-def custom_transform_filebeat_watcher_polling(orch_mode) -> str:
-    return true_or_false_no_quotes(_orch_is_k8s(orch_mode))
-
-
-def custom_reverse_transform_filebeat_watcher_polling(value: str):
-    """Return the appropriate OrchestrationFramework value based on the polling flag."""
-    return _orch_from_bool_str(value)
-
-
 def custom_transform_filebeat_syslog_udp_listen(udp_port: int) -> str:
     return true_or_false_no_quotes(udp_port is not None and udp_port > 0)
 
@@ -204,7 +171,7 @@ def custom_reverse_transform_logstash_java_opts(value: str) -> str:
         return ""
     size, unit = match.groups()
     # Always return what the file says, even when it matches this host's suggested size: skipping it
-    #   would let another default (e.g., the Kubernetes one) replace a value the user saved.
+    #   would let another default replace a value the user saved.
     return f"{size}{unit or 'g'}"
 
 
@@ -236,7 +203,7 @@ def custom_reverse_transform_opensearch_java_opts(value: str) -> str:
         return ""
     size, unit = match.groups()
     # Always return what the file says, even when it matches this host's suggested size: skipping it
-    #   would let another default (e.g., the Kubernetes one) replace a value the user saved.
+    #   would let another default replace a value the user saved.
     return f"{size}{unit or 'g'}"
 
 
@@ -258,28 +225,20 @@ def custom_reverse_transform_pcap_enable_tcpdump(value: str):
     return (tcpdump_enabled, "", "")
 
 
-def custom_transform_container_runtime_key(orch_mode, runtime_bin: str) -> str:
-    """Derive CONTAINER_RUNTIME_KEY from orchestration + runtime.
+def custom_transform_container_runtime_key(runtime_bin: str) -> str:
+    """CONTAINER_RUNTIME_KEY is the runtime binary (e.g., 'docker', 'podman')."""
+    return runtime_bin
 
-    - For Kubernetes orchestration, emit 'kubernetes'
-    - Otherwise, emit the runtime binary (e.g., 'docker', 'podman')
-    Accepts either OrchestrationFramework enum or string for orch_mode.
+
+def custom_reverse_transform_container_runtime_key(value: str) -> str:
+    """Return the runtime binary from CONTAINER_RUNTIME_KEY.
+
+    Files written for Malcolm's old Kubernetes deployment method hold 'kubernetes' here, which
+    isn't a runtime the installer can select. An empty string tells the loader to skip it, so the
+    runtime keeps its default.
     """
-    result = "kubernetes" if _orch_is_k8s(orch_mode) else runtime_bin
-    return result
-
-
-def custom_reverse_transform_container_runtime_key(value: str):
-    """Return a tuple (orch_mode, runtime_bin).
-
-    orch_mode is returned as an OrchestrationFramework enum instance so that the
-    target config item validator passes.
-
-    # For docker runtimes, preserve the runtime binary string as-is
-    """
-    orch_mode = OrchestrationFramework.KUBERNETES if value == "kubernetes" else OrchestrationFramework.DOCKER_COMPOSE
-    result = (orch_mode, value)
-    return result
+    value = (value or "").strip()
+    return "" if value == "kubernetes" else value
 
 
 def custom_transform_zeek_disable_ics_all(malcolmIcs: bool) -> str:
