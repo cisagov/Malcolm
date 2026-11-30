@@ -763,16 +763,9 @@ def printURLs():
 def netboxBackup(backupFileName=None):
     global args
     global dockerComposeBin
-    global dotenvImported
 
-    backupFileName, backupMediaFileName = None, None
-
+    backupMediaFileName = None
     uidGidDict = GetUidGidFromEnv(args.configDir)
-
-    postgresEnvFile = os.path.join(args.configDir, 'postgres.env')
-    postgresEnvs = dict()
-    if os.path.isfile(postgresEnvFile):
-        postgresEnvs.update(dotenvImported.dotenv_values(postgresEnvFile))
 
     if args.composeProfile == PROFILE_MALCOLM:
         # docker-compose use local temporary path
@@ -792,12 +785,8 @@ def netboxBackup(backupFileName=None):
             # execute as UID:GID in docker-compose.yml file
             '-u',
             f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-            'postgres',
-            'pg_dump',
-            '--username',
-            postgresEnvs.get('POSTGRES_NETBOX_USER', 'netbox'),
-            '-d',
-            postgresEnvs.get('POSTGRES_NETBOX_DB', 'netbox'),
+            'netbox',
+            '/usr/local/bin/netbox-backup.sh',
         ]
 
         err, results = run_process(
