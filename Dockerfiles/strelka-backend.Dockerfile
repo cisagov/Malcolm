@@ -33,7 +33,7 @@ ENV YQ_URL="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_
 ENV JQ_VERSION="1.8.2"
 ENV JQ_URL="https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-"
 
-ENV SUPERCRONIC_VERSION="0.2.51"
+ENV SUPERCRONIC_VERSION="0.2.52"
 ENV SUPERCRONIC_URL="https://github.com/aptible/supercronic/releases/download/v$SUPERCRONIC_VERSION/supercronic-linux-"
 ENV SUPERCRONIC_CRONTAB="/etc/crontab"
 
