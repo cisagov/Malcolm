@@ -192,6 +192,36 @@ def QualifiedRecordName(name, modules, offset):
     return f'{module}::{name}'
 
 
+def FallbackRecordPaths(records, recordQualifiedNames, recordsPathMap):
+    """Give unmatched records a path by short name when the match is unambiguous.
+
+    A record whose qualified name matched no $columns value may still be the record a stream
+    names, if module resolution missed on one side (e.g., an unqualified $columns in a file with
+    no matching module declaration). Match on the short name (Info) only when exactly one stream
+    not already claimed by a declared record has it, and exactly one unmatched record has it, so
+    records that share a short name (Login::Info, Best_Guess::Info) can't take each other's paths.
+    """
+    declaredNames = set(recordQualifiedNames.values())
+    unclaimedStreams = defaultdict(list)
+    for qualifiedName, logPath in recordsPathMap.items():
+        if qualifiedName not in declaredNames:
+            unclaimedStreams[qualifiedName.split('::')[-1]].append(logPath)
+
+    unmatched = defaultdict(list)
+    for record in records:
+        if record["fields"] and not record["path"] and (qualifiedName := recordQualifiedNames.get(id(record))):
+            unmatched[qualifiedName.split('::')[-1]].append(record)
+
+    for shortName, shortRecords in unmatched.items():
+        candidates = unclaimedStreams.get(shortName, [])
+        if (len(candidates) == 1) and (len(shortRecords) == 1):
+            shortRecords[0]["path"] = candidates[0]
+            logging.info(
+                f'Matched record {shortRecords[0]["name"]} ({shortRecords[0]["script"]}) to log path '
+                f'"{candidates[0]}" by short name {shortName}; check its $columns'
+            )
+
+
 def NestProperties(FlatProps):
     nested = {}
     for dotted_key, value in FlatProps.items():
@@ -380,6 +410,9 @@ def main():
     # this array will hold all of the different log types until the end when we print them out
     records = []
     recordsPathMap = {}
+    # qualified record name for each record, by id(record), kept out of the records themselves
+    #   so it doesn't show up in the --json output
+    recordQualifiedNames = {}
 
     # Parse all of the .zeek scripts TWICE: once to find the mapping of record names to .log paths,
     # and a second time to get the fields for those records. Yeah, it's inefficient, but this
@@ -473,6 +506,8 @@ def main():
                             record["path"] = recordsPathMap.get(qualifiedTypeName)
                             record["script"] = os.path.basename(val)
                             record["fields"] = []
+                            if qualifiedTypeName:
+                                recordQualifiedNames[id(record)] = qualifiedTypeName
 
                             # find each "logged field" inside this record
                             for typeInfoNode, indent in typeDeclNode.traverse(
@@ -525,19 +560,22 @@ def main():
                                         record["fields"].append({"name": fieldName, "type": fieldType})
 
                             # this record has been parsed, add it to the final list
-                            if record["fields"] and not record["path"]:
-                                logging.warning(
-                                    f'No Log::create_stream $path found for record {typeName} ({record["script"]}); '
-                                    f'using "{typeName}" as its log name. Check the generated log_source, field '
-                                    f'prefixes and plugin IDs, or ignore this record if it isn\'t written to a log.'
-                                )
                             records.append(record)
 
             else:
                 logging.critical(f'Parsing {os.path.basename(val)}: "{current_script.get_error()}"')
 
+    FallbackRecordPaths(records, recordQualifiedNames, recordsPathMap)
+
     # only records with &log fields are logs; sort them by the name of the log they write
     records = [r for r in records if len(r["fields"]) > 0]
+    for record in records:
+        if not record["path"]:
+            logging.warning(
+                f'No Log::create_stream $path found for record {record["name"]} ({record["script"]}); '
+                f'using "{record["name"]}" as its log name. Check the generated log_source, field '
+                f'prefixes and plugin IDs, or ignore this record if it isn\'t written to a log.'
+            )
     for record in records:
         # default to the record's log path, fall back to the slugified record name
         record["log"] = record["path"] if record.get("path") else record["name"]

@@ -154,7 +154,7 @@ def test_stream_mapping_declared_in_another_script(tmp_path):
     assert len([record for record in data['records'] if record['fields']]) == 1
 
 
-def test_record_json_has_no_internal_source_metadata(tmp_path):
+def test_record_json_has_expected_keys(tmp_path):
     zeek = zeek_file(tmp_path, 'Alpha', 'alpha')
     _, _, _, data = generate(tmp_path, [zeek])
     assert set(data['records'][0]) == {'name', 'path', 'fields', 'script', 'log'}
@@ -195,5 +195,35 @@ def test_qualified_cross_module_stream_does_not_steal_unrelated_short_name(tmp_p
     _, _, _, data = generate(tmp_path, [first, second])
     assert {record['script']: record['path'] for record in data['records']} == {
         'alpha.zeek': 'alpha_log',
+        'beta.zeek': None,
+    }
+
+
+def test_unqualified_columns_without_module_falls_back_to_short_name(tmp_path):
+    record_script = tmp_path / 'record.zeek'
+    record_script.write_text(
+        'module Sensor;\nexport { type Info: record { ts: time &log; value: count &log; }; }\n'
+    )
+    # no module declaration here, so $columns=Info resolves to GLOBAL::Info rather than Sensor::Info
+    stream_script = tmp_path / 'stream.zeek'
+    stream_script.write_text(
+        'event zeek_init() { Log::create_stream(Sensor::LOG, [$columns=Info, $path="sensor-events"]); }\n'
+    )
+    _, _, _, data = generate(tmp_path, [record_script, stream_script])
+    assert [record['path'] for record in data['records']] == ['sensor_events']
+
+
+def test_short_name_fallback_skips_ambiguous_records(tmp_path):
+    first = tmp_path / 'alpha.zeek'
+    first.write_text('module Alpha;\nexport { type Info: record { x: count &log; }; }\n')
+    second = tmp_path / 'beta.zeek'
+    second.write_text('module Beta;\nexport { type Info: record { y: string &log; }; }\n')
+    stream_script = tmp_path / 'stream.zeek'
+    stream_script.write_text(
+        'event zeek_init() { Log::create_stream(Some::LOG, [$columns=Info, $path="shared-log"]); }\n'
+    )
+    _, _, _, data = generate(tmp_path, [first, second, stream_script])
+    assert {record['script']: record['path'] for record in data['records']} == {
+        'alpha.zeek': None,
         'beta.zeek': None,
     }
