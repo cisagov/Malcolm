@@ -87,3 +87,20 @@ def test_receiving_certificates_does_not_prompt_for_standalone(configured_sensor
     assert control.Popen.called
     assert not any('standalone' in prompt.lower() for prompt in prompts)
     assert not (cert_dir / 'ca.crt').exists()
+
+
+def test_standalone_writes_placeholder_credentials_only_when_missing(configured_sensor, tmp_path):
+    config_dir, cert_dir = configured_sensor
+    curlrc = tmp_path / '.opensearch.primary.curlrc'
+    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    first = control.ParseCurlFile(str(curlrc))
+    assert first['user'] == 'standalone'
+    assert first['password']
+    assert (curlrc.stat().st_mode & 0o777) == 0o600
+
+    # a second run, or real credentials, are left alone
+    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    assert control.ParseCurlFile(str(curlrc))['password'] == first['password']
+    curlrc.write_text('user: "real:secret"\n')
+    control.prepareStandaloneHedgehog(str(config_dir), str(cert_dir))
+    assert curlrc.read_text() == 'user: "real:secret"\n'

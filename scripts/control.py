@@ -1352,8 +1352,12 @@ def start():
 
 
 ###################################################################################################
-def prepareStandaloneHedgehog(configDir, filebeatPath):
-    """Create the startup placeholders for a Hedgehog configured without forwarding."""
+def prepareStandaloneHedgehog(configDir, filebeatPath, malcolmPath=None):
+    """Create the startup placeholders for a Hedgehog configured without forwarding.
+
+    A standalone sensor doesn't use any of these; they only satisfy startup checks. Existing
+    certificates and OpenSearch credentials are left as they are.
+    """
     configPath = Path(configDir)
     certPath = Path(filebeatPath)
     certPath.mkdir(parents=True, exist_ok=True)
@@ -1364,6 +1368,14 @@ def prepareStandaloneHedgehog(configDir, filebeatPath):
         except FileExistsError:
             if not path.is_file():
                 raise
+
+    # startup requires a username and password in .opensearch.primary.curlrc
+    curlrcPath = Path(malcolmPath if malcolmPath else GetMalcolmPath()) / '.opensearch.primary.curlrc'
+    if not ParseCurlFile(str(curlrcPath))['user']:
+        with open(curlrcPath, 'w') as f:
+            f.write(f'user: "standalone:{EscapeForCurl(secrets.token_urlsafe(24))}"\n')
+            f.write('insecure\n')
+        os.chmod(curlrcPath, stat.S_IRUSR | stat.S_IWUSR)
 
     if not UpdateEnvFiles(
         [
@@ -1601,7 +1613,7 @@ def authSetup():
                     if (args.composeProfile == PROFILE_HEDGEHOG and not args.cmdAuthSetupNonInteractive)
                     else None
                 ),
-                "Prepare startup files for standalone Hedgehog (disable main Filebeat logs and clear OpenSearch URL)",
+                "Prepare startup files for standalone Hedgehog (disable forwarding, create placeholder credentials and certificates)",
                 False,
                 False,
                 [],
