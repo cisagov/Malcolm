@@ -10,7 +10,7 @@ https://github.com/cisagov/icsnpp-bacnet|72d1572ec170e16e0676de7f07d903f63b87ba3
 https://github.com/cisagov/icsnpp-bsap|888b83622b99090903182934a02c1920e2bede50|main||
 https://github.com/cisagov/icsnpp-c1222|1658d3c2de914d67e0a5ccad9bb4e4bebd4fee8a|main||
 https://github.com/cisagov/icsnpp-dnp3|b31dbadeceb1cbcda16aef89c650559cd177dd7e|main||
-https://github.com/cisagov/icsnpp-enip|3fbd32e3d2838d5e2bcd6c9ed79f036d23a0642e|main||
+https://github.com/cisagov/icsnpp-enip|49b00f91617ed1e800b8b107d0f9f1593bf35b05|main||
 https://github.com/cisagov/icsnpp-ethercat|a7126b3c66adfefcfff61d4a073c128c5d17c8da|main||
 https://github.com/cisagov/icsnpp-ge-srtp|cc28a311bf8dbb64b2fa83610f609992df3f8281|main||
 https://github.com/cisagov/icsnpp-genisys|442841b407abc1de95f7c37f9f90607bdbec00d8|main||
@@ -61,9 +61,10 @@ https://github.com/corelight/zeek-strrat-detector|0ed4ce0e42df1dc64edc2e93e3f269
 https://github.com/corelight/zeek-xor-exe-plugin|412725a8a2a77c4b09618c460899c0ee38caf3d5|master||
 https://github.com/corelight/zerologon|09ac84b2abd2c3895ac0a1c51caac0e638dd7b18|HEAD||
 https://github.com/cybera/zeek-sniffpass|1174473086ee57b93f5299d7e183b7496b48bb03|HEAD||
-https://github.com/mmguero-dev/ja4|3477fa439f6630c35361523f800d147cc2eb58d1|main||
-https://github.com/idaholab/icsnpp-iccp|d35c5ac36ee43a6f9cff14f62fafd0bc2264941e|main||
+https://github.com/mmguero-dev/ja4|169f2c33f2650e79629c082f9c782f13288a67be|main||
+https://github.com/idaholab/icsnpp-iccp|5af393abe3e902c1a5b8590fff814ca4cbef5883|main||
 https://github.com/mmguero-dev/icsnpp-mpls|d3122a0215423b41732af0b8590e273c7b3f8dc0|main||
+https://github.com/initconf/nfs2root|2cd15135bdca60b6e6562e2fac4304efbca06279|main||
 https://github.com/J-Gras/zeek-fuzzy-hashing|58a3cdf2a50ae1e2aceaf1e32371969b31ae1f6b|topic/jgras/hash-all-files||
 https://github.com/Johnbjoseph-cybersec/zeek-slmp|90bff7d7c555628f6067301cfdcdb401eadaf805|main||
 https://github.com/mmguero-dev/bzar|2b6bb1dc95d4ab1c3d6c9dd70f59628c359797e2|HEAD||
