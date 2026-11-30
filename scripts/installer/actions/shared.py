@@ -528,22 +528,22 @@ def _write_or_log_changes(original: dict, data: dict, config_file: str, platform
 
 
 def update_compose_files(
-    malcolm_config, config_dir: str, orchestration_file: Optional[str], platform, ctx
+    malcolm_config, config_dir: str, compose_file: Optional[str], platform, ctx
 ) -> InstallerResult:
     """Update docker-compose files with runtime-specific settings."""
     try:
-        if orchestration_file and os.path.isfile(orchestration_file):
-            compose_files = [orchestration_file]
+        if compose_file and os.path.isfile(compose_file):
+            compose_files = [compose_file]
         else:
             _, compose_files = _select_install_path_and_compose_files(config_dir)
 
         if not compose_files:
-            InstallerLogger.warning("Could not locate compose files for orchestration updates")
+            InstallerLogger.warning("Could not locate compose files to update")
             return InstallerResult.SUCCESS
 
         if platform.is_dry_run():
             InstallerLogger.info(
-                f"Dry run: would update compose files for orchestration: {', '.join(sorted(os.path.basename(f) for f in compose_files))}"
+                f"Dry run: would update compose files: {', '.join(sorted(os.path.basename(f) for f in compose_files))}"
             )
             runtime_bin = malcolm_config.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "docker"
             restart_policy = _resolve_restart_policy(malcolm_config)
@@ -553,7 +553,7 @@ def update_compose_files(
             return InstallerResult.SKIPPED
 
         InstallerLogger.info(
-            f"Updating {len(compose_files)} compose file(s) for orchestration ({', '.join(sorted(os.path.basename(f) for f in compose_files))})..."
+            f"Updating {len(compose_files)} compose file(s) ({', '.join(sorted(os.path.basename(f) for f in compose_files))})..."
         )
 
         runtime_bin = malcolm_config.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "docker"

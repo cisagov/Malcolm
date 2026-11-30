@@ -63,7 +63,6 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
     """
     from scripts.installer.configs.constants.configuration_item_keys import (
         KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-        KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
         KEY_CONFIG_ITEM_MALCOLM_PROFILE,
         KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
         KEY_CONFIG_ITEM_NGINX_SSL,
@@ -73,11 +72,9 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
         KEY_CONFIG_ITEM_RUNTIME_BIN,
         KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS,
     )
-    from scripts.malcolm_constants import OrchestrationFramework
 
     used_keys = [
         KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-        KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
         KEY_CONFIG_ITEM_MALCOLM_PROFILE,
         KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
         KEY_CONFIG_ITEM_NGINX_SSL,
@@ -87,9 +84,6 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
         KEY_CONFIG_ITEM_RUNTIME_BIN,
         KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS,
     ]
-
-    # determine orchestration to match legacy display behavior
-    orch_mode = malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE)
 
     summary_items = [
         ("Configuration Directory", config_dir),
@@ -99,32 +93,20 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
             "Process UID/GID",
             f"{malcolm_config.get_value(KEY_CONFIG_ITEM_PROCESS_USER_ID)}/{malcolm_config.get_value(KEY_CONFIG_ITEM_PROCESS_GROUP_ID)}",
         ),
+        ("Container Restart Policy", _get_restart_policy_display(malcolm_config)),
+        (
+            "Container Network",
+            malcolm_config.get_value(KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME) or "default",
+        ),
+        (
+            "Default Storage Locations",
+            ("Yes" if malcolm_config.get_value(KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS) else "No"),
+        ),
+        (
+            "HTTPS/SSL",
+            "Yes" if malcolm_config.get_value(KEY_CONFIG_ITEM_NGINX_SSL) else "No",
+        ),
     ]
-
-    if orch_mode != OrchestrationFramework.KUBERNETES:
-        summary_items.extend(
-            [
-                ("Container Restart Policy", _get_restart_policy_display(malcolm_config)),
-                (
-                    "Container Network",
-                    malcolm_config.get_value(KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME) or "default",
-                ),
-                (
-                    "Default Storage Locations",
-                    ("Yes" if malcolm_config.get_value(KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS) else "No"),
-                ),
-            ]
-        )
-
-    # remaining item(s) are common to both orchestration modes
-    summary_items.extend(
-        [
-            (
-                "HTTPS/SSL",
-                "Yes" if malcolm_config.get_value(KEY_CONFIG_ITEM_NGINX_SSL) else "No",
-            ),
-        ]
-    )
 
     summary_items.append(("Node Name", malcolm_config.get_value(KEY_CONFIG_ITEM_PCAP_NODE_NAME)))
 

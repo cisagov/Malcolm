@@ -5,12 +5,8 @@ import os
 import tempfile
 import unittest
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.core.malcolm_config import MalcolmConfig
 from scripts.installer.configs.constants.config_env_var_keys import (
-    KEY_ENV_CONTAINER_RUNTIME_KEY,
-    KEY_ENV_FILEBEAT_WATCHER_POLLING,
-    KEY_ENV_PCAP_PIPELINE_POLLING,
     KEY_ENV_ZEEK_ROTATED_PCAP,
     KEY_ENV_ZEEK_LIVE_CAPTURE,
     KEY_ENV_ARKIME_LIVE_CAPTURE,
@@ -22,8 +18,6 @@ from scripts.installer.configs.constants.config_env_var_keys import (
     KEY_ENV_PROFILE_KEY,
 )
 from scripts.installer.configs.constants.configuration_item_keys import (
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-    KEY_CONFIG_ITEM_RUNTIME_BIN,
     KEY_CONFIG_ITEM_LIVE_ZEEK,
     KEY_CONFIG_ITEM_LIVE_ARKIME,
     KEY_CONFIG_ITEM_LIVE_SURICATA,
@@ -52,28 +46,6 @@ class TestEnvReversePrecedence(unittest.TestCase):
             for name in dirs:
                 os.rmdir(os.path.join(root, name))
         os.rmdir(self.temp_dir)
-
-    def test_orchestration_precedence_container_runtime_over_polling(self):
-        mapper = self.ref_cfg.get_env_mapper()
-
-        # Set derived polling flags to "true" (which imply Kubernetes)
-        for ek in (
-            KEY_ENV_PCAP_PIPELINE_POLLING,
-            KEY_ENV_FILEBEAT_WATCHER_POLLING,
-        ):
-            _write_env(mapper, self.temp_dir, ek, "true")
-
-        # Also set CONTAINER_RUNTIME_KEY to podman (which implies docker-compose)
-        _write_env(mapper, self.temp_dir, KEY_ENV_CONTAINER_RUNTIME_KEY, "podman")
-
-        cfg = MalcolmConfig()
-        cfg.load_from_env_files(self.temp_dir)
-
-        self.assertEqual(
-            cfg.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE),
-            OrchestrationFramework.DOCKER_COMPOSE,
-        )
-        self.assertEqual(cfg.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN), "podman")
 
     def test_live_capture_beats_rotated_flag(self):
         mapper = self.ref_cfg.get_env_mapper()

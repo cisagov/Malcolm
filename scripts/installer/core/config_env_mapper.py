@@ -261,14 +261,6 @@ CUSTOM_TRANSFORM_HANDLERS: Dict[str, TransformHook] = {
         forward=custom_transform_zeek_rotated_pcap,
         reverse=custom_reverse_transform_zeek_rotated_pcap,
     ),
-    KEY_ENV_PCAP_PIPELINE_POLLING: TransformHook(
-        forward=custom_transform_pcap_pipeline_polling,
-        reverse=custom_reverse_transform_pcap_pipeline_polling,
-    ),
-    KEY_ENV_FILEBEAT_WATCHER_POLLING: TransformHook(
-        forward=custom_transform_filebeat_watcher_polling,
-        reverse=custom_reverse_transform_filebeat_watcher_polling,
-    ),
     KEY_ENV_FILEBEAT_SYSLOG_UDP_LISTEN: TransformHook(
         forward=custom_transform_filebeat_syslog_udp_listen,
         reverse=custom_reverse_transform_filebeat_syslog_udp_listen,
@@ -521,9 +513,6 @@ class EnvMapper:
                 KEY_CONFIG_ITEM_FILEBEAT_TCP_PARSE_DROP_FIELD
             ]
             self.env_var_by_map_key[KEY_ENV_FILEBEAT_TCP_TAG].config_items = [KEY_CONFIG_ITEM_FILEBEAT_TCP_TAG]
-            self.env_var_by_map_key[KEY_ENV_FILEBEAT_WATCHER_POLLING].config_items = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE
-            ]
             self.env_var_by_map_key[KEY_ENV_FILEBEAT_SYSLOG_TCP_LISTEN].config_items = [KEY_CONFIG_ITEM_SYSLOG_TCP_PORT]
             # Derived: listen is implied by port; do not set port from listen
             self.env_var_by_map_key[KEY_ENV_FILEBEAT_SYSLOG_TCP_LISTEN].derived_items = [
@@ -630,9 +619,6 @@ class EnvMapper:
             self.env_var_by_map_key[KEY_ENV_PCAP_FILTER].config_items = [KEY_CONFIG_ITEM_PCAP_FILTER]
             self.env_var_by_map_key[KEY_ENV_PCAP_NODE_NAME].config_items = [KEY_CONFIG_ITEM_PCAP_NODE_NAME]
             self.env_var_by_map_key[KEY_ENV_EXTRA_TAGS].config_items = [KEY_CONFIG_ITEM_EXTRA_TAGS]
-            self.env_var_by_map_key[KEY_ENV_PCAP_PIPELINE_POLLING].config_items = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE
-            ]
 
             self.env_var_by_map_key[KEY_ENV_ARKIME_EXPOSE_WISE].config_items = [KEY_CONFIG_ITEM_ARKIME_EXPOSE_WISE]
             self.env_var_by_map_key[KEY_ENV_ARKIME_ALLOW_WISE_CONFIG].config_items = [
@@ -644,10 +630,7 @@ class EnvMapper:
             self.env_var_by_map_key[KEY_ENV_PGID].config_items = [KEY_CONFIG_ITEM_PROCESS_GROUP_ID]
             self.env_var_by_map_key[KEY_ENV_PUID].config_items = [KEY_CONFIG_ITEM_PROCESS_USER_ID]
             self.env_var_by_map_key[KEY_ENV_PROFILE_KEY].config_items = [KEY_CONFIG_ITEM_MALCOLM_PROFILE]
-            self.env_var_by_map_key[KEY_ENV_CONTAINER_RUNTIME_KEY].config_items = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                KEY_CONFIG_ITEM_RUNTIME_BIN,
-            ]
+            self.env_var_by_map_key[KEY_ENV_CONTAINER_RUNTIME_KEY].config_items = [KEY_CONFIG_ITEM_RUNTIME_BIN]
 
             # Suricata
             self.env_var_by_map_key[KEY_ENV_SURICATA_UPDATE_RULES].config_items = [KEY_CONFIG_ITEM_SURICATA_RULE_UPDATE]
@@ -744,15 +727,6 @@ class EnvMapper:
 
             # reverse precedence configuration (conflict-prone items)
 
-            # orchestration mode: authoritative CONTAINER_RUNTIME_KEY
-            self._reverse_precedence_by_item[KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE] = [
-                KEY_ENV_CONTAINER_RUNTIME_KEY,
-                # We don't derive orchestration mode from polling, they could have reason
-                #   to set polling = false without using kubernetes. runtime is enough.
-                # KEY_ENV_PCAP_PIPELINE_POLLING,
-                # KEY_ENV_FILEBEAT_WATCHER_POLLING,
-            ]
-
             # live capture flags: direct live capture beats rotated-pcap derived value
             self._reverse_precedence_by_item[KEY_CONFIG_ITEM_LIVE_ARKIME] = [
                 KEY_ENV_ARKIME_LIVE_CAPTURE,
@@ -771,14 +745,6 @@ class EnvMapper:
             self._reverse_precedence_by_item[KEY_CONFIG_ITEM_NETBOX_MODE] = [
                 KEY_ENV_NETBOX_MODE,
                 KEY_ENV_NETBOX_URL,
-            ]
-
-            # Mark remaining polling flags as derived for orchestration as well
-            self.env_var_by_map_key[KEY_ENV_PCAP_PIPELINE_POLLING].derived_items = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE
-            ]
-            self.env_var_by_map_key[KEY_ENV_FILEBEAT_WATCHER_POLLING].derived_items = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE
             ]
 
         except KeyError as ke:

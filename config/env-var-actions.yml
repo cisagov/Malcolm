@@ -240,12 +240,22 @@ removed_environment_variables:
     - ARKIME_PCAP_PROCESSOR
     - VIEWER
     - WISE
+  arkime_secret:
+    - K8S_SECRET
+  auth:
+    - K8S_SECRET
   auth_common:
     - NGINX_BASIC_AUTH
     - NGINX_LDAP_TLS_STUNNEL
     - NGINX_LDAP_TLS_STUNNEL_CHECK_HOST
     - NGINX_LDAP_TLS_STUNNEL_CHECK_IP
     - NGINX_LDAP_TLS_STUNNEL_VERIFY_LEVEL
+  filescan_secret:
+    - K8S_SECRET
+  keycloak:
+    - K8S_SECRET
+  logstash_secret:
+    - K8S_SECRET
   lookup_common:
     - CONNECTION_SECONDS_SEVERITY_THRESHOLD
   netbox_redis:
@@ -260,6 +270,7 @@ removed_environment_variables:
     - DB_USER
     - REDIS_CACHE_PASSWORD
     - REDIS_PASSWORD
+    - K8S_SECRET
   netbox:
     - DB_HOST
     - DB_NAME
@@ -281,11 +292,13 @@ removed_environment_variables:
     - DB_HOST
     - DB_USER
     - DB_PASSWORD
+    - K8S_SECRET
   suricata:
     - SURICATA_UPDATE_ETOPEN
   suricata_offline:
     - SURICATA_PCAP_PROCESSOR
   valkey:
+    - K8S_SECRET
     - REDIS_AUTO_AOF_REWRITE_MIN_SIZE
     - REDIS_CACHE_HOST
     - REDIS_CACHE_MAXMEMORY

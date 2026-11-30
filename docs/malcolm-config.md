@@ -327,8 +327,8 @@ Interface Mode (mutually exclusive):
                         prompts)
 
 Configuration File Options:
-  --compose-file, --configure-file, --kube-file, -f <string>
-                        Path to docker-compose.yml (for compose) or kubeconfig (for Kubernetes)
+  --compose-file, --configure-file, -f <string>
+                        Path to docker-compose.yml
 
 Environment Config Options:
   --environment-dir-input <string>

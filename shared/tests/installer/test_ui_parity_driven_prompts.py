@@ -16,13 +16,11 @@ import unittest
 from unittest.mock import patch
 
 from scripts.malcolm_common import UserInterfaceMode
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.configs.constants.enums import ControlFlow
 
 from scripts.installer.configs.constants.constants import MAIN_MENU_KEYS
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
     KEY_CONFIG_ITEM_LS_WORKERS,
     KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
     KEY_CONFIG_ITEM_PROCESS_GROUP_ID,
@@ -54,7 +52,6 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
     def setUp(self):
         # Answers for configuration items (covering bool, string, int, list, enum-like choice)
         self.config_answers = {
-            KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE: OrchestrationFramework.DOCKER_COMPOSE,
             KEY_CONFIG_ITEM_RUNTIME_BIN: "docker",
             KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY: "unless-stopped",
             KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME: "custom_net",
@@ -85,7 +82,6 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
 
         # Platform installer (used by TUI InstallationMenu)
         self.platform = LinuxInstaller(
-            OrchestrationFramework.DOCKER_COMPOSE,
             ui=None,
             debug=False,
             control_flow=ControlFlow.DRYRUN,
@@ -111,10 +107,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
     def _apply_config_answers_via_tui(self):
         # apply in deterministic order so dependency rules behave consistently across UIs
         def ordered_keys():
-            preferred = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                KEY_CONFIG_ITEM_RUNTIME_BIN,
-            ]
+            preferred = [KEY_CONFIG_ITEM_RUNTIME_BIN]
             rest = [k for k in self.config_answers.keys() if k not in preferred]
             return preferred + rest
 
@@ -155,10 +148,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
 
         # apply in the same deterministic order as TUI; prompt regardless of current visibility
         def ordered_keys():
-            preferred = [
-                KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-                KEY_CONFIG_ITEM_RUNTIME_BIN,
-            ]
+            preferred = [KEY_CONFIG_ITEM_RUNTIME_BIN]
             rest = [k for k in self.config_answers.keys() if k not in preferred]
             return preferred + rest
 
@@ -258,7 +248,6 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         self.ctx_dui = InstallContext()
         self.ctx_dui.initialize_for_platform("linux")
         self.platform = LinuxInstaller(
-            OrchestrationFramework.DOCKER_COMPOSE,
             ui=None,
             debug=False,
             control_flow=ControlFlow.DRYRUN,
@@ -278,49 +267,6 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
                 KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: False,
                 KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES: False,
                 KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES: False,
-            }
-        )
-
-        self._run_parity_assertions()
-
-    def test_tui_dui_parity_kubernetes_env_and_state(self):
-        # Reset state for Kubernetes scenario
-        shutil.rmtree(self.tmpdir_tui, ignore_errors=True)
-        shutil.rmtree(self.tmpdir_dui, ignore_errors=True)
-        self.tmpdir_tui = tempfile.mkdtemp(prefix="malc_tui_")
-        self.tmpdir_dui = tempfile.mkdtemp(prefix="malc_dui_")
-        self.mc_tui = MalcolmConfig()
-        self.ctx_tui = InstallContext()
-        self.ctx_tui.initialize_for_platform("linux")
-        self.mc_dui = MalcolmConfig()
-        self.ctx_dui = InstallContext()
-        self.ctx_dui.initialize_for_platform("linux")
-        self.platform = LinuxInstaller(
-            OrchestrationFramework.KUBERNETES,
-            ui=None,
-            debug=False,
-            control_flow=ControlFlow.DRYRUN,
-        )
-
-        # Minimal Kubernetes answers: switch orchestration; keep runtime docker (irrelevant to env)
-        # Set orchestration directly on both configs to avoid menu/reachability divergence
-        self.mc_tui.set_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, OrchestrationFramework.KUBERNETES)
-        self.mc_dui.set_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, OrchestrationFramework.KUBERNETES)
-        # Ensure prompt layer does not attempt to set this key asymmetrically
-        self.config_answers.pop(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, None)
-        # Keep runtime for completeness (has no effect under K8s for env generation)
-        self.config_answers.update(
-            {
-                KEY_CONFIG_ITEM_RUNTIME_BIN: "docker",
-            }
-        )
-        # Avoid manually setting values that dependency rules override under Kubernetes
-        self.config_answers.pop(KEY_CONFIG_ITEM_LS_WORKERS, None)
-        # Installation answers: minimal
-        self.install_answers.update(
-            {
-                KEY_INSTALLATION_ITEM_AUTO_TWEAKS: True,
-                KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING: False,
             }
         )
 

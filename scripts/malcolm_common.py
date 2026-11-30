@@ -44,7 +44,7 @@ from scripts.malcolm_utils import (
 )
 
 from collections import defaultdict, namedtuple
-from enum import IntEnum, Flag, IntFlag, auto
+from enum import IntEnum, IntFlag, auto
 from typing import Tuple, List, Optional
 from pathlib import Path
 
@@ -63,8 +63,6 @@ from scripts.malcolm_constants import (
     MALCOLM_VERSION,
     OPENSEARCH_BACKUP_CONTAINER_PATH,
     OPENSEARCH_DATA_CONTAINER_PATH,
-    OrchestrationFramework,
-    OrchestrationFrameworksSupported,
     PCAP_CAPTURE_CONTAINER_PATH,
     PCAP_DATA_CONTAINER_PATH,
     PGID_DEFAULT,
@@ -456,64 +454,6 @@ def RemapBoundPaths(docker_compose_contents: dict, replacements: Tuple[BoundPath
                     remap_count += 1
 
     return remap_count
-
-
-##################################################################################################
-def GetMemMegabytesFromJavaOptsLine(val):
-    resultStr = None
-    resultMB = 0
-    for opt in ('Xmx', 'Xms'):
-        if resultStr is not None:
-            break
-        if match := re.search(fr'-{opt}(\d+[kmg])', val, re.IGNORECASE):
-            resultStr = match.group(1)
-    if resultStr is not None:
-        value = int(resultStr[:-1])
-        unit = resultStr[-1].lower()
-        if unit == 'g':
-            resultMB = value * 1024
-        elif unit == 'm':
-            resultMB = value
-        elif unit == 'k':
-            resultMB = math.ceil(value / 1024)
-        else:
-            resultMB = 0
-        if resultMB < 1:
-            resultMB = 0
-    return resultMB
-
-
-##################################################################################################
-_K8S_QUANTITY_RE = re.compile(r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E|m)?$')
-_K8S_QUANTITY_MULTIPLIERS = {
-    None: 1,
-    'm': 1e-3,
-    'k': 1000,
-    'M': 1000**2,
-    'G': 1000**3,
-    'T': 1000**4,
-    'P': 1000**5,
-    'E': 1000**6,
-    'Ki': 1024,
-    'Mi': 1024**2,
-    'Gi': 1024**3,
-    'Ti': 1024**4,
-    'Pi': 1024**5,
-    'Ei': 1024**6,
-}
-
-
-def ParseK8sMemoryToMib(val):
-    """Convert a Kubernetes memory quantity (e.g., "512Mi", "2G", "1.5Gi", "1e9", "1073741824") to whole MiB.
-
-    Returns 0 if the value can't be parsed.
-    """
-    match = _K8S_QUANTITY_RE.match(str(val).strip())
-    if not match:
-        return 0
-    number, exponent, suffix = match.groups()
-    num_bytes = float(number) * (10 ** int(exponent) if exponent else 1) * _K8S_QUANTITY_MULTIPLIERS[suffix]
-    return int(num_bytes / 1024**2)
 
 
 ##################################################################################################
@@ -1404,21 +1344,6 @@ def YAMLDynamic(
     )
 
 
-def KubernetesDynamic(
-    verifySsl=False,
-    debug=False,
-    forceInteraction=False,
-    silent=True,
-):
-    return DoDynamicImport(
-        "kubernetes",
-        "kubernetes",
-        interactive=forceInteraction,
-        debug=debug,
-        silent=silent,
-    )
-
-
 def DotEnvDynamic(
     debug=False,
     forceInteraction=False,
@@ -1606,20 +1531,15 @@ def MalcolmAuthFilesExist(configDir=None, run_profile=PROFILE_MALCOLM, auth_meth
 
 
 ###################################################################################################
-# determine if a YAML file looks like a docker-compose.yml file or a kubeconfig file
-def DetermineYamlFileFormat(inputFileName):
-    result = OrchestrationFramework.UNKNOWN
+# determine if a YAML file looks like a docker-compose.yml file
+def IsDockerComposeFile(inputFileName):
+    result = False
 
     if yamlImported := YAMLDynamic():
         try:
             with open(inputFileName, 'r') as cf:
-                orchestrationYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
-
-            if isinstance(orchestrationYaml, dict):
-                if any(key in orchestrationYaml for key in ('apiVersion', 'clusters', 'contexts', 'kind')):
-                    result = OrchestrationFramework.KUBERNETES
-                elif 'services' in orchestrationYaml:
-                    result = OrchestrationFramework.DOCKER_COMPOSE
+                composeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
+            result = isinstance(composeYaml, dict) and ('services' in composeYaml)
 
         except Exception as e:
             eprint(f'Error deciphering {inputFileName}: {e}')

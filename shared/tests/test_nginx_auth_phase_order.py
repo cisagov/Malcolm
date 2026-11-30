@@ -524,8 +524,7 @@ def test_detects_the_ghsa_7j32_fix_shape(synthetic):
 
 
 def test_content_phase_handoff_to_named_location_passes(synthetic):
-    cfg = synthetic(
-        f"""
+    cfg = synthetic(f"""
         location ~* /iddash2ark/(.*) {{
           {AUTH}
           content_by_lua_block {{ return ngx.exec("@iddash2ark_pivot") }}
@@ -533,8 +532,7 @@ def test_content_phase_handoff_to_named_location_passes(synthetic):
         location @iddash2ark_pivot {{
           rewrite (?i)^.*/iddash2ark/(.*) $scheme://$host/arkime/sessions?expression=($1) redirect;
         }}
-        """
-    )
+        """)
     assert_no_failures(phase_order_failures(cfg, 'nginx.conf') + coverage_failures(cfg, 'nginx.conf'))
 
 
@@ -590,8 +588,7 @@ def test_detects_duplicate_named_locations(synthetic):
 
 
 def test_parser_handles_lua_braces_strings_and_mid_token_hash(synthetic):
-    cfg = synthetic(
-        f"""
+    cfg = synthetic(f"""
         location /lua {{
           {AUTH}
           content_by_lua_block {{
@@ -604,8 +601,7 @@ def test_parser_handles_lua_braces_strings_and_mid_token_hash(synthetic):
           {AUTH}
           rewrite ^/hash https://$host/app/dashboards#/view/1 redirect;
         }}
-        """
-    )
+        """)
     failures = phase_order_failures(cfg, 'nginx.conf')
     # /lua parses cleanly and is fine; the '#' inside the /hash rewrite is part of the token, not a comment
     assert len(failures) == 1 and '#/view/1' in failures[0]

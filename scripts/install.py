@@ -34,20 +34,18 @@ from scripts.malcolm_constants import (
     PROFILE_KEY,
     PROFILE_MALCOLM,
     PROFILE_HEDGEHOG,
-    OrchestrationFramework,
     PresentationMode,
     SettingsFileFormat,
 )
 
 from scripts.malcolm_common import (
     ClearScreen,
-    DetermineYamlFileFormat,
     DoDynamicImport,
     DotEnvDynamic,
     DumpYaml,
     get_default_config_dir,
     get_platform_name,
-    KubernetesDynamic,
+    IsDockerComposeFile,
     LoadYamlOrJson,
     MalcolmCfgRunOnceFile,
     RequestsDynamic,
@@ -64,7 +62,7 @@ from scripts.malcolm_utils import (
 )
 
 from scripts.installer.args.basic_args import add_basic_args
-from scripts.installer.args.orchestration_args import add_orchestration_args
+from scripts.installer.args.compose_file_args import add_compose_file_args
 from scripts.installer.args.environment_args import add_environment_args
 from scripts.installer.args.extras_args import add_extras_args
 from scripts.installer.args.install_files_args import add_install_files_args, remove_malcolm_file_args
@@ -72,7 +70,7 @@ from scripts.installer.args.presentation_args import add_presentation_args
 
 from scripts.installer.configs.constants.installation_item_keys import *
 from scripts.installer.configs.constants.configuration_item_keys import *
-from scripts.installer.configs.constants.enums import InstallerResult, ControlFlow, ContainerRuntime
+from scripts.installer.configs.constants.enums import InstallerResult, ControlFlow
 from scripts.installer.configs.constants.constants import MAIN_MENU_KEYS
 
 from scripts.installer.core.malcolm_config import LoadSource, MalcolmConfig
@@ -114,7 +112,7 @@ def build_arg_parser(parser: argparse.ArgumentParser) -> None:
     """Add arguments specific to the installer itself"""
     add_basic_args(parser)
     add_presentation_args(parser)
-    add_orchestration_args(parser)
+    add_compose_file_args(parser)
     add_environment_args(parser)
     add_install_files_args(parser)
     add_extras_args(parser)
@@ -339,11 +337,10 @@ def handle_config_directories_tui_mode(
 def load_configuration_sources(
     malcolm_config: MalcolmConfig,
     install_context: InstallContext,
-    orchestration_mode: OrchestrationFramework,
     settings_file: Optional[str],
     settings_config_only: bool,
     env_dir: Optional[str],
-    orchestration_file: Optional[str],
+    compose_file: Optional[str],
 ) -> Optional[Dict[str, List[str]]]:
     """Load every configuration source as one operation.
 
@@ -356,26 +353,16 @@ def load_configuration_sources(
     Args:
         malcolm_config: MalcolmConfig instance
         install_context: InstallContext instance (the settings file can include installation options)
-        orchestration_mode: The orchestration mode the installer is running with
         settings_file: --import-malcolm-config-file, if given
         settings_config_only: Only import the configuration section of the settings file
         env_dir: Directory of existing .env files to load, if any
-        orchestration_file: -f/--configure-file, if given
+        compose_file: -f/--configure-file, if given
 
     Returns:
         The settings file's missing-item report (None if no settings file). Exits on load failure.
     """
     missing_items = None
     with malcolm_config.bulk_load():
-        # the platform installer was already chosen for this mode, so nothing may override it
-        malcolm_config.load_value(
-            KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, orchestration_mode, LoadSource.COMMAND_LINE
-        )
-        if orchestration_mode == OrchestrationFramework.KUBERNETES:
-            malcolm_config.load_value(
-                KEY_CONFIG_ITEM_RUNTIME_BIN, ContainerRuntime.KUBERNETES.value, LoadSource.COMMAND_LINE
-            )
-
         if settings_file:
             try:
                 missing_items = SettingsFileHandler(malcolm_config, install_context).load_from_file(
@@ -393,13 +380,12 @@ def load_configuration_sources(
             except Exception as e:
                 InstallerLogger.error(f"Failed to load .env files from {env_dir}: {e}") # fmt: skip
                 sys.exit(1)
-            if orchestration_mode != OrchestrationFramework.KUBERNETES:
-                try:
-                    loaded_from_orch_filename = malcolm_config.load_from_orchestration_file(env_dir, orchestration_file)
-                    InstallerLogger.info(f"Loaded config from: {loaded_from_orch_filename}") # fmt: skip
-                except Exception as e:
-                    InstallerLogger.error(f"Failed to load config from compose file: {e}") # fmt: skip
-                    sys.exit(1)
+            try:
+                loaded_from_compose_filename = malcolm_config.load_from_compose_file(env_dir, compose_file)
+                InstallerLogger.info(f"Loaded config from: {loaded_from_compose_filename}") # fmt: skip
+            except Exception as e:
+                InstallerLogger.error(f"Failed to load config from compose file: {e}") # fmt: skip
+                sys.exit(1)
 
         handle_artifact_path_preseed_file(malcolm_config)
 
@@ -516,11 +502,10 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
 def show_host_memory_warning(malcolm_config, ui_impl, presentation_mode: PresentationMode) -> bool:
     """Warn before config export/write when this host is clearly too small for the full local stack.
 
-    Read-only: never changes settings. Skipped for Hedgehog, Kubernetes, and a remote primary OpenSearch.
+    Read-only: never changes settings. Skipped for Hedgehog and a remote primary OpenSearch.
     """
     if not host_memory_check_applies(
         malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE),
-        malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE),
         malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE),
     ):
         return False
@@ -681,69 +666,20 @@ def main():
         sys.exit(1)
 
     try:
-        # detect orchestration mode from provided configuration file, if any
-        detected_orch_mode = None
-        if parsed_args.malcolmOrchestrationFile:
-            if not os.path.isfile(parsed_args.malcolmOrchestrationFile):
-                InstallerLogger.error(f"Configuration file not found: {parsed_args.malcolmOrchestrationFile}")
+        # the configuration file, if provided, must be a docker-compose file
+        if parsed_args.malcolmComposeFile:
+            if not os.path.isfile(parsed_args.malcolmComposeFile):
+                InstallerLogger.error(f"Configuration file not found: {parsed_args.malcolmComposeFile}")
                 sys.exit(2)
-            detected_orch_mode = DetermineYamlFileFormat(parsed_args.malcolmOrchestrationFile)
-            if detected_orch_mode not in (
-                OrchestrationFramework.DOCKER_COMPOSE,
-                OrchestrationFramework.KUBERNETES,
-            ):
+            if not IsDockerComposeFile(parsed_args.malcolmComposeFile):
                 InstallerLogger.error(
-                    f"{parsed_args.malcolmOrchestrationFile} must be a docker-compose or kubeconfig YAML file"
+                    f"{parsed_args.malcolmComposeFile} must be a docker-compose YAML file "
+                    "(to deploy Malcolm on Kubernetes, use the Malcolm Helm chart: https://github.com/idaholab/Malcolm-Helm)"
                 )
                 sys.exit(2)
 
-            # if kubernetes, validate kubeconfig via python client (parity with legacy)
-            if detected_orch_mode == OrchestrationFramework.KUBERNETES:
-                kube_success = False
-                try:
-                    if kube_imported := KubernetesDynamic(silent=False):
-                        InstallerLogger.info(f"Imported kubernetes: {kube_imported}")
-                        kube_imported.config.load_kube_config(parsed_args.malcolmOrchestrationFile)
-                        kube_success = True
-                except Exception as e:
-                    InstallerLogger.error(f"Failed loading kubeconfig {parsed_args.malcolmOrchestrationFile}: {e}")
-                    sys.exit(2)
-                if not kube_success:
-                    if kube_imported:
-                        InstallerLogger.error(f"Failed loading kubeconfig {parsed_args.malcolmOrchestrationFile}")
-                    else:
-                        InstallerLogger.error(
-                            f"The official Python client library for kubernetes is required for {detected_orch_mode} mode"
-                        )
-                    sys.exit(2)
-
-        # prefer detected mode; otherwise use existing config default
-        orchestration_mode = (
-            detected_orch_mode
-            or malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE)
-            or OrchestrationFramework.DOCKER_COMPOSE
-        )
-
-        # legacy parity: when Kubernetes is selected, a kubeconfig file is required via -f/--configure-file
-        if (orchestration_mode == OrchestrationFramework.KUBERNETES) and (
-            (not parsed_args.malcolmOrchestrationFile) or (not os.path.isfile(parsed_args.malcolmOrchestrationFile))
-        ):
-            InstallerLogger.error(
-                f"{orchestration_mode} requires specifying a kubeconfig file via -f/--configure-file/--compose-file/--kube-file"
-            )
-            sys.exit(2)
-
-        # persist orchestration mode into config for downstream transforms
-        try:
-            malcolm_config.set_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, orchestration_mode)
-            if orchestration_mode == OrchestrationFramework.KUBERNETES:
-                malcolm_config.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, ContainerRuntime.KUBERNETES.value)
-        except Exception as e:
-            InstallerLogger.error(f"Failed to persist orchestration settings: {e}")
-
         InstallerLogger.start("Spawning Platform-specific Installer")
         platform_installer = get_platform_installer(
-            orchestration_mode,
             ui_impl,
             parsed_args.debug,
             control_flow,
@@ -843,11 +779,10 @@ def main():
     missing_items = load_configuration_sources(
         malcolm_config,
         install_context,
-        orchestration_mode,
         imported_config_file,
         bool(parsed_args.configOnly or install_context.config_only),
         env_dir_to_load,
-        parsed_args.malcolmOrchestrationFile,
+        parsed_args.malcolmComposeFile,
     )
     if missing_items:
         # report settings file items that weren't in the file
@@ -1053,7 +988,7 @@ def main():
         malcolm_config,
         dirs.output_dir,
         install_context,
-        parsed_args.malcolmOrchestrationFile,
+        parsed_args.malcolmComposeFile,
     )
 
     # report final status according to control flow
