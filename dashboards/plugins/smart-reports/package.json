@@ -4,7 +4,7 @@
   "description": "SMART Reports — template-driven reporting with PDF export",
   "main": "server",
   "opensearchDashboards": {
-    "version": "3.6.0",
+    "version": "opensearchDashboards",
     "templateVersion": "1.0.0"
   },
   "scripts": {

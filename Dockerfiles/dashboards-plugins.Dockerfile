@@ -14,8 +14,15 @@
 # To use, update docker-compose-dev.yml dashboards service:
 #   dockerfile: Dockerfiles/dashboards-plugins.Dockerfile
 
-ARG OSD_VERSION=3.6.0
-ARG NODE_VERSION=20.19.0
+ARG OSD_VERSION=3.9.0
+# Matches the Node bundled in opensearchproject/opensearch-dashboards:3.9.0
+# (verify with: docker run --rm --entrypoint /bin/sh \
+#   opensearchproject/opensearch-dashboards:${OSD_VERSION} -c './node/bin/node --version')
+# so the plugin is compiled on the same runtime that will execute it.
+# Constraints this must satisfy: OSD's engines say node <23, and
+# @babel/eslint-parser 8.x (pulled in by yarn osd bootstrap) requires
+# >=22.18.0 — anything older dies with "engine node is incompatible".
+ARG NODE_VERSION=22.23.0
 
 # ============================================================
 # Stage 1: Compile smart-reports against OSD source
@@ -49,7 +56,19 @@ RUN yarn osd bootstrap
 # Install @smart/reports-core runtime deps into OSD's node_modules.
 # yarn osd bootstrap doesn't hoist plugin deps to the OSD root, so webpack
 # can't resolve them when walking up from the dist/ real path.
-RUN npm install --no-save --legacy-peer-deps html2canvas@1.4.1 jspdf@2.5.1
+#
+# --no-save keeps these out of package.json, but npm still resolves transitive
+# deps fresh, ignoring OSD's yarn.lock. That bit us once already: on
+# 2026-11-20 @babel/types 7.29.15 shipped `infer N extends Node` in its .d.ts,
+# which only TypeScript >=4.8 can parse, and the OSD 3.6.0 toolchain pinned
+# 4.6.4 — every build from that day on failed with TS1005. Pin the transitive
+# offender explicitly so a fresh registry resolution can't break the build
+# again. Revisit when OSD's own lockfile covers these.
+ARG BABEL_TYPES_VERSION=7.29.11
+RUN npm install --no-save --legacy-peer-deps \
+      html2canvas@1.4.1 \
+      jspdf@2.5.1 \
+      @babel/types@${BABEL_TYPES_VERSION}
 
 # ── @smart/reports-core ───────────────────────────────────────────────────────
 COPY --chown=builder:builder dashboards/plugins/smart-reports-core /build/smart-reports-core
@@ -80,10 +99,29 @@ RUN node scripts/build_opensearch_dashboards_platform_plugins --verbose && \
     echo "--- verifying bundle ---" && \
     ls plugins/smart-reports/target/public/smartReports.plugin.js
 
+# Fail the build if the plugin would be skipped at runtime. A bundle on disk is
+# not proof the plugin loads: OSD compares the manifest's
+# opensearchDashboardsVersion against its own and logs
+#   Plugin "<id>" is version "X", but used OpenSearch Dashboards version is "Y".
+# then carries on, so a stale manifest yields a green build and a silently
+# missing plugin. The literal "opensearchDashboards" is OSD's documented
+# ALWAYS_COMPATIBLE_VERSION sentinel, which is what keeps this in step with
+# OSD_VERSION without hardcoding it in two places.
+RUN set -eu; \
+    expected="$(node -e 'process.stdout.write(require("./package.json").version)')"; \
+    declared="$(node -e 'process.stdout.write(require("./plugins/smart-reports/opensearch_dashboards.json").opensearchDashboardsVersion)')"; \
+    echo "--- OSD ${expected}; smart-reports declares ${declared} ---"; \
+    if [ "${declared}" != "opensearchDashboards" ] && [ "${declared}" != "${expected}" ]; then \
+      echo "ERROR: smart-reports manifest declares OSD ${declared} but this is OSD ${expected}." >&2; \
+      echo "       OSD would log a version warning and skip the plugin." >&2; \
+      echo "       Set opensearchDashboardsVersion to \"opensearchDashboards\" or \"${expected}\"." >&2; \
+      exit 1; \
+    fi
+
 # ============================================================
 # Stage 2: Malcolm production image (mirrors dashboards.Dockerfile)
 # ============================================================
-FROM opensearchproject/opensearch-dashboards:3.6.0
+FROM opensearchproject/opensearch-dashboards:${OSD_VERSION}
 
 LABEL maintainer="malcolm@inl.gov"
 LABEL org.opencontainers.image.authors='malcolm@inl.gov'
