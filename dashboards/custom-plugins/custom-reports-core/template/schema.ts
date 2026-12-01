@@ -5,6 +5,21 @@ function parseWidth(v: unknown): SectionWidth | undefined {
   return VALID_WIDTHS.includes(v as SectionWidth) ? (v as SectionWidth) : undefined;
 }
 
+// An image section's src goes straight into <img src={...}>, so restrict it to
+// the self-contained inline data URL that ImageSection is documented to hold.
+// Without this, a stored template could point at an attacker-controlled URL,
+// which loads on every view and leaks each viewer's IP and the fact they opened
+// that report — and the same unchecked string becomes executable if it is ever
+// reused in an href or a CSS url(). An allow-list of image subtypes is used
+// rather than a deny-list so that data:text/html and data:image/svg+xml (which
+// can carry script) are both excluded by construction.
+const INLINE_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[A-Za-z0-9+/]+=*$/i;
+
+function isInlineImageDataUrl(v: string): boolean {
+  return INLINE_IMAGE_DATA_URL_RE.test(v);
+}
+
 function parseSectionFilters(sec: Record<string, unknown>): SectionFilter[] | undefined {
   const raw = sec.filters;
   if (!Array.isArray(raw)) return undefined;
@@ -121,6 +136,11 @@ export function validateTemplate(raw: unknown): ReportTemplate {
     }
     if (sec.type === 'image') {
       if (typeof sec.src !== 'string' || !sec.src) throw new Error(`sections[${i}].src must be a non-empty string`);
+      if (!isInlineImageDataUrl(sec.src)) {
+        throw new Error(
+          `sections[${i}].src must be an inline image data URL (data:image/<png|jpeg|gif|webp|avif|bmp>;base64,...)`
+        );
+      }
       return {
         type: 'image',
         src: sec.src,
