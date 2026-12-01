@@ -1410,6 +1410,9 @@ def authSetup():
             txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else '/usr/bin/tx-rx-secure.sh'
             txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else None
 
+    if args.authStandaloneHedgehog and (args.composeProfile != PROFILE_HEDGEHOG):
+        logging.warning(f'--auth-standalone-hedgehog ignored for run profile "{args.composeProfile}"')
+
     netboxCommonEnvFile = os.path.join(args.configDir, 'netbox-common.env')
     authCommonEnvFile = os.path.join(args.configDir, 'auth-common.env')
     nginxEnvFile = os.path.join(args.configDir, 'nginx.env')
@@ -1608,14 +1611,10 @@ def authSetup():
                 [],
             ),
             (
-                (
-                    'standalone'
-                    if (args.composeProfile == PROFILE_HEDGEHOG and not args.cmdAuthSetupNonInteractive)
-                    else None
-                ),
-                "Prepare startup files for standalone Hedgehog (disable forwarding, create placeholder credentials and certificates)",
+                'standalone' if (args.composeProfile == PROFILE_HEDGEHOG) else None,
+                "Prepare startup files for standalone Hedgehog",
                 False,
-                False,
+                bool(args.authStandaloneHedgehog),
                 [],
             ),
         ]
@@ -1643,7 +1642,16 @@ def authSetup():
 
     try:
         for authItem in authConfigChoices[1:]:
-            if authItem[0] == 'standalone' and receiveClientCerts:
+            if (authItem[0] == 'standalone') and (
+                receiveClientCerts
+                or (
+                    (authConfigChoice == 'all')
+                    and (not args.cmdAuthSetupNonInteractive)
+                    and (not args.authStandaloneHedgehog)
+                )
+            ):
+                # standalone is only part of "all" when requested with --auth-standalone-hedgehog;
+                # otherwise it must be selected from the menu on its own
                 continue
             if (
                 (authConfigChoice == 'all')
@@ -2665,6 +2673,10 @@ def authSetup():
 
                 elif authItem[0] == 'standalone':
                     prepareStandaloneHedgehog(args.configDir, filebeatPath)
+                    DisplayMessage(
+                        f'Log forwarding is now disabled. To forward logs again later, set FILEBEAT_MAIN_LOGS to true in {os.path.join(args.configDir, "filebeat.env")}; nothing else will change it back.',
+                        defaultBehavior=defaultBehavior,
+                    )
 
                 elif authItem[0].endswith('xfwcerts'):
                     if args.composeProfile == PROFILE_MALCOLM:
@@ -3010,6 +3022,16 @@ def main():
         const=True,
         default=False,
         help="(Re)generate self-signed certificates for a remote log forwarder",
+    )
+    authSetupGroup.add_argument(
+        '--auth-standalone-hedgehog',
+        dest='authStandaloneHedgehog',
+        type=str2bool,
+        metavar="true|false",
+        nargs='?',
+        const=True,
+        default=False,
+        help="Prepare startup files for standalone Hedgehog (no log forwarding) (for --auth-noninteractive with the hedgehog run profile)",
     )
     authSetupGroup.add_argument(
         '--auth-netbox-token',
