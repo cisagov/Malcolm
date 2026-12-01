@@ -503,7 +503,8 @@
           "zeek.x509.host_cert",
           "zeek.x509.client_cert",
           "zeek.x509.certificate_sig_alg",
-          "zeek.x509.certificate_version"
+          "zeek.x509.certificate_version",
+          "zeek.x509.ja4x"
         ],
         "sort": [
           [

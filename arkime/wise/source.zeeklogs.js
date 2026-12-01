@@ -3781,6 +3781,7 @@ class MalcolmSource extends WISESource {
       "zeek.x509.client_cert",
       "zeek.x509.fingerprint",
       "zeek.x509.host_cert",
+      "zeek.x509.ja4x",
       "zeek.x509.san_dns",
       "zeek.x509.san_email",
       "zeek.x509.san_ip",

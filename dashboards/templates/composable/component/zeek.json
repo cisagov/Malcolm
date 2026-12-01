@@ -2839,6 +2839,9 @@
                 "host_cert": {
                   "type": "keyword"
                 },
+                "ja4x": {
+                  "type": "keyword"
+                },
                 "san_dns": {
                   "type": "keyword",
                   "ignore_above": 1024,
