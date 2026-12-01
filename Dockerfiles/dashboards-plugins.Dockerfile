@@ -1,7 +1,21 @@
 # dashboards-plugins.Dockerfile
 #
-# Drop-in replacement for dashboards.Dockerfile that compiles and installs
-# the smart-reports OSD plugin before producing the final image.
+# Compiles custom OpenSearch Dashboards plugins and layers them onto the image
+# dashboards.Dockerfile produces.
+#
+# This is an OVERLAY, not a replacement. Stage 2 is
+# `FROM ${DASHBOARDS_IMAGE}` — the already-built Malcolm dashboards image — so
+# dashboards.Dockerfile stays the single definition of the runtime: its base,
+# its package set, its permission hardening, its checksum-verified binaries and
+# its NODE_OPTIONS shims are all inherited rather than restated.
+#
+# It used to be a drop-in replacement that re-implemented that runtime stage by
+# hand, and the copy silently fell behind upstream: the image shipped without
+# `--require keepalive-finish-fix.js` (whose absence lets a leaked keepalive
+# socket kill the OSD process), kept the example TLS keypair upstream deletes,
+# downloaded tini unverified, floated the goStatic tag, and came out ~2 GB
+# larger because it installed packages over the OSD image instead of building
+# from ubi9-minimal. Inheriting the image makes that class of drift impossible.
 #
 # Plugin source expected at (relative to Malcolm repo root):
 #   dashboards/plugins/smart-reports/       — OSD adapter plugin
@@ -11,8 +25,10 @@
 # Source-only changes: ~4 min (bootstrap layer stays cached).
 # Changing package.json or opensearch_dashboards.json: ~10 min (re-bootstraps).
 #
-# To use, update docker-compose-dev.yml dashboards service:
-#   dockerfile: Dockerfiles/dashboards-plugins.Dockerfile
+# Not built directly by docker-compose, because it needs the dashboards image
+# to exist first. Use:
+#   scripts/build.sh --custom-plugins
+# which builds dashboards.Dockerfile, then this file on top of the result.
 
 ARG OSD_VERSION=3.9.0
 # Matches the Node bundled in opensearchproject/opensearch-dashboards:3.9.0
@@ -23,6 +39,16 @@ ARG OSD_VERSION=3.9.0
 # @babel/eslint-parser 8.x (pulled in by yarn osd bootstrap) requires
 # >=22.18.0 — anything older dies with "engine node is incompatible".
 ARG NODE_VERSION=22.23.0
+
+# The dashboards image to layer the plugins onto; see stage 2. Declared here
+# because an ARG referenced by a FROM must appear before the first stage.
+#
+# The default is deliberately a non-existent image rather than empty or a real
+# one: scripts/build.sh always passes the actual tag, and anyone invoking docker
+# build directly should fail naming what to set, not silently build against
+# some other image. It must still be a syntactically valid reference, or
+# BuildKit warns InvalidDefaultArgInFrom on every build.
+ARG DASHBOARDS_IMAGE=dashboards-image-arg-is-required:invalid
 
 # ============================================================
 # Stage 1: Compile smart-reports against OSD source
@@ -133,87 +159,35 @@ RUN set -eu; \
     fi
 
 # ============================================================
-# Stage 2: Malcolm production image (mirrors dashboards.Dockerfile)
+# Stage 2: layer the compiled plugins onto the Malcolm dashboards image
 # ============================================================
-FROM opensearchproject/opensearch-dashboards:${OSD_VERSION}
+# DASHBOARDS_IMAGE is the image dashboards.Dockerfile built. It is declared in
+# the global ARG block at the top of this file, because an ARG referenced by a
+# FROM must precede the first stage to be in scope. Everything about the
+# runtime -- base image, packages, users, permissions, verified binaries,
+# entrypoint, NODE_OPTIONS shims -- comes with that image, so nothing below
+# restates any of it. Only the plugin is added.
+FROM ${DASHBOARDS_IMAGE}
 
-LABEL maintainer="malcolm@inl.gov"
-LABEL org.opencontainers.image.authors='malcolm@inl.gov'
-LABEL org.opencontainers.image.url='https://github.com/idaholab/Malcolm'
-LABEL org.opencontainers.image.documentation='https://github.com/idaholab/Malcolm/blob/master/README.md'
-LABEL org.opencontainers.image.source='https://github.com/idaholab/Malcolm'
-LABEL org.opencontainers.image.vendor='Idaho National Laboratory'
-LABEL org.opencontainers.image.title='ghcr.io/idaholab/malcolm/opensearch-dashboards'
-LABEL org.opencontainers.image.description='Malcolm container providing OpenSearch Dashboards (with SMART plugins)'
-
-ARG DEFAULT_UID=1000
-ARG DEFAULT_GID=1000
-ENV DEFAULT_UID=$DEFAULT_UID
-ENV DEFAULT_GID=$DEFAULT_GID
-ENV PUSER="opensearch-dashboards"
-ENV PGROUP="opensearch-dashboards"
-ENV PUSER_PRIV_DROP=true
-USER root
-
-ENV TERM=xterm
-
-ENV TINI_VERSION=v0.19.0
-ENV TINI_URL=https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini
-
-ARG NODE_OPTIONS="--max_old_space_size=4096"
-ENV NODE_OPTIONS=$NODE_OPTIONS
-
-ENV PATH="/data:${PATH}"
+LABEL org.opencontainers.image.description='Malcolm container providing OpenSearch Dashboards (with custom plugins)'
 
 USER root
 
-RUN export BINARCH=$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/') && \
-    yum install -y curl-minimal psmisc findutils util-linux jq openssl rsync procps-ng python3 zip unzip && \
-    yum remove -y vim-* && \
-    usermod -a -G tty ${PUSER} && \
-    mkdir -p /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    chown -R root:root /usr/share/opensearch-dashboards && \
-    find /usr/share/opensearch-dashboards -type d -exec chmod a+rx,go-w {} + && \
-    find /usr/share/opensearch-dashboards -type f -exec chmod a+r,go-w {} + && \
-    chown --silent -R ${PUSER}:${PGROUP} /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    chmod -R u+rwX,go-rwx /usr/share/opensearch-dashboards/config /usr/share/opensearch-dashboards/data && \
-    curl -sSLf -o /usr/bin/tini "${TINI_URL}-${BINARCH}" && \
-      chmod +x /usr/bin/tini && \
-    yum clean all && \
-    rm -rf /var/cache/yum
-
-COPY --from=ghcr.io/mmguero-dev/gostatic --chmod=755 /goStatic /usr/bin/goStatic
-ADD --chmod=755 shared/bin/docker-uid-gid-setup.sh /usr/local/bin/
-ADD --chmod=755 shared/bin/service_check_passthrough.sh /usr/local/bin/
-ADD --chmod=755 container-health-scripts/dashboards.sh /usr/local/bin/container_health.sh
-ADD --chmod=755 dashboards/scripts/docker_entrypoint.sh /usr/local/bin/
-ADD --chmod=644 dashboards/opensearch_dashboards.yml /usr/share/opensearch-dashboards/config/opensearch_dashboards.orig.yml
-ADD --chmod=755 dashboards/scripts/docker_entrypoint.sh /usr/local/bin/
-ADD --chmod=644 scripts/malcolm_utils.py /usr/local/bin/
-ADD --chmod=644 scripts/malcolm_constants.py /usr/local/bin/
-
-# Copy compiled smart-reports plugin and fix permissions to match the rest of OSD
+# Copy the compiled plugin, matching the ownership and permissions
+# dashboards.Dockerfile applies to the rest of the OSD install.
 COPY --from=plugin-builder --chown=root:root /build/osd/plugins/smart-reports \
     /usr/share/opensearch-dashboards/plugins/smart-reports
 RUN find /usr/share/opensearch-dashboards/plugins/smart-reports -type d -exec chmod a+rx,go-w {} + && \
     find /usr/share/opensearch-dashboards/plugins/smart-reports -type f -exec chmod a+r,go-w {} +
 
-ENV PUSER_CHOWN="/usr/share/opensearch-dashboards/config;/usr/share/opensearch-dashboards/data"
+# The plugin must be listed by OSD's own plugin discovery, not merely present on
+# disk. Runs as PUSER because OSD refuses to run as root.
+USER ${PUSER}
+RUN /usr/share/opensearch-dashboards/bin/opensearch-dashboards-plugin list | grep -qx 'smartReports@0.1.0'
+USER root
 
-VOLUME ["/usr/share/opensearch-dashboards/config"]
-VOLUME ["/usr/share/opensearch-dashboards/data"]
-
-ENTRYPOINT ["/usr/bin/tini", \
-            "--", \
-            "/usr/local/bin/docker-uid-gid-setup.sh", \
-            "/usr/local/bin/service_check_passthrough.sh", \
-            "-s", "dashboards", \
-            "/usr/local/bin/docker_entrypoint.sh"]
-
-CMD ["/usr/share/opensearch-dashboards/opensearch-dashboards-docker-entrypoint.sh"]
-
-EXPOSE 5601
-
+# Re-declare the build metadata the base image received, so the overlay's own
+# labels reflect this build rather than the dashboards build underneath it.
 ARG BUILD_DATE
 ARG MALCOLM_VERSION
 ARG VCS_REVISION
