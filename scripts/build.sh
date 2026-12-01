@@ -34,18 +34,55 @@ elif $GREP -q Microsoft /proc/version; then
 fi
 
 IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
+
+#> --custom-plugins   build OpenSearch Dashboards with the custom plugins under
+#>                    dashboards/plugins (default: no)
+# Off by default so this tree always builds a vanilla Malcolm: a plugin that
+# fails to compile, or misbehaves at runtime, must never be able to break a
+# stock build or be mistaken for one. Plugins are compiled from source against
+# the matching OSD version, which adds ~10-15 min to a cold dashboards build.
+#
+# Which plugins get built is currently fixed by
+# Dockerfiles/dashboards-plugins.Dockerfile. Generalizing that to an arbitrary
+# plugin list is deliberately not done here — this flag only controls whether
+# the plugin build runs at all.
+MALCOLM_CUSTOM_PLUGINS="${MALCOLM_CUSTOM_PLUGINS:-false}"
+
+# Accept --custom-plugins anywhere in the arguments and strip it, so the
+# positional "[config-file] [service...]" contract below is unchanged.
+BUILD_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --custom-plugins)
+      MALCOLM_CUSTOM_PLUGINS=true
+      ;;
+    --no-custom-plugins)
+      MALCOLM_CUSTOM_PLUGINS=false
+      ;;
+    *)
+      BUILD_ARGS+=("$arg")
+      ;;
+  esac
+done
+set -- "${BUILD_ARGS[@]}"
+
 CONFIG_FILE_TMP=
+REWRITE_IMAGE_ARCH_SUFFIX=
 if [[ -f "$1" ]]; then
   CONFIG_FILE="$1"
   IMAGE_ARCH_SUFFIX_NEEDED=0
   shift # use remainder of arguments for services
 else
   CONFIG_FILE="docker-compose-dev.yml"
-  if [[ -n "$IMAGE_ARCH_SUFFIX" ]]; then
-    TMP_UID="$(tr -dc A-Za-z0-9 </dev/urandom 2>/dev/null | head -c 8; echo)"
-    (( ${#TMP_UID} == 8 )) || TMP_UID=$RANDOM
-    CONFIG_FILE_TMP="docker-compose-dev-$TMP_UID.yml"
-  fi
+  [[ -n "$IMAGE_ARCH_SUFFIX" ]] && REWRITE_IMAGE_ARCH_SUFFIX=1
+fi
+# A temporary copy of the config file is needed to rewrite the image names for
+# this architecture and/or to point the dashboards service at the
+# plugin-building Dockerfile. Either way the original is left untouched.
+if [[ -n "$REWRITE_IMAGE_ARCH_SUFFIX" ]] || [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]]; then
+  TMP_UID="$(tr -dc A-Za-z0-9 </dev/urandom 2>/dev/null | head -c 8; echo)"
+  (( ${#TMP_UID} == 8 )) || TMP_UID=$RANDOM
+  CONFIG_FILE_TMP="${CONFIG_FILE%.*}-$TMP_UID.yml"
 fi
 if [[ -d "${MALCOLM_CONFIG_DIR:-}" ]]; then
   CONFIG_ENV_DIR=${MALCOLM_CONFIG_DIR}
@@ -85,13 +122,36 @@ function _cleanup {
 SCRIPT_PATH="$($DIRNAME $($REALPATH -e "${BASH_SOURCE[0]}"))"
 pushd "$SCRIPT_PATH/.." >/dev/null 2>&1
 
-# if we need to, make sure the images in the config file has the right arch suffix on them
-if [[ -n "$CONFIG_FILE_TMP" ]] && [[ -n "$IMAGE_ARCH_SUFFIX" ]]; then
+# if we need to rewrite anything in the config file, work on a temporary copy
+if [[ -n "$CONFIG_FILE_TMP" ]]; then
   cp "$CONFIG_FILE" "$CONFIG_FILE_TMP"
-  sed -i "/^[[:space:]]*image:/ s/\$/$IMAGE_ARCH_SUFFIX/" "$CONFIG_FILE_TMP"
   CONFIG_FILE="$CONFIG_FILE_TMP"
 fi
 trap "_cleanup" EXIT
+
+# if we need to, make sure the images in the config file has the right arch suffix on them
+if [[ -n "$CONFIG_FILE_TMP" ]] && [[ -n "$REWRITE_IMAGE_ARCH_SUFFIX" ]]; then
+  sed -i "/^[[:space:]]*image:/ s/\$/$IMAGE_ARCH_SUFFIX/" "$CONFIG_FILE_TMP"
+fi
+
+# point the dashboards service at the plugin-building Dockerfile, which compiles
+# the plugins in MALCOLM_CUSTOM_PLUGINS_LIST and layers them onto the image
+# dashboards.Dockerfile would otherwise have produced
+if [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]]; then
+  if [[ ! -f "Dockerfiles/dashboards-plugins.Dockerfile" ]]; then
+    echo "--custom-plugins was given but Dockerfiles/dashboards-plugins.Dockerfile does not exist." >&2
+    exit 1
+  fi
+  # Fail loudly rather than silently building a vanilla image: a no-op sed would
+  # otherwise look like success and produce a plugin-less image.
+  if ! $GREP -q "dockerfile:[[:space:]]*Dockerfiles/dashboards\.Dockerfile" "$CONFIG_FILE"; then
+    echo "Could not find the dashboards service's dockerfile in \"$CONFIG_FILE\"." >&2
+    echo "Expected a line reading: dockerfile: Dockerfiles/dashboards.Dockerfile" >&2
+    exit 1
+  fi
+  sed -i "s@dockerfile:\([[:space:]]*\)Dockerfiles/dashboards\.Dockerfile@dockerfile:\1Dockerfiles/dashboards-plugins.Dockerfile@" "$CONFIG_FILE"
+  echo "Building OpenSearch Dashboards with custom plugins (Dockerfiles/dashboards-plugins.Dockerfile)."
+fi
 
 # make sure docker is installed, at this point it's required
 if ! $DOCKER_BIN info >/dev/null 2>&1 ; then
