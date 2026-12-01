@@ -116,7 +116,31 @@ If the `YARA_CUSTOM_RULES_ONLY` [environment variable](malcolm-config.md#Malcolm
 
 NetBox's functionality can be extended with plugins that can provide "[new data models, integrations, and more](https://netboxlabs.com/netbox-plugins/)" (see also the [NetBox Wiki](https://github.com/netbox-community/netbox/wiki/Plugins)).
 
-When Malcolm's NetBox container [starts up]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/netbox/control-scripts/netbox_install_plugins.py), it installs (using [pip](https://packaging.python.org/en/latest/guides/tool-recommendations/#installing-packages)) any NetBox plugins that have [cloned](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) or [downloaded and extracted](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives) into subdirectories in `./netbox/custom-plugins/` in the Malcolm installation directory. In instances where Malcolm is being run in an offline/airgapped configuration, the plugins' additional dependencies must also be present under `./netbox/custom-plugins/requirements/`, where they will be automatically installed first.
+When Malcolm's NetBox container [starts up]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/netbox/control-scripts/netbox_install_plugins.py), it installs (using [pip](https://packaging.python.org/en/latest/guides/tool-recommendations/#installing-packages)) any NetBox plugins that have been [cloned](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) or [downloaded and extracted](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives) into subdirectories in `./netbox/custom-plugins/` in the Malcolm installation directory, then adds them to NetBox's list of enabled plugins. A plugin is installed again when its version number increases or when the NetBox container is recreated.
+
+By default, plugin installation does not use the network, even when Malcolm is online: Malcolm does not download a plugin's dependencies or the tools needed to build it (but see `NETBOX_PLUGINS_FETCH_REQUIREMENTS` below). Anything a plugin needs that isn't already included in Malcolm's NetBox image must be placed in `./netbox/custom-plugins/requirements/`, which is installed before the plugins. That directory may contain:
+
+* Python wheel (`.whl`) files, placed directly in `requirements/`
+* subdirectories containing Python package source code (e.g., cloned repositories), which are built and installed in alphabetical order
+
+Wheels are the simpler option because they don't need to be built. Plugins and source packages are built with the setuptools and wheel packages included in Malcolm's NetBox image. A package that uses a different build backend (such as hatchling, poetry-core, flit-core or setuptools-scm) needs that backend provided as a wheel in `requirements/` too.
+
+Malcolm's NetBox image includes a [script]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/netbox/control-scripts/fetch_plugin_requirements.py) that works out what the plugins in `./netbox/custom-plugins/` need beyond what the image already provides, including build backends, and saves wheels for those packages in `requirements/`. Run it from the Malcolm installation directory on a machine with internet access, using the same NetBox image as the system where Malcolm will run and a machine with the same CPU architecture:
+
+```bash
+NETBOX_IMAGE="$(awk '/image:.*\/netbox:/ {print $2; exit}' docker-compose.yml)"
+docker run --rm --entrypoint /opt/netbox/venv/bin/python \
+  -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/netbox/custom-plugins:/opt/netbox-custom-plugins" \
+  "$NETBOX_IMAGE" \
+  /usr/local/bin/fetch_plugin_requirements.py
+```
+
+For an offline/airgapped system, then copy the whole `./netbox/custom-plugins/` directory to it.
+
+If a plugin requires a newer version of a package that Malcolm's NetBox image already includes, the script prints a warning. The image's copy of that package is the one NetBox will load, and the plugin may not work with it. After installing plugins, Malcolm also logs a warning in the NetBox container's output for any dependency that is still missing.
+
+If Malcolm has network access, setting `NETBOX_PLUGINS_FETCH_REQUIREMENTS` to `true` in the NetBox [environment variable file](malcolm-config.md#MalcolmConfigEnvVars) makes the NetBox container do this itself on startup. It downloads whatever the plugins (and any source packages in `requirements/`) need that isn't already installed or provided as a wheel in `requirements/`, and installs it before the plugins. pip's usual environment variables, such as `PIP_INDEX_URL`, apply to these downloads. If downloading fails, Malcolm logs a warning and continues with what is available locally.
 
 The following warning is quoted from the [NetBox documentation](https://netboxlabs.com/docs/netbox/en/stable/configuration/plugins/):
 

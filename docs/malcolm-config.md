@@ -145,6 +145,7 @@ Although the configuration script automates many of the following configuration 
         + `NETBOX_URL` - the URL of the remote NetBox instance (e.g., `https://netbox.example.org` or `https://example.com/netbox`)
         + `NETBOX_TOKEN` - the [API token](https://netboxlabs.com/docs/netbox/en/stable/integrations/rest-api/#tokens) for the remote NetBox instance (40 hexadecimal characters)
         + `NETBOX_SSL_CERTIFICATE_VERIFICATION` - whether or not to require TLS certificate validation when communicating with the remote NetBox instance (`true` or `false`; only applies when `NETBOX_URL` begins with `https://`)
+    - `NETBOX_PLUGINS_FETCH_REQUIREMENTS` - if set to `true`, the NetBox container will download dependencies and build backends for [custom NetBox plugins](custom-rules.md#NetBoxPlugins) that aren't already installed or provided in `./netbox/custom-plugins/requirements/` when it starts up; requires network access, and if downloading fails, startup continues with what is available locally (default `false`)
 * **`nginx.env`** - settings specific to Malcolm's nginx reverse proxy
     - `NGINX_LOG_ACCESS_AND_ERRORS` - if set to `true`, all access to Malcolm via its [web interfaces](quickstart.md#UserInterfaceURLs) will be logged to OpenSearch (default `false`)
     - `NGINX_ERROR_LOG_LEVEL` - sets the logging level for nginx's [error log](https://nginx.org/en/docs/ngx_core_module.html#error_log) (e.g., `debug`, `info`, `notice`, `warn`, `error`, `crit`, `alert`, `emerg`; default `error`)
