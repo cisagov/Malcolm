@@ -57,18 +57,32 @@ RUN yarn osd bootstrap
 # yarn osd bootstrap doesn't hoist plugin deps to the OSD root, so webpack
 # can't resolve them when walking up from the dist/ real path.
 #
-# --no-save keeps these out of package.json, but npm still resolves transitive
-# deps fresh, ignoring OSD's yarn.lock. That bit us once already: on
-# 2026-11-20 @babel/types 7.29.15 shipped `infer N extends Node` in its .d.ts,
-# which only TypeScript >=4.8 can parse, and the OSD 3.6.0 toolchain pinned
-# 4.6.4 — every build from that day on failed with TS1005. Pin the transitive
-# offender explicitly so a fresh registry resolution can't break the build
-# again. Revisit when OSD's own lockfile covers these.
-ARG BABEL_TYPES_VERSION=7.29.11
-RUN npm install --no-save --legacy-peer-deps \
+# Keep this list to direct runtime deps only, and never name a package that
+# OSD's yarn.lock already resolves. npm resolves transitive deps fresh and
+# ignores that lockfile, so naming one drags the tree off its locked version:
+# measured on OSD 3.9.0, adding @babel/types@7.29.11 here moved the hoisted
+# copy off the locked 7.29.7. html2canvas and jspdf pull in only
+# @babel/runtime, which OSD does not pin, so they perturb nothing.
+#
+# @babel/types is the specific trap. Its 7.29.15 release (2026-11-20) put
+# `infer N extends Node` in its .d.ts, which needs TypeScript >= 4.8; OSD
+# 3.6.0 pinned 4.6.4, so every build from that date failed with TS1005. OSD
+# 3.9.0 pins TypeScript 6.0.2 and locks @babel/types at 7.29.7, so the
+# lockfile is the fix — pinning a version here only fights it.
+RUN babel_types_locked="$(node -p 'require("@babel/types/package.json").version')" && \
+    npm install --no-save --legacy-peer-deps \
       html2canvas@1.4.1 \
-      jspdf@2.5.1 \
-      @babel/types@${BABEL_TYPES_VERSION}
+      jspdf@2.5.1 && \
+    babel_types_now="$(node -p 'require("@babel/types/package.json").version')" && \
+    echo "--- @babel/types ${babel_types_locked} -> ${babel_types_now} ---" && \
+    if [ "${babel_types_now}" != "${babel_types_locked}" ]; then \
+      echo "ERROR: this npm install moved @babel/types off the version yarn.lock" >&2; \
+      echo "       resolved (${babel_types_locked} -> ${babel_types_now}). A newer" >&2; \
+      echo "       @babel/types can use TypeScript syntax the pinned tsc cannot" >&2; \
+      echo "       parse, which fails later as TS1005. Remove whatever package" >&2; \
+      echo "       above pulled it in." >&2; \
+      exit 1; \
+    fi
 
 # ── @smart/reports-core ───────────────────────────────────────────────────────
 COPY --chown=builder:builder dashboards/plugins/smart-reports-core /build/smart-reports-core
