@@ -21,6 +21,7 @@ def configured_sensor(tmp_path, monkeypatch):
     monkeypatch.setattr(control, 'dotenvImported', dotenv)
     monkeypatch.setattr(control, 'which', lambda name: None)
     monkeypatch.setattr(control, 'MainDialog', None)
+    monkeypatch.setattr(control, 'DisplayMessage', Mock())
 
     class AuthArgs(SimpleNamespace):
         def __getattr__(self, name):
@@ -47,25 +48,71 @@ def test_standalone_files_keep_existing_certificates_and_other_settings(configur
     assert (cert_dir / 'client.key').read_bytes() == b''
 
 
-@pytest.mark.parametrize('answer', [False, True])
-def test_standalone_is_explicitly_opt_in(configured_sensor, monkeypatch, answer):
+def test_interactive_all_skips_standalone_without_flag(configured_sensor, monkeypatch):
     config_dir, cert_dir = configured_sensor
     monkeypatch.setattr(control, 'ChooseOne', lambda *a, **kw: 'all')
     prompts = []
 
     def yes_or_no(prompt, **kwargs):
         prompts.append(prompt)
+        return False
+
+    monkeypatch.setattr(control, 'YesOrNo', yes_or_no)
+    control.authSetup()
+    assert prompts
+    assert not any('standalone' in prompt.lower() for prompt in prompts)
+    assert not (cert_dir / 'ca.crt').exists()
+    assert dotenv.dotenv_values(config_dir / 'filebeat.env')['FILEBEAT_MAIN_LOGS'] == 'true'
+
+
+@pytest.mark.parametrize('answer', [False, True])
+def test_interactive_all_prompts_for_standalone_with_flag(configured_sensor, monkeypatch, answer):
+    config_dir, cert_dir = configured_sensor
+    control.args.authStandaloneHedgehog = True
+    monkeypatch.setattr(control, 'ChooseOne', lambda *a, **kw: 'all')
+    prompts = []
+
+    def yes_or_no(prompt, **kwargs):
+        prompts.append((prompt, kwargs.get('default')))
         return answer if 'standalone' in prompt.lower() else False
 
     monkeypatch.setattr(control, 'YesOrNo', yes_or_no)
     control.authSetup()
-    assert any('standalone' in prompt.lower() for prompt in prompts)
+    standalone = [default for prompt, default in prompts if 'standalone' in prompt.lower()]
+    assert standalone == [True]
     assert (cert_dir / 'ca.crt').exists() is answer
     assert dotenv.dotenv_values(config_dir / 'filebeat.env')['FILEBEAT_MAIN_LOGS'] == ('false' if answer else 'true')
+    assert control.DisplayMessage.called is answer
+
+
+def test_menu_selection_runs_standalone_and_warns(configured_sensor, monkeypatch):
+    config_dir, cert_dir = configured_sensor
+    monkeypatch.setattr(control, 'ChooseOne', lambda *a, **kw: 'standalone')
+    monkeypatch.setattr(control, 'YesOrNo', Mock(side_effect=AssertionError('no prompt expected')))
+    control.authSetup()
+    assert (cert_dir / 'ca.crt').exists()
+    assert dotenv.dotenv_values(config_dir / 'filebeat.env')['FILEBEAT_MAIN_LOGS'] == 'false'
+    control.DisplayMessage.assert_called_once()
+    assert 'FILEBEAT_MAIN_LOGS' in control.DisplayMessage.call_args.args[0]
+
+
+@pytest.mark.parametrize('flag', [False, True])
+def test_noninteractive_follows_flag(configured_sensor, monkeypatch, flag):
+    config_dir, cert_dir = configured_sensor
+    control.args.cmdAuthSetupNonInteractive = True
+    control.args.authStandaloneHedgehog = flag
+    monkeypatch.setattr(control, 'ChooseOne', Mock(side_effect=AssertionError('no menu expected')))
+    # noninteractive YesOrNo accepts the default without prompting
+    monkeypatch.setattr(control, 'YesOrNo', lambda prompt, **kwargs: kwargs['default'])
+    control.authSetup()
+    assert (cert_dir / 'ca.crt').exists() is flag
+    assert dotenv.dotenv_values(config_dir / 'filebeat.env')['FILEBEAT_MAIN_LOGS'] == ('false' if flag else 'true')
 
 
 def test_receiving_certificates_does_not_prompt_for_standalone(configured_sensor, monkeypatch):
     _, cert_dir = configured_sensor
+    # with the flag, standalone would be in "all"; receiving certs is what skips it
+    control.args.authStandaloneHedgehog = True
     monkeypatch.setattr(control, 'which', lambda name: name)
     monkeypatch.setattr(control, 'ChooseOne', lambda *a, **kw: 'all')
     prompts = []
