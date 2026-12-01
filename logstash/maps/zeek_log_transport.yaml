@@ -15,8 +15,10 @@ ftp: tcp
 http: tcp
 irc: tcp
 ja4ssh: tcp
+known_nfs: tcp
 login: tcp
 mysql: tcp
+nfs4det: tcp
 ntlm: tcp
 postgresql: tcp
 rdp: tcp

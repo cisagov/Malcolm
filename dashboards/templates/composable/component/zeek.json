@@ -990,6 +990,59 @@
                 }
               }
             },
+            "nfs4det": {
+              "properties": {
+                "kind": {
+                  "type": "keyword"
+                },
+                "xid": {
+                  "type": "long"
+                },
+                "minorversion": {
+                  "type": "long"
+                },
+                "taglen": {
+                  "type": "long"
+                },
+                "numops": {
+                  "type": "long"
+                },
+                "cachethis": {
+                  "type": "keyword"
+                },
+                "maxresp_cached": {
+                  "type": "long"
+                },
+                "maxresp": {
+                  "type": "long"
+                },
+                "maxreq": {
+                  "type": "long"
+                },
+                "status": {
+                  "type": "long"
+                },
+                "reply_stat": {
+                  "type": "long"
+                }
+              }
+            },
+            "known_nfs": {
+              "properties": {
+                "version": {
+                  "type": "keyword"
+                },
+                "prog": {
+                  "type": "long"
+                },
+                "vers": {
+                  "type": "long"
+                },
+                "minorversion": {
+                  "type": "long"
+                }
+              }
+            },
             "notice": {
               "properties": {
                 "actions": {
@@ -2784,6 +2837,9 @@
                   "type": "keyword"
                 },
                 "host_cert": {
+                  "type": "keyword"
+                },
+                "ja4x": {
                   "type": "keyword"
                 },
                 "san_dns": {
