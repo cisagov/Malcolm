@@ -30,6 +30,7 @@ import tempfile
 import tomllib
 
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
+from packaging.version import Version
 
 logger = logging.getLogger("fetch_plugin_requirements")
 
@@ -66,17 +67,37 @@ def subdirectories(parentDir, exclude=()):
     )
 
 
+def local_wheels(wheelDir):
+    """Return {package name: {version: wheel path}} for the wheels directly under wheelDir."""
+    wheels = {}
+    if os.path.isdir(wheelDir):
+        for entry in os.scandir(wheelDir):
+            if entry.is_file() and entry.name.endswith(".whl"):
+                try:
+                    name, version, _, _ = parse_wheel_filename(entry.name)
+                except InvalidWheelFilename:
+                    logger.warning("skipping %s: not a valid wheel filename", entry.path)
+                    continue
+                wheels.setdefault(name, {})[version] = entry.path
+    return wheels
+
+
 def fetch_requirements(python, pluginsDir, wheelDir, pip_args=()):
-    """Save wheels into wheelDir for whatever the plugins in pluginsDir, and the source trees in its
-    "requirements" subdirectory, need beyond what is installed for python. Wheels already in
-    "requirements" count as available. Returns {package name: version} for the wheels saved."""
+    """Save wheels into wheelDir for whatever the plugins in pluginsDir, and the source trees and
+    wheels in its "requirements" subdirectory, need beyond what is installed for python. Wheels
+    already in "requirements" count as available. Returns {package name: version} for the wheels
+    saved."""
     requirementsDir = os.path.join(pluginsDir, "requirements")
     sourceDirs = {
         "plugins": subdirectories(pluginsDir, exclude=("requirements",)),
         "requirements": subdirectories(requirementsDir),
     }
-    if not any(sourceDirs.values()):
-        logger.info("no plugin or requirements source directories found under %s", pluginsDir)
+    # Wheels in "requirements" are resolved too, so their own dependencies get fetched. Only the
+    #   newest version of each is used, since asking pip for two versions of one package fails.
+    providedWheels = local_wheels(requirementsDir)
+    wheelTargets = sorted(versions[max(versions)] for versions in providedWheels.values())
+    if not (any(sourceDirs.values()) or wheelTargets):
+        logger.info("no plugins or requirements found under %s", pluginsDir)
         return {}
     os.makedirs(wheelDir, exist_ok=True)
 
@@ -87,6 +108,24 @@ def fetch_requirements(python, pluginsDir, wheelDir, pip_args=()):
         canonicalize_name(p["name"]): p
         for p in json.loads(run_pip(python, "list", "--format", "json", "--verbose", *pip_args))
     }
+
+    def venv_version(name):
+        # Another version of something in NetBox's own venv would land in the custom packages
+        #   directory, which comes after the venv on sys.path, so the venv's copy would still win.
+        installed = installedPackages.get(name)
+        if installed and (os.path.realpath(installed.get("location", "")) != customPackagesPath):
+            return Version(installed["version"])
+        return None
+
+    # netbox_install_plugins.py skips a provided wheel when the installed version is the same or
+    #   newer, so only a newer wheel ends up shadowed.
+    for name, versions in sorted(providedWheels.items()):
+        if (venv_version(name) is not None) and (venv_version(name) < max(versions)):
+            logger.warning(
+                "%s is newer than the %s in NetBox's venv, which will shadow it",
+                os.path.basename(versions[max(versions)]),
+                installedPackages[name]["version"],
+            )
 
     with tempfile.TemporaryDirectory() as tmpDir:
         # Work from copies so building metadata doesn't write into the source trees, which may be
@@ -100,6 +139,7 @@ def fetch_requirements(python, pluginsDir, wheelDir, pip_args=()):
                 copies.append(copy)
                 buildReqs.update(build_requires(sourceDir))
         logger.info("source directories: %s", [os.path.relpath(c, tmpDir) for c in copies])
+        logger.info("wheels: %s", [os.path.basename(w) for w in wheelTargets])
         logger.info("build requirements: %s", sorted(buildReqs))
 
         # Resolve everything together. Without --target, pip counts what is already installed, so
@@ -108,41 +148,32 @@ def fetch_requirements(python, pluginsDir, wheelDir, pip_args=()):
         cmd = ["install", "--dry-run", "--quiet", "--report", reportFile, *pip_args]
         if os.path.isdir(requirementsDir):
             cmd.extend(["--find-links", requirementsDir])
-        run_pip(python, *cmd, *copies, *sorted(buildReqs))
+        run_pip(python, *cmd, *copies, *wheelTargets, *sorted(buildReqs))
         with open(reportFile) as f:
             report = json.load(f)
 
     # Skip the source trees themselves, and anything a wheel already in "requirements" provides
     #   (pip may report the same version from the index instead, so match on name and version).
-    localWheels = {}
-    if os.path.isdir(requirementsDir):
-        for entry in os.scandir(requirementsDir):
-            if entry.is_file() and entry.name.endswith(".whl"):
-                try:
-                    name, version, _, _ = parse_wheel_filename(entry.name)
-                    localWheels.setdefault(name, set()).add(str(version))
-                except InvalidWheelFilename:
-                    continue
     needed = {}
     for item in report.get("install", []):
         if "dir_info" in item.get("download_info", {}):
             continue
         name = canonicalize_name(item["metadata"]["name"])
         version = item["metadata"]["version"]
-        if version not in localWheels.get(name, set()):
+        if Version(version) not in providedWheels.get(name, {}):
             needed[name] = version
 
     if not needed:
         logger.info("nothing to fetch, all requirements are already available")
         return needed
 
-    # A newer version of something in NetBox's own venv would land in the custom packages
-    #   directory, which comes after the venv on sys.path, so the venv's copy would still win.
     for name, version in sorted(needed.items()):
-        installed = installedPackages.get(name)
-        if installed and os.path.realpath(installed.get("location", "")) != customPackagesPath:
+        if (venv_version(name) is not None) and (venv_version(name) != Version(version)):
             logger.warning(
-                "%s %s is required but NetBox's venv has %s, which will shadow it", name, version, installed["version"]
+                "%s %s is required but NetBox's venv has %s, which will shadow it",
+                name,
+                version,
+                installedPackages[name]["version"],
             )
 
     # Remove older wheels of the same packages so a rerun doesn't leave two versions behind.
