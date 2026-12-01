@@ -101,7 +101,7 @@ const TextSection: React.FC<{ section: Extract<ReportSection, { type: 'text' }> 
 
   return (
     <div
-      className={`smart-reports__section smart-reports__section--text ${cls}`}
+      className={`custom-reports__section custom-reports__section--text ${cls}`}
       style={sectionWrapStyle(s)}
     >
       {scopedCss && <style>{scopedCss}</style>}
@@ -122,14 +122,14 @@ export const SectionRenderer: React.FC<Props> = ({ adapter, section, timeRange, 
 const ImageSectionView: React.FC<{ section: Extract<ReportSection, { type: 'image' }> }> = ({ section }) => {
   const wrap = sectionWrapStyle(section.style);
   return (
-    <div className="smart-reports__section smart-reports__section--image" style={{ marginBottom: '1.5rem', ...wrap }}>
+    <div className="custom-reports__section custom-reports__section--image" style={{ marginBottom: '1.5rem', ...wrap }}>
       <img src={section.src} alt={section.alt ?? ''} style={{ maxWidth: '100%', display: 'block' }} />
     </div>
   );
 };
 
 const PageBreakMarker: React.FC = () => (
-  <div data-sr-pagebreak="true" className="smart-reports__section smart-reports__section--pagebreak" style={{ margin: '10px 0' }}>
+  <div data-sr-pagebreak="true" className="custom-reports__section custom-reports__section--pagebreak" style={{ margin: '10px 0' }}>
     <div style={{ fontSize: 10, color: 'rgba(0,0,0,0.4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, textAlign: 'center' }}>
       Page Break
     </div>
@@ -283,7 +283,7 @@ const VizSection: React.FC<VizProps> = ({ adapter, section, timeRange, filters }
   return (
     
     <div
-      className="smart-reports__section smart-reports__section--viz"
+      className="custom-reports__section custom-reports__section--viz"
       style={{ marginBottom: '1.5rem', ...wrap }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>

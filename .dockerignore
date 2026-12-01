@@ -54,6 +54,6 @@ netbox/media
 netbox/custom-plugins
 netbox/custom-scripts
 zeek/custom
-dashboards/plugins/*/target
+dashboards/custom-plugins/*/target
 logstash/maps/otkb_fixture.json
 filescan/python-filescan/filescan/strelka/proto/strelka_pb2*

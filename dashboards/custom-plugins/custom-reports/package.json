@@ -1,5 +1,5 @@
 {
-  "name": "smart-reports",
+  "name": "custom-reports",
   "version": "0.1.0",
   "description": "SMART Reports — template-driven reporting with PDF export",
   "main": "server",

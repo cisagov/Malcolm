@@ -1,7 +1,7 @@
 export function defineRoutes(router: any) {
   router.post(
     {
-      path: '/api/smart-reports/export',
+      path: '/api/custom-reports/export',
       validate: false,
     },
     async (_context: any, _request: any, response: any) => {

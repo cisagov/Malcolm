@@ -43,16 +43,16 @@ export const ReportCanvas = React.forwardRef<HTMLDivElement, Props>(
     const contentCls = useRef(`sr-canvas-${Math.random().toString(36).slice(2)}`).current;
 
     const canvasTextCss = `
-      .${contentCls} .smart-reports__section--text,
-      .${contentCls} .smart-reports__section--text * {
+      .${contentCls} .custom-reports__section--text,
+      .${contentCls} .custom-reports__section--text * {
         color: ${textColor} !important;
       }
     `;
 
     const hoverCss = `
-      .smart-reports__section-wrap { position: relative; }
-      .smart-reports__jump-to-builder { opacity: 0; transition: opacity 0.15s; }
-      .smart-reports__section-wrap:hover .smart-reports__jump-to-builder { opacity: 1; }
+      .custom-reports__section-wrap { position: relative; }
+      .custom-reports__jump-to-builder { opacity: 0; transition: opacity 0.15s; }
+      .custom-reports__section-wrap:hover .custom-reports__jump-to-builder { opacity: 1; }
     `;
 
     //track page breaks in preview
@@ -171,13 +171,13 @@ export const ReportCanvas = React.forwardRef<HTMLDivElement, Props>(
                 <div
                   key={i}
                   data-sr-section-index={i}
-                  className="smart-reports__section-wrap"
+                  className="custom-reports__section-wrap"
                   style={{ gridColumn: sectionSpan(section.width), minWidth: 0 }}
                 >
                   {onSectionClick && (
                     <button
                       onClick={() => onSectionClick(i)}
-                      className="smart-reports__jump-to-builder"
+                      className="custom-reports__jump-to-builder"
                       style={{
                         position: 'absolute',
                         top: 6,

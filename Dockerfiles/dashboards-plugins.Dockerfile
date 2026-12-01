@@ -17,13 +17,26 @@
 # larger because it installed packages over the OSD image instead of building
 # from ubi9-minimal. Inheriting the image makes that class of drift impossible.
 #
-# Plugin source expected at (relative to Malcolm repo root):
-#   dashboards/plugins/smart-reports/       — OSD adapter plugin
-#   dashboards/plugins/smart-reports-core/  — @smart/reports-core shared lib
+# No plugin is named anywhere in this file. Every directory under
+# dashboards/custom-plugins/ that contains an opensearch_dashboards.json is built, and
+# directories without one are treated as shared libraries and copied alongside
+# so relative imports between them resolve as they do in a development
+# checkout. Dropping a plugin in is therefore the whole of the configuration.
+#
+# dashboards/custom-plugins/ is gitignored the same way netbox/custom-plugins is, so a
+# stock checkout has nothing to build and produces a vanilla image.
+#
+# A plugin must declare the "opensearchDashboards" sentinel as its
+# opensearchDashboardsVersion, so it stays compatible across OSD_VERSION bumps
+# without the version being restated; the build rejects anything else that does
+# not match exactly.
+#
+# If a plugin needs runtime dependencies hoisted into OSD's node_modules, pass
+# them via OSD_PLUGIN_NPM_DEPS (see the comment on that ARG — the constraint
+# there is not obvious).
 #
 # First build: ~10-15 min (clones OSD source + yarn bootstrap).
-# Source-only changes: ~4 min (bootstrap layer stays cached).
-# Changing package.json or opensearch_dashboards.json: ~10 min (re-bootstraps).
+# Plugin source changes: ~4 min (the bootstrap layer stays cached).
 #
 # Not built directly by docker-compose, because it needs the dashboards image
 # to exist first. Use:
@@ -51,7 +64,7 @@ ARG NODE_VERSION=22.23.0
 ARG DASHBOARDS_IMAGE=dashboards-image-arg-is-required:invalid
 
 # ============================================================
-# Stage 1: Compile smart-reports against OSD source
+# Stage 1: compile the plugins under dashboards/custom-plugins against OSD source
 # ============================================================
 FROM node:${NODE_VERSION} AS plugin-builder
 
@@ -70,18 +83,13 @@ RUN git clone --depth 1 --branch ${OSD_VERSION} \
 
 WORKDIR /build/osd
 
-# Copy manifests first — bootstrap is cached until these change (~10 min saved)
-COPY --chown=builder:builder dashboards/plugins/smart-reports/package.json \
-    /build/osd/plugins/smart-reports/package.json
-COPY --chown=builder:builder dashboards/plugins/smart-reports/opensearch_dashboards.json \
-    /build/osd/plugins/smart-reports/opensearch_dashboards.json
-
-# Bootstrap OSD + plugins
+# Bootstrap OSD before the plugin sources are copied in, so editing a plugin
+# never invalidates this layer — it is by far the most expensive step (~10 min).
 RUN yarn osd bootstrap
 
-# Install @smart/reports-core runtime deps into OSD's node_modules.
-# yarn osd bootstrap doesn't hoist plugin deps to the OSD root, so webpack
-# can't resolve them when walking up from the dist/ real path.
+# Install plugin runtime dependencies into OSD's node_modules. yarn osd
+# bootstrap does not hoist plugin deps to the OSD root, so webpack cannot
+# resolve them when walking up from the plugin's real path.
 #
 # Keep this list to direct runtime deps only, and never name a package that
 # OSD's yarn.lock already resolves. npm resolves transitive deps fresh and
@@ -95,10 +103,9 @@ RUN yarn osd bootstrap
 # 3.6.0 pinned 4.6.4, so every build from that date failed with TS1005. OSD
 # 3.9.0 pins TypeScript 6.0.2 and locks @babel/types at 7.29.7, so the
 # lockfile is the fix — pinning a version here only fights it.
+ARG OSD_PLUGIN_NPM_DEPS="html2canvas@1.4.1 jspdf@2.5.1"
 RUN babel_types_locked="$(node -p 'require("@babel/types/package.json").version')" && \
-    npm install --no-save --legacy-peer-deps \
-      html2canvas@1.4.1 \
-      jspdf@2.5.1 && \
+    npm install --no-save --legacy-peer-deps ${OSD_PLUGIN_NPM_DEPS} && \
     babel_types_now="$(node -p 'require("@babel/types/package.json").version')" && \
     echo "--- @babel/types ${babel_types_locked} -> ${babel_types_now} ---" && \
     if [ "${babel_types_now}" != "${babel_types_locked}" ]; then \
@@ -110,53 +117,79 @@ RUN babel_types_locked="$(node -p 'require("@babel/types/package.json").version'
       exit 1; \
     fi
 
-# ── @smart/reports-core ───────────────────────────────────────────────────────
-COPY --chown=builder:builder dashboards/plugins/smart-reports-core /build/smart-reports-core
+# Copy every plugin directory in as-is. Sibling directories without a manifest
+# (shared libraries) come along too, so relative imports between them resolve
+# exactly as they do in a development checkout.
+COPY --chown=builder:builder dashboards/custom-plugins /build/osd/plugins/
 
-# Symlink node_modules before tsc runs so @types/react etc. are found
-RUN ln -s /build/osd/node_modules /build/smart-reports-core/node_modules
-
-RUN node_modules/.bin/tsc -p /build/smart-reports-core/tsconfig.build.json
-
-# Expose @smart/reports-core to the OSD optimizer
-RUN mkdir -p node_modules/@smart && \
-    ln -s /build/smart-reports-core node_modules/@smart/reports-core
-
-# Copy full plugin source (invalidates only the steps below)
-COPY --chown=builder:builder dashboards/plugins/smart-reports \
-    /build/osd/plugins/smart-reports
-
-# Copy core as sibling so relative imports resolve the same way as in dev
-COPY --chown=builder:builder dashboards/plugins/smart-reports-core \
-    /build/osd/plugins/smart-reports-core
-
-# Compile server-side TypeScript
-RUN cd plugins/smart-reports && \
-    ../../node_modules/.bin/tsc --project tsconfig.server.json
-
-# Build client-side bundle
-RUN node scripts/build_opensearch_dashboards_platform_plugins --verbose && \
-    echo "--- verifying bundle ---" && \
-    ls plugins/smart-reports/target/public/smartReports.plugin.js
-
-# Fail the build if the plugin would be skipped at runtime. A bundle on disk is
-# not proof the plugin loads: OSD compares the manifest's
-# opensearchDashboardsVersion against its own and logs
-#   Plugin "<id>" is version "X", but used OpenSearch Dashboards version is "Y".
-# then carries on, so a stale manifest yields a green build and a silently
-# missing plugin. The literal "opensearchDashboards" is OSD's documented
-# ALWAYS_COMPATIBLE_VERSION sentinel, which is what keeps this in step with
-# OSD_VERSION without hardcoding it in two places.
+# Compile each plugin's server-side TypeScript, for those that have a server
+# build. No plugin is named here: the set is whatever was copied in.
 RUN set -eu; \
-    expected="$(node -e 'process.stdout.write(require("./package.json").version)')"; \
-    declared="$(node -e 'process.stdout.write(require("./plugins/smart-reports/opensearch_dashboards.json").opensearchDashboardsVersion)')"; \
-    echo "--- OSD ${expected}; smart-reports declares ${declared} ---"; \
-    if [ "${declared}" != "opensearchDashboards" ] && [ "${declared}" != "${expected}" ]; then \
-      echo "ERROR: smart-reports manifest declares OSD ${declared} but this is OSD ${expected}." >&2; \
-      echo "       OSD would log a version warning and skip the plugin." >&2; \
-      echo "       Set opensearchDashboardsVersion to \"opensearchDashboards\" or \"${expected}\"." >&2; \
+    found=0; \
+    for manifest in plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      dir="$(dirname "${manifest}")"; \
+      found=$((found + 1)); \
+      if [ -f "${dir}/tsconfig.server.json" ]; then \
+        echo "--- tsc server: ${dir} ---"; \
+        ( cd "${dir}" && /build/osd/node_modules/.bin/tsc --project tsconfig.server.json ); \
+      fi; \
+    done; \
+    if [ "${found}" -eq 0 ]; then \
+      echo "ERROR: no plugin manifest found under dashboards/custom-plugins/." >&2; \
+      echo "       Each plugin needs <dir>/opensearch_dashboards.json." >&2; \
       exit 1; \
-    fi
+    fi; \
+    echo "--- ${found} plugin(s) to build ---"
+
+# Build the client-side bundles. The optimizer discovers every plugin under
+# plugins/ by itself.
+RUN node scripts/build_opensearch_dashboards_platform_plugins --verbose
+
+# Verify each plugin actually produced a bundle and would not be skipped at
+# runtime. A bundle on disk is not proof the plugin loads: OSD compares the
+# manifest's opensearchDashboardsVersion against its own and only logs
+#   Plugin "<id>" is version "X", but used OpenSearch Dashboards version is "Y".
+# before carrying on, so a stale manifest yields a green build and a silently
+# missing plugin. The literal "opensearchDashboards" is OSD's documented
+# ALWAYS_COMPATIBLE_VERSION sentinel, which keeps a plugin in step with
+# OSD_VERSION without restating the version anywhere.
+RUN set -eu; \
+    osd_version="$(node -p 'require("/build/osd/package.json").version')"; \
+    for manifest in plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      dir="$(dirname "${manifest}")"; \
+      id="$(node -p "require('/build/osd/${manifest}').id")"; \
+      declared="$(node -p "require('/build/osd/${manifest}').opensearchDashboardsVersion")"; \
+      echo "--- ${id}: OSD ${osd_version}, declares ${declared} ---"; \
+      if [ "${declared}" != "opensearchDashboards" ] && [ "${declared}" != "${osd_version}" ]; then \
+        echo "ERROR: ${id} declares OSD ${declared} but this is OSD ${osd_version}." >&2; \
+        echo "       OSD would log a version warning and skip the plugin." >&2; \
+        echo "       Set opensearchDashboardsVersion to \"opensearchDashboards\"." >&2; \
+        exit 1; \
+      fi; \
+      if [ ! -f "${dir}/target/public/${id}.plugin.js" ]; then \
+        echo "ERROR: ${id} produced no bundle at ${dir}/target/public/${id}.plugin.js" >&2; \
+        exit 1; \
+      fi; \
+    done
+
+# Collect just the installable plugins into one directory for stage 2 to copy.
+#
+# Only directories with a manifest may ship: OSD treats every directory under
+# plugins/ as a plugin and `opensearch-dashboards-plugin list` fails outright
+# with "Unable to read opensearch_dashboards.json file for plugin <dir>" if one
+# has no manifest. Shared-library siblings are needed at *build* time, to be
+# resolved by relative imports and bundled into the output, but must not reach
+# the runtime image.
+RUN set -eu; \
+    mkdir -p /build/installable; \
+    for manifest in plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      dir="$(dirname "${manifest}")"; \
+      cp -a "${dir}" /build/installable/; \
+    done; \
+    echo "--- installable: $(ls /build/installable | tr '\\n' ' ')---"
 
 # ============================================================
 # Stage 2: layer the compiled plugins onto the Malcolm dashboards image
@@ -166,24 +199,44 @@ RUN set -eu; \
 # FROM must precede the first stage to be in scope. Everything about the
 # runtime -- base image, packages, users, permissions, verified binaries,
 # entrypoint, NODE_OPTIONS shims -- comes with that image, so nothing below
-# restates any of it. Only the plugin is added.
+# restates any of it. Only the plugins are added.
 FROM ${DASHBOARDS_IMAGE}
 
 LABEL org.opencontainers.image.description='Malcolm container providing OpenSearch Dashboards (with custom plugins)'
 
 USER root
 
-# Copy the compiled plugin, matching the ownership and permissions
-# dashboards.Dockerfile applies to the rest of the OSD install.
-COPY --from=plugin-builder --chown=root:root /build/osd/plugins/smart-reports \
-    /usr/share/opensearch-dashboards/plugins/smart-reports
-RUN find /usr/share/opensearch-dashboards/plugins/smart-reports -type d -exec chmod a+rx,go-w {} + && \
-    find /usr/share/opensearch-dashboards/plugins/smart-reports -type f -exec chmod a+r,go-w {} +
+# Copy the compiled plugins — only the manifest-bearing directories stage 1
+# collected, never the shared-library siblings (see that step for why). No
+# plugin is named here. Permissions match what dashboards.Dockerfile applies to
+# the rest of the OSD install.
+COPY --from=plugin-builder --chown=root:root /build/installable \
+    /usr/share/opensearch-dashboards/plugins/
+RUN find /usr/share/opensearch-dashboards/plugins -type d -exec chmod a+rx,go-w {} + && \
+    find /usr/share/opensearch-dashboards/plugins -type f -exec chmod a+r,go-w {} +
 
-# The plugin must be listed by OSD's own plugin discovery, not merely present on
+# Each plugin must be listed by OSD's own discovery, not merely present on
 # disk. Runs as PUSER because OSD refuses to run as root.
+# jq rather than node, because the runtime image has no node on PATH (only the
+# copy OSD bundles at node/bin/node) while dashboards.Dockerfile installs jq.
+#
+# The filter is written with + concatenation rather than jq's "\(.id)"
+# interpolation on purpose: in a line-continued RUN, Docker's parser consumes
+# the backslash, so jq would receive the literal string "(.id)@(.version)".
 USER ${PUSER}
-RUN /usr/share/opensearch-dashboards/bin/opensearch-dashboards-plugin list | grep -qx 'smartReports@0.1.0'
+RUN set -eu; \
+    installed="$(/usr/share/opensearch-dashboards/bin/opensearch-dashboards-plugin list)"; \
+    for manifest in /usr/share/opensearch-dashboards/plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      expected="$(jq -r '.id + "@" + .version' "${manifest}")"; \
+      if ! printf '%s\n' "${installed}" | grep -qxF "${expected}"; then \
+        echo "ERROR: OSD does not list ${expected} as an installed plugin." >&2; \
+        echo "Installed plugins:" >&2; \
+        printf '%s\n' "${installed}" >&2; \
+        exit 1; \
+      fi; \
+      echo "--- ${expected} installed ---"; \
+    done
 USER root
 
 # Re-declare the build metadata the base image received, so the overlay's own

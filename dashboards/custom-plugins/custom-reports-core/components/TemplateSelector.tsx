@@ -25,7 +25,7 @@ export const TemplateSelector: React.FC<Props> = ({ adapter, onSelect }) => {
   if (templates.length === 0) return <div>No templates found. Upload a template JSON to get started.</div>;
 
   return (
-    <div className="smart-reports__template-selector">
+    <div className="custom-reports__template-selector">
       <h2>Select a Report Template</h2>
       <ul>
         {templates.map((t) => (

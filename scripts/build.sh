@@ -36,7 +36,7 @@ fi
 IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
 
 #> --custom-plugins   build OpenSearch Dashboards with the custom plugins under
-#>                    dashboards/plugins (default: no)
+#>                    dashboards/custom-plugins (default: no)
 # Off by default so this tree always builds a vanilla Malcolm: a plugin that
 # fails to compile, or misbehaves at runtime, must never be able to break a
 # stock build or be mistaken for one. Plugins are compiled from source against

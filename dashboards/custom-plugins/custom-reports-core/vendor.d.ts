@@ -1,5 +1,5 @@
 // Ambient declarations for packages that ship without TypeScript types.
-// These apply only when building @smart/reports-core standalone. When consumed
+// These apply only when building custom-reports-core standalone. When consumed
 // by OSD or Kibana, the installed packages' own declarations take precedence.
 
 declare module 'html2canvas' {
