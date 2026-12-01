@@ -13,8 +13,8 @@ require 'uri'
 require 'stringex_lite'
 
 ##############################################################################################
-# Despite the warning against globla variables, we are using them here in order to make sure that
-#   we don't have duplicate caches for things cross different clones of the filter,
+# Despite the warning against global variables, we are using them here in order to make sure that
+#   we don't have duplicate caches for things across different clones of the filter,
 #   which is what happens if you just use @instance_variables. However, we should
 #   be safe because 1) we are using Concurrent::Map to maintain these per-type caches, and
 #   2) because the caches themselves are threadsafe. Note that this will share these values
@@ -77,7 +77,6 @@ class NetBoxConnLazy
   end
 
   def method_missing(method, *args, &block)
-
     puts "#{method}(#{args.map(&:inspect).join(', ')})" if @netboxConnDebug
 
     if $method_timings_logging_thread_running
@@ -116,6 +115,20 @@ end
 
 
 ##############################################################################################
+def cidr_list_parses?(cidr_list)
+  entries = cidr_list.split(',').map(&:strip).reject(&:empty?)
+  return false if entries.empty?
+  entries.all? do |entry|
+    begin
+      IPAddr.new(entry.start_with?('!') ? entry[1..] : entry)
+      true
+    rescue ArgumentError
+      false
+    end
+  end
+end
+
+##############################################################################################
 def parse_autopopulate_config(raw_config)
   return { allow_all_private: true, entries: [] } if raw_config.nil? || raw_config.strip.empty?
 
@@ -136,16 +149,12 @@ def parse_autopopulate_config(raw_config)
     end
 
     range = cidr.to_range
-    unless range.first.private?
-      puts "parse_autopopulate_config skipping non-private CIDR: #{cidr_str}"
-      next
-    end
 
     entries << {
       cidr: cidr,
       allow: !is_exclusion,
       network: range.first,
-      broadcast: range.to_a.last
+      broadcast: range.end
     }
   end
 
@@ -167,7 +176,7 @@ def parse_autopopulate_configs_for_sites(raw_config, config_site_hash)
     site_entry = site_entry.strip
     next if site_entry.empty?
 
-    if site_entry.include?(':')
+    if site_entry.include?(':') && !cidr_list_parses?(site_entry)
       site_id, cidr_list = site_entry.split(':', 2)
       site_id = site_id.strip
     else
@@ -259,7 +268,7 @@ def register(
   @add_tag = nil if @add_tag.respond_to?(:empty?) && @add_tag.empty?
 
   # verbose - either specified directly or read from ENV via verbose_env
-  #   false - store the "name" (fallback to "display") and "id" value(s) as @target.name and @target.id
+  #   false - store the "name" (fall back to "display") and "id" value(s) as @target.name and @target.id
   #             e.g., (@target is destination.segment) destination.segment.name => ["foobar"]
   #                                                    destination.segment.id => [123]
   #   true - store a hash of arrays *under* @target
@@ -541,9 +550,7 @@ def autopopulate_allowed?(ip_input, site_id, config_site_hash)
          end
        end
 
-  return false unless ip.private?
-
-  # Determine applicable config: site-specific first, fallback to '*', else allow
+  # Determine applicable config: site-specific first, fall back to '*', else allow
   config = config_site_hash[site_id]
   if config.nil? && (site_id.is_a?(Integer) || site_id.to_s.match?(/\A[+-]?\d+\z/)) && (site_id.to_i > 0)
     # the site is being looked up by ID, not name, but there's no matching site ID in the config_site_hash,
@@ -555,18 +562,18 @@ def autopopulate_allowed?(ip_input, site_id, config_site_hash)
   end
   config = config_site_hash['*'] if config.nil?
 
-  return true if config.nil? || config[:allow_all_private]
+  return ip.private? if config.nil? || config[:allow_all_private]
 
-  # If no positive entries, but negatives exist, allow all except those excluded
+  # If no positive entries, but negatives exist, allow all private IPs except those excluded
   if config[:entries].none? { |e| e[:allow] } && !config[:entries].empty?
-    return !config[:entries].any? { |entry| entry[:cidr].include?(ip) }
+    return ip.private? && !config[:entries].any? { |entry| entry[:cidr].include?(ip) }
   end
 
   # Iterate entries in order; last matching rule wins
   allow = nil
   config[:entries].each do |entry|
     if entry[:cidr].include?(ip)
-      next if ip.ipv4? && (ip == entry[:network] || ip == entry[:broadcast])  # Skip unassignable
+      next if ip.ipv4? && (entry[:cidr].prefix <= 30) && (ip == entry[:network] || ip == entry[:broadcast])  # Skip unassignable
       allow = entry[:allow]
     end
   end
@@ -1136,11 +1143,14 @@ def lookup_prefixes(
           end
           prefixes << { :name => _prefixName,
                         :id => p.fetch(:id, nil),
+                        :cidr => p.fetch(:prefix, nil),
                         :site => ((_site = p.fetch(:site, nil)) && _site&.has_key?(:name)) ? _site[:name] : _site&.fetch(:display, nil),
                         :tenant => ((_tenant = p.fetch(:tenant, nil)) && _tenant&.has_key?(:name)) ? _tenant[:name] : _tenant&.fetch(:display, nil),
                         :url => p.fetch(:url, nil),
                         :tags => p.fetch(:tags, nil),
-                        :details => @verbose ? p : nil }
+                        :details => @verbose ? p : nil
+                      # merge in any NetBox custom_fields (e.g. :purdue_zone) as top-level keys; on key collision, keep our hardcoded value over the custom field
+                      }.merge(p.fetch(:custom_fields, {}) || {}) { |_key, base_val, _custom_val| base_val }
         end
         _query[:offset] += _tmp_prefixes.size
         break unless (_tmp_prefixes.size >= @page_size)
@@ -1277,7 +1287,9 @@ def lookup_devices(
                           :cluster => ((_cluster = _device.fetch(:cluster, nil)) && _cluster&.has_key?(:name)) ? _cluster[:name] : _cluster&.fetch(:display, nil),
                           :device_type => ((_dtype = _device.fetch(:device_type, nil)) && _dtype&.has_key?(:name)) ? _dtype[:name] : _dtype&.fetch(:display, nil),
                           :manufacturer => ((_manuf = _device.dig(:device_type, :manufacturer)) && _manuf&.has_key?(:name)) ? _manuf[:name] : _manuf&.fetch(:display, nil),
-                          :details => @verbose ? _device : nil }
+                          :details => @verbose ? _device : nil
+                        # merge in any NetBox custom_fields (e.g. :purdue_zone) as top-level keys; on key collision, keep our hardcoded value over the custom field
+                        }.merge(_device.fetch(:custom_fields, {}) || {}) { |_key, base_val, _custom_val| base_val }
           end
         end
         _query[:offset] += _tmp_ip_addresses.size
@@ -1565,7 +1577,7 @@ def netbox_lookup(
         _devices = lookup_devices(ip_key, site_id, _lookup_service_port, @netbox_url_base, @netbox_uri_suffix, _nb)
 
         if @autopopulate && (_devices.nil? || _devices.empty?)
-          # no results found, autopopulate enabled, private-space IP address...
+          # no results found, autopopulate enabled, eligible IP address...
           # let's create an entry for this device
           _autopopulate_device,
           _autopopulate_role,
@@ -1604,7 +1616,7 @@ def netbox_lookup(
         # update with new information on an existing device (i.e., from a previous call to netbox_lookup)
         _patched_device_data = Hash.new
 
-        # get existing tags to update them to remove "unkown-..." values if needed
+        # get existing tags to update them to remove "unknown-..." values if needed
         _tags = previous_result.fetch(:tags, nil)&.flatten&.map{ |hash| { slug: hash[:slug] } }&.uniq
 
         # API endpoints are different for VM vs real device
@@ -1757,6 +1769,42 @@ def netbox_lookup(
       # retrieve the list of IP address prefixes containing the search key
       _prefixes = lookup_prefixes(ip_key, site_id, _nb)
 
+      # if we autocreated a device/VM and a containing prefix has a purdue_zone custom
+      #   field set, propagate that value to the new object (most specific prefix wins)
+      if !_autopopulate_device.nil? &&
+         _autopopulate_device.fetch(:id, nil)&.nonzero? &&
+         _prefixes.is_a?(Array) &&
+         (_zone_prefix = _prefixes.select { |p| p.is_a?(Hash) && !p[:purdue_zone].to_s.empty? }
+                                  .max_by { |p| (IPAddr.new(p[:cidr].to_s).prefix rescue -1) }) &&
+         (_purdue_zone = _zone_prefix[:purdue_zone])
+      then
+        begin
+          _zone_patch_data = { :custom_fields => { :purdue_zone => _purdue_zone } }
+          if (_zone_patch_response = _nb.patch("#{_autopopulate_manuf&.fetch(:vm, false) ? 'virtualization/virtual-machines' : 'dcim/devices'}/#{_autopopulate_device[:id]}/", _zone_patch_data.to_json, @nb_headers).body) &&
+             _zone_patch_response.is_a?(Hash) &&
+             _zone_patch_response.has_key?(:id)
+          then
+            # reflect the value in this event's enrichment result as well
+            _lookup_result[:purdue_zone] = [ _purdue_zone ] if (@lookup_type == :ip_device) && _lookup_result.is_a?(Hash)
+          elsif @debug
+            puts('netbox_lookup (%{name} @ %{site}): _zone_patch_response: %{result}' % { name: ip_key, site: site_id, result: JSON.generate(_zone_patch_response) })
+          end
+        rescue Faraday::Error => e
+          puts "netbox_lookup purdue_zone patch (#{ip_key}, #{site_id}): #{e.message}" if @debug
+        end
+      end
+
+      # keep only the single most-specific matching prefix (longest cidr prefix length);
+      #   without this, overlapping parent/child prefixes (e.g. 10.0.0.0/8 and 10.0.0.0/24)
+      #   both survive into segment.name/segment.id, producing multi-valued segment fields
+      if (@lookup_type == :ip_prefix) && _prefixes.is_a?(Array) && !_prefixes.empty?
+        _prefixes = [_prefixes.max_by { |p| (IPAddr.new(p[:cidr].to_s).prefix rescue -1) }]
+      end
+
+      # :cidr was only needed for most-specific-prefix selection above; drop it so
+      #   the ip_prefix enrichment output shape is unchanged
+      _prefixes.each { |p| p.delete(:cidr) if p.is_a?(Hash) } if _prefixes.is_a?(Array)
+
       if (_prefixes.nil? || _prefixes.empty?) && @autopopulate_create_prefix
         # we didn't find a prefix containing this private-space IPv4 address and auto-create is true
         _prefix_info = autopopulate_prefixes(_key_ip, site_id, @default_status, _nb)
@@ -1776,7 +1824,7 @@ def netbox_lookup(
                                                      _autopopulate_mac,
                                                      _nb)
     end # check if device was created and has ID
-  end # IP address is private IP
+  end # eligible IP address
 
   # yield return value for _lookup_hash getset
   return (!_lookup_result.nil? && !_lookup_result.empty?) ? _lookup_result : nil, _key_ip, _nb&.initialized? || false

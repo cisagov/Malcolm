@@ -7,9 +7,9 @@
 #   - are not in processed/ or current/ or upload/ or extract_files/ or live/ (-prune)
 #   - are archive files (or, application/x-ms-evtx, which are also handled here as we accept
 #     Windows event log .evtx files which may be compressed and we don't know what's inside
-#     the archvies prior to this)
+#     the archives prior to this)
 #   - are not in use (fuser -s)
-# 1. move file to processed/ (preserving original subdirectory heirarchy, if any)
+# 1. move file to processed/ (preserving original subdirectory hierarchy, if any)
 # 2. calculate tags based on splitting the file path and filename (splitting on
 #    on ",-/_.")
 
@@ -74,6 +74,13 @@ if mkdir $LOCKDIR; then
         SOURCEDIR="$(dirname "$FILENAME")"
         DESTDIR="./processed/$SOURCEDIR"
         DESTNAME="$DESTDIR/$(basename "$FILENAME")"
+        if [[ -e "$DESTNAME" ]] || [[ -L "$DESTNAME" ]]; then
+          # do not overwrite an earlier archive of the same name: insert the timestamp ahead of
+          # the extension chain (.tar.gz, .log.gz, etc.) so the format and log name are unchanged
+          DESTBASE="$(basename "$FILENAME")"
+          DESTSTEM="${DESTBASE%%.*}"
+          DESTNAME="$DESTDIR/${DESTSTEM}.${PROCESS_TIME}${DESTBASE#"$DESTSTEM"}"
+        fi
         DESTDIR_EXTRACTED="${DESTNAME}_${PROCESS_TIME}"
         LINKDIR="./current"
         USERTAG=false
@@ -101,15 +108,18 @@ if mkdir $LOCKDIR; then
         fi
 
         mkdir -p "$DESTDIR"
-        mkdir -p "$DESTDIR_EXTRACTED"
 
         if [[ "$FILEMIME" == "application/x-ms-evtx" ]]; then
           # special case for Windows event log files that are uploaded uncompressed
+          mkdir -p "$DESTDIR_EXTRACTED"
           mv "$FILENAME" "$DESTDIR_EXTRACTED"/"$(basename "$DESTNAME")"
         else
-          # extract archive to DESTDIR_EXTRACTED
+          # extract archive to DESTDIR_EXTRACTED (dir will be created by safe-extract.py)
           mv "$FILENAME" "$DESTNAME"
-          /usr/local/bin/safe-extract.py "$DESTNAME" "$DESTDIR_EXTRACTED"
+          if ! /usr/local/bin/safe-extract.py "$DESTNAME" "$DESTDIR_EXTRACTED"; then
+            echo "Failed to extract \"$DESTNAME\", skipping" >&2
+            exit 1
+          fi
         fi
 
         ZEEK_LOG_EXT=log

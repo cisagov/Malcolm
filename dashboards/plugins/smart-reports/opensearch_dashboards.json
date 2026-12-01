@@ -1,9 +1,0 @@
-{
-  "id": "smartReports",
-  "version": "0.1.0",
-  "opensearchDashboardsVersion": "3.6.0",
-  "server": true,
-  "ui": true,
-  "requiredPlugins": ["navigation", "embeddable"],
-  "optionalPlugins": []
-}

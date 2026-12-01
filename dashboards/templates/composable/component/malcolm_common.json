@@ -18,6 +18,9 @@
                 "uninventoried": {
                   "type": "keyword"
                 },
+                "purdue_zone": {
+                  "type": "keyword"
+                },
                 "cluster": {
                   "type": "keyword"
                 },
@@ -58,6 +61,9 @@
                 "name": {
                   "type": "keyword"
                 },
+                "purdue_zone": {
+                  "type": "keyword"
+                },
                 "site": {
                   "type": "keyword"
                 },
@@ -89,6 +95,9 @@
               "type": "keyword"
             },
             "severity_tags": {
+              "type": "keyword"
+            },
+            "submitter": {
               "type": "keyword"
             }
           }
@@ -125,6 +134,9 @@
               "type": "keyword"
             },
             "uninventoried": {
+              "type": "keyword"
+            },
+            "purdue_zone": {
               "type": "keyword"
             },
             "mac": {
@@ -181,6 +193,9 @@
                 "uninventoried": {
                   "type": "keyword"
                 },
+                "purdue_zone": {
+                  "type": "keyword"
+                },
                 "cluster": {
                   "type": "keyword"
                 },
@@ -219,6 +234,9 @@
                   "type": "integer"
                 },
                 "name": {
+                  "type": "keyword"
+                },
+                "purdue_zone": {
                   "type": "keyword"
                 },
                 "site": {

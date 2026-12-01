@@ -11,12 +11,14 @@ Configuration key constants for Malcolm
 KEY_CONFIG_ITEM_AUTO_ARKIME = "autoArkime"
 KEY_CONFIG_ITEM_AUTO_SURICATA = "autoSuricata"
 KEY_CONFIG_ITEM_SURICATA_RULE_UPDATE = "suricataRuleUpdate"
+KEY_CONFIG_ITEM_SURICATA_DISABLE_SIDS = "suricataDisableSids"
 KEY_CONFIG_ITEM_AUTO_ZEEK = "autoZeek"
 KEY_CONFIG_ITEM_MALCOLM_ICS = "malcolmIcs"
 KEY_CONFIG_ITEM_ZEEK_ICS_BEST_GUESS = "zeekICSBestGuess"
 KEY_CONFIG_ITEM_REVERSE_DNS = "reverseDns"
 KEY_CONFIG_ITEM_AUTO_OUI = "autoOui"
 KEY_CONFIG_ITEM_AUTO_FREQ = "autoFreq"
+KEY_CONFIG_ITEM_AUTO_ZEEK_COMMUNITY_ID = "autoZeekCommunityID"
 
 # Live traffic capture options
 KEY_CONFIG_ITEM_PCAP_IFACE = "pcapIface"
@@ -62,11 +64,13 @@ KEY_CONFIG_ITEM_FILE_CARVE_HTTP_SERVE_ENCRYPT_KEY = "fileCarveHttpServeEncryptKe
 KEY_CONFIG_ITEM_FILE_SCAN_RULE_UPDATE = "fileScanRuleUpdate"
 KEY_CONFIG_ITEM_PIPELINE_ENABLED = "pipelineEnabled"
 KEY_CONFIG_ITEM_PIPELINE_WORKERS = "pipelineWorkers"
+KEY_CONFIG_ITEM_PIPELINE_SCANNERS = "pipelineScanners"
 
 # Logstash options
 KEY_CONFIG_ITEM_LS_MEMORY = "lsMemory"
 KEY_CONFIG_ITEM_LS_WORKERS = "lsWorkers"
 KEY_CONFIG_ITEM_LOGSTASH_HOST = "logstashHost"
+KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES = "logstashNetBoxEnrichedDatasets"
 
 # NetBox options
 KEY_CONFIG_ITEM_NETBOX_MODE = "netboxMode"

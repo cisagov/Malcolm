@@ -21,7 +21,7 @@ if $MALCOLM_CONTAINER_RUNTIME compose version >/dev/null 2>&1; then
   DOCKER_COMPOSE_BIN=($MALCOLM_CONTAINER_RUNTIME compose)
   DOCKER_BIN=$MALCOLM_CONTAINER_RUNTIME
 elif ${MALCOLM_CONTAINER_RUNTIME}-compose version >/dev/null 2>&1; then
-  DOCKER_COMPOSE_BIN=(${$MALCOLM_CONTAINER_RUNTIME}-compose)
+  DOCKER_COMPOSE_BIN=("${MALCOLM_CONTAINER_RUNTIME}-compose")
   DOCKER_BIN=$MALCOLM_CONTAINER_RUNTIME
 elif $GREP -q Microsoft /proc/version; then
   if docker.exe compose version >/dev/null 2>&1; then
@@ -34,6 +34,38 @@ elif $GREP -q Microsoft /proc/version; then
 fi
 
 IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
+
+#> --custom-plugins   build OpenSearch Dashboards with the custom plugins under
+#>                    dashboards/custom-plugins (default: no)
+# Off by default so this tree always builds a vanilla Malcolm: a plugin that
+# fails to compile, or misbehaves at runtime, must never be able to break a
+# stock build or be mistaken for one. Plugins are compiled from source against
+# the matching OSD version, which adds ~10-15 min to a cold dashboards build.
+#
+# Which plugins get built is currently fixed by the Dockerfile below.
+# Generalizing that to an arbitrary plugin list is deliberately not done here —
+# this flag only controls whether the plugin build runs at all.
+MALCOLM_CUSTOM_PLUGINS="${MALCOLM_CUSTOM_PLUGINS:-false}"
+CUSTOM_PLUGINS_DOCKERFILE="Dockerfiles/dashboards-plugins.Dockerfile"
+
+# Accept --custom-plugins anywhere in the arguments and strip it, so the
+# positional "[config-file] [service...]" contract below is unchanged.
+BUILD_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --custom-plugins)
+      MALCOLM_CUSTOM_PLUGINS=true
+      ;;
+    --no-custom-plugins)
+      MALCOLM_CUSTOM_PLUGINS=false
+      ;;
+    *)
+      BUILD_ARGS+=("$arg")
+      ;;
+  esac
+done
+set -- "${BUILD_ARGS[@]}"
+
 CONFIG_FILE_TMP=
 if [[ -f "$1" ]]; then
   CONFIG_FILE="$1"
@@ -50,7 +82,7 @@ fi
 if [[ -d "${MALCOLM_CONFIG_DIR:-}" ]]; then
   CONFIG_ENV_DIR=${MALCOLM_CONFIG_DIR}
 else
-  CONFIG_ENV_DIR=="$($DIRNAME $($REALPATH -e "${CONFIG_FILE}"))"/config
+  CONFIG_ENV_DIR="$($DIRNAME $($REALPATH -e "${CONFIG_FILE}"))"/config
 fi
 
 function filesize_in_image() {
@@ -93,6 +125,11 @@ if [[ -n "$CONFIG_FILE_TMP" ]] && [[ -n "$IMAGE_ARCH_SUFFIX" ]]; then
 fi
 trap "_cleanup" EXIT
 
+if [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]] && [[ ! -f "$CUSTOM_PLUGINS_DOCKERFILE" ]]; then
+  echo "--custom-plugins was given but $CUSTOM_PLUGINS_DOCKERFILE does not exist." >&2
+  exit 1
+fi
+
 # make sure docker is installed, at this point it's required
 if ! $DOCKER_BIN info >/dev/null 2>&1 ; then
   echo "Docker is not installed, or not runable as this user."
@@ -116,7 +153,6 @@ TARGET_PLATFORM=linux/$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/
 BUILD_DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 MALCOLM_VERSION="$($GREP -P "^\s+image:.*/malcolm/" "$CONFIG_FILE" | awk '{print $2}' | cut -d':' -f2 | uniq -c | sort -nr | awk '{print $2}' | head -n 1)"
 VCS_REVISION="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-GITHUB_API_TOKEN="${GITHUB_TOKEN:-}"
 
 mkdir -p ./config
 pushd ./config >/dev/null 2>&1
@@ -130,7 +166,7 @@ popd >/dev/null 2>&1
 if [ ${#MAXMIND_GEOIP_DB_LICENSE_KEY} -gt 1 ]; then
   # prefer a local environment variable
   MAXMIND_API_KEY="$MAXMIND_GEOIP_DB_LICENSE_KEY"
-elif [[ "${CONFIG_ENV_DIR}"/arkime-secret.env ]]; then
+elif [[ -f "${CONFIG_ENV_DIR}"/arkime-secret.env ]]; then
   # but default to what they have saved in ./config/arkime-secret.env
   MAXMIND_API_KEY="$($GREP -P "^\s*MAXMIND_GEOIP_DB_LICENSE_KEY\s*=\s*" "${CONFIG_ENV_DIR}"/arkime-secret.env | cut -d= -f2 | tr -d '[:space:]'\'\" | head -n 1)"
 else
@@ -139,19 +175,54 @@ fi
 if [ ${#MAXMIND_GEOIP_DB_ACCOUNT_ID} -gt 1 ]; then
   # prefer a local environment variable
   MAXMIND_ACCOUNT_ID="$MAXMIND_GEOIP_DB_ACCOUNT_ID"
-elif [[ "${CONFIG_ENV_DIR}"/arkime-secret.env ]]; then
+elif [[ -f "${CONFIG_ENV_DIR}"/arkime-secret.env ]]; then
   # but default to what they have saved in ./config/arkime-secret.env
   MAXMIND_ACCOUNT_ID="$($GREP -P "^\s*MAXMIND_GEOIP_DB_ACCOUNT_ID\s*=\s*" "${CONFIG_ENV_DIR}"/arkime-secret.env | cut -d= -f2 | tr -d '[:space:]'\'\" | head -n 1)"
 else
   MAXMIND_ACCOUNT_ID=""
 fi
 
+# Credentials are passed to the build as BuildKit secrets sourced from these environment
+#   variables (see the top-level "secrets:" section of the compose file) rather than as
+#   --build-arg values, so they don't appear on the command line or in the image history.
+export GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+export MAXMIND_GEOIP_DB_ACCOUNT_ID="$MAXMIND_ACCOUNT_ID"
+export MAXMIND_GEOIP_DB_LICENSE_KEY="$MAXMIND_API_KEY"
+export MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL="${MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL:-}"
+
 # build the image(s)
-DOCKER_COMPOSE_COMMAND="${DOCKER_COMPOSE_BIN[@]} --profile malcolm -f "$CONFIG_FILE""
-if [[ $CONFIRMATION =~ ^[Yy] ]]; then
-  $DOCKER_COMPOSE_COMMAND --progress=plain build --force-rm --no-cache --build-arg TARGETPLATFORM="$TARGET_PLATFORM" --build-arg GITHUB_TOKEN="$GITHUB_API_TOKEN" --build-arg MAXMIND_GEOIP_DB_ACCOUNT_ID="$MAXMIND_ACCOUNT_ID" --build-arg MAXMIND_GEOIP_DB_LICENSE_KEY="$MAXMIND_API_KEY" --build-arg MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL="${MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL:-}" --build-arg BUILD_DATE="$BUILD_DATE" --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" --build-arg VCS_REVISION="$VCS_REVISION" "$@"
-else
-  $DOCKER_COMPOSE_COMMAND --progress=plain build --build-arg TARGETPLATFORM="$TARGET_PLATFORM" --build-arg GITHUB_TOKEN="$GITHUB_API_TOKEN" --build-arg MAXMIND_GEOIP_DB_ACCOUNT_ID="$MAXMIND_ACCOUNT_ID" --build-arg MAXMIND_GEOIP_DB_LICENSE_KEY="$MAXMIND_API_KEY" --build-arg MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL="${MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL:-}" --build-arg BUILD_DATE="$BUILD_DATE" --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" --build-arg VCS_REVISION="$VCS_REVISION" "$@"
+DOCKER_COMPOSE_COMMAND=("${DOCKER_COMPOSE_BIN[@]}" --profile malcolm -f "$CONFIG_FILE")
+BUILD_FLAGS=()
+[[ $CONFIRMATION =~ ^[Yy] ]] && BUILD_FLAGS+=(--force-rm --no-cache)
+"${DOCKER_COMPOSE_COMMAND[@]}" --progress=plain build "${BUILD_FLAGS[@]}" \
+  --build-arg TARGETPLATFORM="$TARGET_PLATFORM" \
+  --build-arg BUILD_DATE="$BUILD_DATE" \
+  --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" \
+  --build-arg VCS_REVISION="$VCS_REVISION" \
+  "$@"
+
+# Layer the custom plugins onto the dashboards image just built. This runs after
+# compose rather than as part of it because the plugin image is an overlay on
+# the dashboards image, and compose has no way to express that ordering.
+# Re-tagging in place keeps the compose file's image: reference correct, so
+# everything downstream (start.sh, the packager, k8s) is unaffected.
+if [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]] && \
+   ( (( $# == 0 )) || printf '%s\n' "$@" | $GREP -qx dashboards ); then
+  DASHBOARDS_IMAGE="$($GREP -P "^\s+image:.*/malcolm/dashboards:" "$CONFIG_FILE" | awk '{print $2}' | sort -u | head -n 1)"
+  if [[ -z "$DASHBOARDS_IMAGE" ]]; then
+    echo "Could not determine the dashboards image name from \"$CONFIG_FILE\"." >&2
+    exit 1
+  fi
+  echo "Building custom OpenSearch Dashboards plugins into $DASHBOARDS_IMAGE"
+  $DOCKER_BIN build "${BUILD_FLAGS[@]}" \
+    --progress=plain \
+    -f "$CUSTOM_PLUGINS_DOCKERFILE" \
+    --build-arg DASHBOARDS_IMAGE="$DASHBOARDS_IMAGE" \
+    --build-arg BUILD_DATE="$BUILD_DATE" \
+    --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" \
+    --build-arg VCS_REVISION="$VCS_REVISION" \
+    -t "$DASHBOARDS_IMAGE" \
+    . || exit 1
 fi
 
 if (( $# == 0 )); then
