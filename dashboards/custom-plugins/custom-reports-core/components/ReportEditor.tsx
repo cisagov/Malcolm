@@ -90,8 +90,7 @@ export const ReportEditor: React.FC<Props> = ({ adapter }) => {
   };
 
   useEffect(() => {
-  if (viewMode === 'builder' && pendingFocusIndex !== null) {
-      console.log('focus effect fired', pendingFocusIndex, 'ref exists?', !!builderRef.current);
+    if (viewMode === 'builder' && pendingFocusIndex !== null) {
       builderRef.current?.focusSection(pendingFocusIndex);
       setPendingFocusIndex(null);
     }

@@ -1,4 +1,4 @@
-import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, SectionFilter, TimeRange } from '../reports-core';
+import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, TermFilter, TimeRange } from '../reports-core';
 import { OsdSavedObjectsAdapter } from './saved_objects';
 
 export class OsdPlatformAdapter implements IPlatformAdapter {

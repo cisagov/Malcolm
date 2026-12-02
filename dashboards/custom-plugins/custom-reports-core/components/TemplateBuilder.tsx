@@ -583,17 +583,10 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
       requestAnimationFrame(() => {
         const container = builderScrollRef.current;
         const target = sectionRefs.current[idx];
-        console.log('focusSection', { idx, container: !!container, target: !!target });
         if (!container || !target) return;
         const containerRect = container.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
         const offset = targetRect.top - containerRect.top + container.scrollTop - 24; // small top padding
-        console.log('computed offset', offset);
-        console.log('scroll dims', {
-          scrollHeight: container.scrollHeight,
-          clientHeight: container.clientHeight,
-          canScroll: container.scrollHeight > container.clientHeight,
-        });
         container.scrollTo({ top: offset, behavior: 'smooth' });
       });
     },
@@ -634,20 +627,6 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
     const newStyle = { ...s.style, ...patch };
     const hasAny = Object.values(newStyle).some((v) => v !== undefined);
     updateSection(idx, { style: hasAny ? newStyle : undefined } as Partial<ReportSection>);
-  };
-
-  const vizSections = template?.sections.filter((s) => s.type === 'visualization') ?? [];
-  const allVizShowAllRows = vizSections.length > 0 && vizSections.every((s) => !!(s as any).showAllRows);
-
-  const toggleAllShowAllRows = () => {
-    if (!template) return;
-    const next = !allVizShowAllRows;
-    onChange({
-      ...template,
-      sections: template.sections.map((s) =>
-        s.type === 'visualization' ? ({ ...s, showAllRows: next || undefined } as any) : s
-      ),
-    });
   };
 
   const addImageSection = () => {
@@ -720,24 +699,6 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
 
     onChange({ ...template, sections });
     setExpandedSet(new Set([idx + 1]));
-  };
-
-  const moveSection = (idx: number, dir: -1 | 1) => {
-    if (!template) return;
-    const target = idx + dir;
-    if (target < 0 || target >= template.sections.length) return;
-    const sections = [...template.sections];
-    [sections[idx], sections[target]] = [sections[target], sections[idx]];
-    onChange({ ...template, sections });
-    setExpandedSet((prev) => {
-      const hasIdx = prev.has(idx);
-      const hasTarget = prev.has(target);
-      if (hasIdx === hasTarget) return prev;
-      const next = new Set(prev);
-      if (hasIdx) { next.delete(idx); next.add(target); }
-      else { next.delete(target); next.add(idx); }
-      return next;
-    });
   };
 
   // ── drag-drop: snap section onto another section's row ───────────────────────
@@ -975,18 +936,6 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
             Page Break
           </EuiButton>
         </EuiFlexItem>
-      {/* {vizSections.length > 0 && (
-          <EuiFlexItem grow={false}>
-            <EuiButton
-              size="s"
-              iconType={allVizShowAllRows ? 'minusInCircle' : 'expand'}
-              onClick={toggleAllShowAllRows}
-              title="Toggle show-all-rows on all visualization sections (tables only; histograms revert automatically)"
-            >
-              {allVizShowAllRows ? 'Paginate all' : 'Expand all rows'}
-            </EuiButton>
-          </EuiFlexItem>
-        )} */}
       </EuiFlexGroup>
 
       {template.sections.length === 0 && (
