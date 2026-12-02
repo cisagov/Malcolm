@@ -900,6 +900,84 @@ def netboxRestore(backupFileName=None):
 
 
 ###################################################################################################
+def netboxFetchPluginRequirements():
+    global args
+    global dockerBin
+    global dockerComposeYaml
+
+    if args.composeProfile != PROFILE_MALCOLM:
+        raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
+
+    # find the local directory bind-mounted to the custom plugins path in the netbox container, and the
+    #   image that container runs, from the compose file so local customizations are respected
+    containerPluginsPath = '/opt/netbox-custom-plugins'
+    localPluginsPath = LocalPathForContainerBindMount(
+        'netbox',
+        dockerComposeYaml,
+        containerPluginsPath,
+        GetMalcolmPath(),
+    )
+    if not (localPluginsPath and os.path.isdir(localPluginsPath)):
+        raise Exception(
+            f'Unable to identify the local directory bind-mounted to {containerPluginsPath} '
+            f'for netbox in {args.composeFile}'
+        )
+    localPluginsPath = os.path.realpath(localPluginsPath)
+    netboxImage = deep_get(dockerComposeYaml, ['services', 'netbox', 'image'])
+    if not netboxImage:
+        raise Exception(f'Unable to identify docker image for netbox in {args.composeFile}')
+    os.makedirs(os.path.join(localPluginsPath, 'requirements'), exist_ok=True)
+
+    uidGidDict = GetUidGidFromEnv(args.configDir)
+
+    # the container needs to reach a package index, so pass along proxy and index settings from this
+    #   environment (--env with no value passes the variable's current value through). Other PIP_*
+    #   variables are left out on purpose, as some (e.g., PIP_CONFIG_FILE, PIP_CACHE_DIR) are host paths.
+    proxyVars = ('http_proxy', 'https_proxy', 'no_proxy', 'all_proxy')
+    pipVars = ('PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST', 'PIP_PROXY', 'PIP_TIMEOUT', 'PIP_RETRIES')
+    passThroughEnvVars = sorted(key for key in os.environ if (key.lower() in proxyVars) or (key in pipVars))
+
+    # compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
+
+    # run fetch_plugin_requirements.py from the netbox image in a temporary container, with the custom
+    #   plugins directory mounted read-write so wheels can be saved into its requirements subdirectory
+    dockerCmd = [
+        dockerBin,
+        'run',
+        # remove the container when complete
+        '--rm',
+        # if using podman, use --userns keep-id
+        ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
+        '--entrypoint',
+        '/opt/netbox/venv/bin/python',
+        # execute as UID:GID in docker-compose.yml file, with somewhere writable for pip's cache
+        '-u',
+        f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
+        '--env',
+        'HOME=/tmp',
+        [['--env', key] for key in passThroughEnvVars],
+        '-v',
+        f'{localPluginsPath}:{containerPluginsPath}:rw',
+        netboxImage,
+        '/usr/local/bin/fetch_plugin_requirements.py',
+        '--plugins',
+        containerPluginsPath,
+        '--verbose' if log_level_is_debug(args.verbose) else '',
+    ]
+    dockerCmd = [x for x in flatten(dockerCmd) if x]
+
+    logging.info(f"Fetching NetBox plugin requirements for {localPluginsPath} using {netboxImage}")
+    err, results = run_process(dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose))
+    for line in [x for x in results if x]:
+        print(line)
+    if err != 0:
+        raise Exception(f'Error fetching NetBox plugin requirements (exit code {err})')
+
+
+###################################################################################################
 def logs():
     global args
     global dockerBin
@@ -3247,7 +3325,7 @@ def main():
         help="Don't show logs as part of start/stop operations",
     )
 
-    netboxGroup = parser.add_argument_group('NetBox Backup and Restore')
+    netboxGroup = parser.add_argument_group('NetBox Backup, Restore and Plugins')
     netboxGroup.add_argument(
         '--netbox-backup',
         dest='netboxBackupFile',
@@ -3265,6 +3343,16 @@ def main():
         type=str,
         default=None,
         help='Filename from which to restore NetBox configuration database',
+    )
+    netboxGroup.add_argument(
+        '--netbox-fetch-plugin-requirements',
+        dest='cmdNetboxFetchPluginRequirements',
+        type=str2bool,
+        nargs='?',
+        const=True,
+        default=False,
+        help="Save wheels for NetBox custom plugins' requirements in ./netbox/custom-plugins/requirements "
+        "(requires network access)",
     )
 
     try:
@@ -3445,6 +3533,8 @@ def main():
                 args.cmdAuthSetup = True
             elif ScriptName == "netbox-backup":
                 args.netboxBackupFile = ""
+            elif ScriptName == "netbox-fetch-plugin-requirements":
+                args.cmdNetboxFetchPluginRequirements = True
             elif ScriptName == "netbox-restore" and (
                 (not args.netboxRestoreFile) or (not os.path.isfile(args.netboxRestoreFile))
             ):
@@ -3454,6 +3544,10 @@ def main():
         # so make sure they exist right off the bat
         checkEnvFilesAndValues()
         checkWiseFile()
+
+        # download NetBox plugin requirements (first, so a restart in the same command picks them up)
+        if args.cmdNetboxFetchPluginRequirements:
+            netboxFetchPluginRequirements()
 
         # stop Malcolm (and wipe data if requested)
         if args.cmdRestart or args.cmdStop or args.cmdWipe:

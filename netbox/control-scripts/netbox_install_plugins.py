@@ -7,6 +7,7 @@ import argparse
 import ast
 import logging
 import os
+import shutil
 import sys
 import malcolm_utils
 import fetch_plugin_requirements
@@ -14,7 +15,6 @@ from tempfile import TemporaryDirectory
 
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import Version
-from distutils import dir_util
 
 ###################################################################################################
 script_name = os.path.basename(__file__)
@@ -118,7 +118,7 @@ def install_package_dir_if_needed(
     # The custom plugins directory is mounted read-only and some build backends write into the
     #   source tree (e.g., *.egg-info), so both the dry run and the install work from a copy.
     with TemporaryDirectory() as tmpPackageDir:
-        dir_util.copy_tree(packageDir, tmpPackageDir, preserve_symlinks=True)
+        shutil.copytree(packageDir, tmpPackageDir, symlinks=True, dirs_exist_ok=True)
 
         # First do a "dry run" install to determine what would happen. The report from this will
         #   help us determine if the package actually needs installed or not, as pip always treats
@@ -235,34 +235,18 @@ def parse_args():
             parser.print_help()
         sys.exit(e.code)
 
-    args.verbose = malcolm_utils.set_logging(os.getenv("LOGLEVEL", ""), args.verbose, set_traceback_limit=True)
+    # This runs once at container startup and its output is how users find out what happened to their
+    #   plugins, so log at INFO unless LOGLEVEL says otherwise (with neither LOGLEVEL nor VERBOSITY set,
+    #   set_logging would only show CRITICAL messages, hiding install failures and pip check warnings).
+    args.verbose = malcolm_utils.set_logging(
+        os.getenv("LOGLEVEL", "") or "INFO", args.verbose, set_traceback_limit=True
+    )
 
     logging.debug(os.path.join(script_path, script_name))
     logging.debug(f"Arguments: {sys.argv[1:]}")
     logging.debug(f"Arguments: {args}")
 
     return args
-
-
-def write_local_settings(args):
-    success = False
-
-    # set a variable in local_settings.py for netbox-healthcheck-plugin
-    #   see https://github.com/netbox-community/netbox-healthcheck-plugin/issues/12#issuecomment-2451665212
-    netboxSettingsPyDir = os.path.join(args.netboxDir, os.path.join('netbox', 'netbox'))
-    if os.path.isdir(netboxSettingsPyDir):
-        try:
-            localSettingsPyContents = "import os\n\nREDIS_URL = f\"redis://{os.environ.get('REDIS_USERNAME', '')}:{os.environ.get('REDIS_PASSWORD', '')}@{os.environ.get('REDIS_HOST', 'redis')}:{os.environ.get('REDIS_PORT', '6379')}/{os.environ.get('REDIS_NETBOX_DATABASE', os.environ.get('REDIS_DATABASE', '0'))}\"\n"
-            with open(f"{netboxSettingsPyDir}/local_settings.py", 'w') as f:
-                f.write(localSettingsPyContents)
-            success = True
-            logging.debug(f"wrote local_settings.py to {netboxSettingsPyDir}")
-        except Exception as e:
-            logging.error(f"{type(e).__name__} writing local_settings.py: {e}")
-    else:
-        logging.warning(f"{netboxSettingsPyDir} does not exist, skipping local_settings.py")
-
-    return success
 
 
 def install_wheels_if_needed(
@@ -342,25 +326,11 @@ def install_requirements(args, netboxVenvPy, packagesInstalled):
 def perform_migrations(netboxVenvPy, manageScript, pluginNames):
     success = True
 
+    # Only apply migrations. Plugins ship their own migrations, and running makemigrations here would
+    #   generate new ones inside an installed package whenever its models and migrations disagree
+    #   (e.g., with a different NetBox or Django version), conflicting with the plugin's next release.
     logging.info(f"performing migrations for plugin(s): {pluginNames}")
     with malcolm_utils.pushd(os.path.dirname(manageScript)):
-        for plugin in pluginNames:
-            cmd = [
-                netboxVenvPy,
-                os.path.basename(manageScript),
-                "makemigrations",
-                plugin,
-                "--no-input",
-                "--no-color",
-            ]
-            logging.debug(f"makemigrations command for {plugin}: {cmd}")
-            err, results = malcolm_utils.run_process(cmd, logger=logging)
-            if err != 0:
-                logging.warning(f'{err} making migrations for {plugin}: {results}')
-                success = False
-            else:
-                logging.debug(f"makemigrations succeeded for {plugin}")
-
         cmd = [
             netboxVenvPy,
             os.path.basename(manageScript),
@@ -656,7 +626,6 @@ def collect_static(args):
 # main
 def main():
     args = parse_args()
-    write_local_settings(args)
     install_plugins(args)
     collect_static(args)
 

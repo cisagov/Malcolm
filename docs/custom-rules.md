@@ -125,16 +125,13 @@ By default, plugin installation does not use the network, even when Malcolm is o
 
 Wheels are the simpler option because they don't need to be built. Plugins and source packages are built with the setuptools and wheel packages included in Malcolm's NetBox image. A package that uses a different build backend (such as hatchling, poetry-core, flit-core or setuptools-scm) needs that backend provided as a wheel in `requirements/` too. Only Python packages can be provided this way: a plugin or dependency that needs a system library (for example, a package that loads a C library with ctypes) will install without errors but fail when imported unless that library is already present in Malcolm's NetBox image.
 
-Malcolm's NetBox image includes a [script]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/netbox/control-scripts/fetch_plugin_requirements.py) that works out what the plugins in `./netbox/custom-plugins/` need beyond what the image already provides, including build backends, and saves wheels for those packages in `requirements/`. Run it from the Malcolm installation directory on a machine with internet access, using the same NetBox image as the system where Malcolm will run and a machine with the same CPU architecture:
+Malcolm's NetBox image includes a [script]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/netbox/control-scripts/fetch_plugin_requirements.py) that works out what the plugins in `./netbox/custom-plugins/` (and any packages already in `requirements/`) need beyond what the image already provides, including build backends, and saves wheels for those packages in `requirements/`. To run it, use the following command from the Malcolm installation directory on a machine with internet access:
 
 ```bash
-NETBOX_IMAGE="$(awk '/image:.*\/netbox:/ {print $2; exit}' docker-compose.yml)"
-docker run --rm --entrypoint /opt/netbox/venv/bin/python \
-  -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD/netbox/custom-plugins:/opt/netbox-custom-plugins" \
-  "$NETBOX_IMAGE" \
-  /usr/local/bin/fetch_plugin_requirements.py
+./scripts/netbox-fetch-plugin-requirements
 ```
+
+This runs the script in a temporary container from the NetBox image named in `docker-compose.yml`, so it should be run with the same version of Malcolm as the system where the plugins will be used, on a machine with the same CPU architecture. Proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) and pip index settings (such as `PIP_INDEX_URL`) in the current environment are passed through to the container. The same operation is available as `./scripts/control.py --netbox-fetch-plugin-requirements`.
 
 For an offline/airgapped system, then copy the whole `./netbox/custom-plugins/` directory to it.
 
