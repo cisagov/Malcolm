@@ -7,6 +7,7 @@ import argparse
 import ast
 import logging
 import os
+import re
 import shutil
 import sys
 import malcolm_utils
@@ -40,6 +41,19 @@ PIP_INSTALL_OFFLINE_ARGS = [
     "--no-build-isolation",
     "--no-index",
 ]
+
+
+###################################################################################################
+# Lines that say nothing about why a command failed: what NetBox prints on every manage.py run
+#   (config loading, settings warnings) and the ~~~^^^ markers Python puts under traceback lines.
+NETBOX_OUTPUT_NOISE = re.compile(r"^(loaded config '|\S+\.py:\d+: \w*Warning:|warnings\.warn\(|[~^]+$)")
+
+
+def output_tail(results, count=5):
+    # The last few meaningful lines of a subprocess's output, which is where Python and pip put the
+    #   actual error, joined into one line so a failure doesn't log a huge list of startup noise.
+    lines = [line.strip() for line in (results or []) if line.strip()]
+    return ' / '.join([line for line in lines if not NETBOX_OUTPUT_NOISE.match(line)][-count:])
 
 
 ###################################################################################################
@@ -181,7 +195,7 @@ def install_package_dir_if_needed(
                 err, results = malcolm_utils.run_process(cmd, logger=logging)
                 installResult = err == 0
                 if not installResult:
-                    logging.warning(f"install of {packageDir} failed with err={err}: {results}")
+                    logging.warning(f"install of {packageDir} failed with err={err}: {output_tail(results)}")
         else:
             logging.debug(f"{packageDir} is already up to date, skipping install")
 
@@ -293,7 +307,7 @@ def install_wheels_if_needed(
         err, results = malcolm_utils.run_process(cmd, logger=logging)
         installResult = err == 0
         if not installResult:
-            logging.warning(f"install of wheel(s) from {wheelDir} failed with err={err}: {results}")
+            logging.warning(f"install of wheel(s) from {wheelDir} failed with err={err}: {output_tail(results)}")
 
     return installResult
 
@@ -341,7 +355,7 @@ def perform_migrations(netboxVenvPy, manageScript, pluginNames):
         logging.debug(f"migrate command: {cmd}")
         err, results = malcolm_utils.run_process(cmd, logger=logging)
         if err != 0:
-            logging.warning(f'{err} migrating: {results}')
+            logging.warning(f'{err} migrating: {output_tail(results)}')
             success = False
         else:
             logging.debug("migrate succeeded")
@@ -614,7 +628,7 @@ def collect_static(args):
         logging.debug(f"collectstatic command: {cmd}")
         err, results = malcolm_utils.run_process(cmd, logger=logging)
         if err != 0:
-            logging.warning(f'{err} collecting static files: {results}')
+            logging.warning(f'{err} collecting static files: {output_tail(results)}')
             success = False
         else:
             logging.debug("collectstatic succeeded")
