@@ -205,7 +205,7 @@ source_pins:
     note: regenerate shared/pins/htadmin-assets.sha256 for the new commit
   htpdate:
     repo: twekkel/htpdate
-    ref: v2.0.2
+    ref: v2.1.0
     version_var: HTPDATE_VERSION
     sha256_var: HTPDATE_SHA256
     archive: https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}

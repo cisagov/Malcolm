@@ -1,4 +1,4 @@
-FROM ghcr.io/idaholab/strelka/frontend:malcolm@sha256:3e4f78882f7e2e06ef1cedda27eab8b80337d01ee637440046a7d7b2388bfac9
+FROM ghcr.io/idaholab/strelka/frontend:malcolm@sha256:fd75557b60aa6e4963c6e055927a0d4a93bb9f12f4312410b72fad41010855cc
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"

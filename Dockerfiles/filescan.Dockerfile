@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 
