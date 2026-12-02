@@ -1,7 +1,5 @@
 import type { ReportTemplate, VizSearchResult } from '../reports-core';
 
-const SAVED_OBJECT_TYPE = 'smart_report_template';
-
 interface SavedObjectsClient {
   find(opts: {
     type: string;
@@ -14,34 +12,50 @@ interface SavedObjectsClient {
     attributes: Record<string, unknown>;
     references?: Array<{ id: string; type: string; name: string }>;
   }>;
-  create(type: string, attributes: Record<string, unknown>): Promise<{ id: string; attributes: Record<string, unknown> }>;
-  update(type: string, id: string, attributes: Record<string, unknown>): Promise<{ id: string; attributes: Record<string, unknown> }>;
-  delete(type: string, id: string): Promise<void>;
+}
+
+// Minimal shape of OSD's browser HTTP client (core.http).
+interface HttpClient {
+  fetch<T>(path: string, options?: { method?: string; body?: string }): Promise<T>;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const TEMPLATES_API = '/api/custom-reports/templates';
+
 export class OsdSavedObjectsAdapter {
-  constructor(private readonly client: SavedObjectsClient) {}
+  // Two clients on purpose. `http` for templates, because the plugin's own
+  // routes validate every write and the type is hidden, so `client` could not
+  // reach it anyway. `client` for other plugins' saved objects
+  // (visualization, lens, map, search, index-pattern), which are read-only
+  // here and ordinary visible types.
+  constructor(
+    private readonly client: SavedObjectsClient,
+    private readonly http: HttpClient
+  ) {}
 
   async getTemplates(): Promise<ReportTemplate[]> {
-    const res = await this.client.find({ type: SAVED_OBJECT_TYPE, perPage: 100 });
-    return res.savedObjects.map((so) => ({ id: so.id, ...(so.attributes as Omit<ReportTemplate, 'id'>) }));
+    const res = await this.http.fetch<{ templates: ReportTemplate[] }>(TEMPLATES_API);
+    return res.templates;
   }
 
   async saveTemplate(template: Omit<ReportTemplate, 'id'>): Promise<ReportTemplate> {
     const { id: _id, ...attrs } = template as ReportTemplate;
-    const so = await this.client.create(SAVED_OBJECT_TYPE, attrs as Record<string, unknown>);
-    return { id: so.id, ...(so.attributes as Omit<ReportTemplate, 'id'>) };
+    return this.http.fetch<ReportTemplate>(TEMPLATES_API, {
+      method: 'POST',
+      body: JSON.stringify(attrs),
+    });
   }
 
   async updateTemplate(id: string, attrs: Omit<ReportTemplate, 'id'>): Promise<ReportTemplate> {
-    const so = await this.client.update(SAVED_OBJECT_TYPE, id, attrs as Record<string, unknown>);
-    return { id: so.id, ...(so.attributes as Omit<ReportTemplate, 'id'>) };
+    return this.http.fetch<ReportTemplate>(`${TEMPLATES_API}/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(attrs),
+    });
   }
 
   async deleteTemplate(id: string): Promise<void> {
-    await this.client.delete(SAVED_OBJECT_TYPE, id);
+    await this.http.fetch(`${TEMPLATES_API}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
   // Best-effort field discovery for a visualization's builder-time filter picker.
   // Classic aggregation-based visualizations reference an index-pattern saved

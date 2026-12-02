@@ -1,7 +1,7 @@
 import { CoreSetup, CoreStart, Plugin } from '../../../src/core/public';
 import { OsdPlatformAdapter } from '../adapters/plugin';
 
-export class SmartReportsPlugin implements Plugin {
+export class CustomReportsPlugin implements Plugin {
   setup(core: CoreSetup) {
     core.application.register({
       id: 'customReports',

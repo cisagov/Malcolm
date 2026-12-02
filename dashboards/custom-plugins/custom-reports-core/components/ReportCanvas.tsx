@@ -178,6 +178,9 @@ export const ReportCanvas = React.forwardRef<HTMLDivElement, Props>(
                     <button
                       onClick={() => onSectionClick(i)}
                       className="custom-reports__jump-to-builder"
+                      // Keeps it out of the PDF: it appeared in exports despite
+                      // the opacity:0 hover CSS above. See ExportButton.
+                      data-sr-no-export="true"
                       style={{
                         position: 'absolute',
                         top: 6,

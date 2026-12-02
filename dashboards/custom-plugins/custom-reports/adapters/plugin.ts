@@ -1,4 +1,4 @@
-import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, SectionFilter, TimeRange } from '../reports-core';
+import type { IPlatformAdapter, ReportTemplate, DataViewLike, VizSearchResult, TermFilter, TimeRange } from '../reports-core';
 import { OsdSavedObjectsAdapter } from './saved_objects';
 
 export class OsdPlatformAdapter implements IPlatformAdapter {
@@ -6,10 +6,15 @@ export class OsdPlatformAdapter implements IPlatformAdapter {
   private readonly embeddableStart: any;
 
   constructor(
-    core: { savedObjects: { client: ConstructorParameters<typeof OsdSavedObjectsAdapter>[0] } },
+    core: {
+      savedObjects: { client: ConstructorParameters<typeof OsdSavedObjectsAdapter>[0] };
+      // Report templates are written through this plugin's own HTTP routes so
+      // the server validates them; see OsdSavedObjectsAdapter's constructor.
+      http: ConstructorParameters<typeof OsdSavedObjectsAdapter>[1];
+    },
     embeddableStart: any
   ) {
-    this.savedObjects = new OsdSavedObjectsAdapter(core.savedObjects.client);
+    this.savedObjects = new OsdSavedObjectsAdapter(core.savedObjects.client, core.http);
     this.embeddableStart = embeddableStart;
   }
 

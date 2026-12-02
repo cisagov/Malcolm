@@ -1,8 +1,5 @@
-import { SmartReportsPlugin } from './plugin';
-import { BUILD_VERSION } from './build-version';
-
-export const buildVersion = BUILD_VERSION;
+import { CustomReportsPlugin } from './plugin';
 
 export function plugin() {
-  return new SmartReportsPlugin();
+  return new CustomReportsPlugin();
 }

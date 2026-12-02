@@ -15,7 +15,6 @@ interface Props {
 
 export const VizPicker: React.FC<Props> = ({ adapter, savedObjectId, savedObjectTitle, onChange }) => {
   const [options, setOptions] = useState<Option[]>([]);
-  const [searchValue, setSearchValue] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -46,7 +45,6 @@ export const VizPicker: React.FC<Props> = ({ adapter, savedObjectId, savedObject
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSearchChange = (value: string) => {
-    setSearchValue(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => doSearch(value), 300);
   };
