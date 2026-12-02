@@ -141,7 +141,6 @@ drwxrwxr-x 10 romeogdetlevjr romeogdetlevjr     156 Oct 29 14:15 installer
 -rw-rw-r--  1 romeogdetlevjr romeogdetlevjr 4,281,839,616 Oct 29 14:24 malcolm_20251029_140727_d22a504f_images.tar.xz
 -rw-rw-r--  1 romeogdetlevjr romeogdetlevjr  75,769 Oct 29 14:15 malcolm_common.py
 -rw-rw-r--  1 romeogdetlevjr romeogdetlevjr   5,685 Oct 29 14:15 malcolm_constants.py
--rw-rw-r--  1 romeogdetlevjr romeogdetlevjr  50,329 Oct 29 14:15 malcolm_kubernetes.py
 -rw-rw-r--  1 romeogdetlevjr romeogdetlevjr  36,952 Oct 29 14:15 malcolm_utils.py
 ```
 
@@ -528,8 +527,6 @@ Examine the [latest Malcolm release]({{ site.github.repository_url }}/releases/l
     * Most changes to `docker-compose.yml` will have an analogue in the helm chart service templates. These might include changes to services' `env_file` sections, volume bind mounts, capabilities, etc.
 [`config/`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config)
     * Changes in the `*.env.example` files will need to be reflected in their corresponding `ConfigMap`/`configMapRef` sections.
-* [`kubernetes/`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes)
-    * Malcolm's non-helm [Kubernetes manifests](kubernetes.md) can be found here and will likely have some matching parts in Malcolm-Helm.
 
 ## 3. Test updates
 

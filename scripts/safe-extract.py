@@ -3,16 +3,22 @@
 # usage: safe-extract.py <archive> <destdir>
 import sys
 import os
+import contextlib
 import gzip
 import bz2
 import lzma
 import libarchive.extract
 import libarchive.read
-import magic
-import malcolm_utils
 import re
 import shutil
 import subprocess
+
+# python-magic is only needed to identify archives that don't have a compressed tarball
+# extension (see safe_extract), so it isn't required to extract those
+try:
+    import magic
+except ImportError:
+    magic = None
 
 try:
     from compression import zstd as _zstd
@@ -49,10 +55,73 @@ TAR_COMPRESSED_EXTS = re.compile(
 )
 
 
-class ArchiveBombError(Exception):
+class UnsafeArchiveError(Exception):
+    """Raised when an archive entry would extract outside dest or is otherwise unsafe
+    (absolute or empty paths, links pointing outside dest, device nodes, FIFOs, sockets)."""
+
+    pass
+
+
+class ArchiveBombError(UnsafeArchiveError):
     """Raised when an archive exceeds configured extraction limits."""
 
     pass
+
+
+@contextlib.contextmanager
+def _pushd(directory):
+    prev_dir = os.getcwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(prev_dir)
+
+
+def _is_within(path, root):
+    # both arguments must already be resolved with os.path.realpath
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def _validate_libarchive_entry(entry, pathname, real_dest):
+    """Check that a single archive entry extracts safely under real_dest.
+
+    This must be called immediately before the entry is extracted (not in a pre-pass over
+    the whole archive), so that symlinks created by earlier entries already exist on disk
+    and are followed by realpath(). Validating every entry up front resolves those paths
+    lexically and can be bypassed with chained relative symlinks.
+
+    libarchive's EXTRACT_SECURE_* flags keep entries from being written outside dest, but they
+    don't stop a symlink pointing outside dest from being created, and they don't stop device
+    nodes or FIFOs from being created when running as root. Those are checked here, along with
+    the path checks the flags already do, so safety doesn't hinge on libarchive's behavior alone.
+
+    Raises UnsafeArchiveError if the entry is unsafe."""
+    if (not pathname) or os.path.isabs(pathname) or pathname.startswith(('/', '\\')):
+        raise UnsafeArchiveError(f"entry has an absolute or empty path: {pathname!r}")
+
+    if entry.isblk or entry.ischr or entry.isfifo or entry.issock:
+        raise UnsafeArchiveError(f"entry is a device node, FIFO, or socket: {pathname!r}")
+
+    target = os.path.realpath(os.path.join(real_dest, pathname))
+    if not _is_within(target, real_dest):
+        raise UnsafeArchiveError(f"directory traversal detected: {pathname!r} resolves outside dest")
+
+    if entry.issym or entry.islnk:
+        linkpath = getattr(entry, 'linkpath', None) or getattr(entry, 'linkname', None) or ''
+        if (not linkpath) or os.path.isabs(linkpath) or linkpath.startswith(('/', '\\')):
+            raise UnsafeArchiveError(f"entry has an absolute or empty link target: {pathname!r} -> {linkpath!r}")
+        # symlink targets are relative to the directory containing the link,
+        # hardlink targets are relative to the archive root
+        link_base = os.path.dirname(pathname) if entry.issym else ''
+        link_target = os.path.realpath(os.path.join(real_dest, link_base, linkpath))
+        if not _is_within(link_target, real_dest):
+            raise UnsafeArchiveError(f"link target resolves outside dest: {pathname!r} -> {linkpath!r}")
+
+    return target
 
 
 def _strip_compression_ext(path):
@@ -87,20 +156,23 @@ def _extract_lzip(archive, dest):
     outname = _strip_compression_ext(archive)
     outpath = os.path.join(dest, outname)
     total_bytes = 0
-    proc = subprocess.Popen(['lzip', '-d', '-c', archive], stdout=subprocess.PIPE)
-    with open(outpath, 'wb') as dst:
-        while chunk := proc.stdout.read(65536):
-            total_bytes += len(chunk)
-            if total_bytes > ARCHIVE_EXTRACT_MAX_TOTAL_BYTES:
-                proc.kill()
-                raise ArchiveBombError(
-                    f"archive exceeds size limit ({ARCHIVE_EXTRACT_MAX_TOTAL_BYTES} bytes) "
-                    f"during decompression of {os.path.basename(archive)!r}"
-                )
-            dst.write(chunk)
-    proc.wait()
-    if proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, 'lzip')
+    with subprocess.Popen(['lzip', '-d', '-c', archive], stdout=subprocess.PIPE) as proc:
+        try:
+            with open(outpath, 'wb') as dst:
+                while chunk := proc.stdout.read(65536):
+                    total_bytes += len(chunk)
+                    if total_bytes > ARCHIVE_EXTRACT_MAX_TOTAL_BYTES:
+                        raise ArchiveBombError(
+                            f"archive exceeds size limit ({ARCHIVE_EXTRACT_MAX_TOTAL_BYTES} bytes) "
+                            f"during decompression of {os.path.basename(archive)!r}"
+                        )
+                    dst.write(chunk)
+            if proc.wait() != 0:
+                raise subprocess.CalledProcessError(proc.returncode, 'lzip')
+        except BaseException:
+            # kill() is a no-op if the child has already exited and been reaped
+            proc.kill()
+            raise
 
 
 def _extract_libarchive(archive, dest):
@@ -109,43 +181,41 @@ def _extract_libarchive(archive, dest):
     formats (e.g. RAR) mark in a way that confuses extract_file.
     Enforces limits on entry count, nesting depth, and total
     uncompressed bytes to prevent archive bomb DoS.
-    Validates directory entry paths to prevent traversal outside dest."""
+    Validates each entry (see _validate_libarchive_entry) right before
+    extracting it."""
     count = 0
     total_bytes = 0
     real_source = os.path.realpath(archive)
     real_dest = os.path.realpath(dest)
 
-    with malcolm_utils.pushd(dest):
+    with _pushd(dest):
         with libarchive.read.file_reader(real_source) as a:
             for entry in a:
+                pathname = entry.pathname or ''
                 count += 1
                 total_bytes += getattr(entry, 'size', 0) or 0
-                depth = entry.pathname.rstrip('/').count('/')
+                depth = pathname.rstrip('/').count('/')
 
                 if count > ARCHIVE_EXTRACT_MAX_ENTRIES:
                     raise ArchiveBombError(
                         f"archive exceeds entry limit ({ARCHIVE_EXTRACT_MAX_ENTRIES}): "
-                        f"stopped at entry {count} ({entry.pathname!r})"
+                        f"stopped at entry {count} ({pathname!r})"
                     )
                 if depth > ARCHIVE_EXTRACT_MAX_DEPTH:
                     raise ArchiveBombError(
-                        f"archive exceeds depth limit ({ARCHIVE_EXTRACT_MAX_DEPTH}): {entry.pathname!r} is {depth} levels deep"
+                        f"archive exceeds depth limit ({ARCHIVE_EXTRACT_MAX_DEPTH}): {pathname!r} is {depth} levels deep"
                     )
                 if total_bytes > ARCHIVE_EXTRACT_MAX_TOTAL_BYTES:
                     raise ArchiveBombError(
                         f"archive exceeds size limit ({ARCHIVE_EXTRACT_MAX_TOTAL_BYTES} bytes): "
-                        f"stopped at entry {count} ({entry.pathname!r})"
+                        f"stopped at entry {count} ({pathname!r})"
                     )
 
+                target = _validate_libarchive_entry(entry, pathname, real_dest)
+
                 if entry.isdir:
-                    # Validate resolved path stays within dest before creating;
-                    # os.makedirs with a raw entry.pathname has no traversal
-                    # protection unlike file entries handled via ARCHIVE_EXTRACT_FLAGS.
-                    target = os.path.realpath(os.path.join(real_dest, entry.pathname))
-                    if target != real_dest and not target.startswith(real_dest + os.sep):
-                        raise ArchiveBombError(
-                            f"directory traversal detected: {entry.pathname!r} resolves outside dest"
-                        )
+                    # create from the validated resolved path; os.makedirs with a raw
+                    # entry.pathname wouldn't get the protection ARCHIVE_EXTRACT_FLAGS gives
                     os.makedirs(target, exist_ok=True)
                     continue
 
@@ -155,15 +225,21 @@ def _extract_libarchive(archive, dest):
 def safe_extract(archive, dest):
     os.makedirs(dest, exist_ok=False)
     try:
-        file_mime_type = magic.from_file(archive, mime=True)
         if TAR_COMPRESSED_EXTS.search(archive):
             _extract_libarchive(archive, dest)
-        elif file_mime_type in ARCHIVE_RAW_STREAM_MIMES:
-            _extract_raw_stream(archive, dest, file_mime_type)
-        elif file_mime_type == 'application/x-lzip':
-            _extract_lzip(archive, dest)
         else:
-            _extract_libarchive(archive, dest)
+            if magic is None:
+                raise RuntimeError(
+                    f"python-magic is required to identify {os.path.basename(archive)!r} "
+                    "(only compressed tarballs with a recognized extension can be extracted without it)"
+                )
+            file_mime_type = magic.from_file(archive, mime=True)
+            if file_mime_type in ARCHIVE_RAW_STREAM_MIMES:
+                _extract_raw_stream(archive, dest, file_mime_type)
+            elif file_mime_type == 'application/x-lzip':
+                _extract_lzip(archive, dest)
+            else:
+                _extract_libarchive(archive, dest)
     except Exception:
         # This call created dest, so remove incomplete output on any extraction
         # failure before a caller can mistake partial logs for a valid archive.
@@ -171,8 +247,9 @@ def safe_extract(archive, dest):
         raise
 
 
-if len(sys.argv) != 3:
-    print(f"Usage: {sys.argv[0]} <archive> <destdir>", file=sys.stderr)
-    sys.exit(1)
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        print(f"Usage: {sys.argv[0]} <archive> <destdir>", file=sys.stderr)
+        sys.exit(1)
 
-safe_extract(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2]))
+    safe_extract(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2]))

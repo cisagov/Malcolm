@@ -98,11 +98,8 @@ DEFAULT_RESTART_POLICY = "unless-stopped"
 # Default syslog listen port used by dependencies and validations
 SYSLOG_DEFAULT_PORT = 514
 
-# Default resource settings specific for Docker vs. Kubernetes (where we can't auto-detect)
+# Default Logstash workers when the host's CPU count can't be determined
 LOGSTASH_WORKERS_DOCKER_COMPOSE = 2
-LOGSTASH_WORKERS_KUBERNETES = 4
-OPENSEARCH_MEMORY_KUBERNETES = "31g"
-LOGSTASH_MEMORY_KUBERNETES = "3g"
 
 MAIN_MENU_KEYS = [
     KEY_CONFIG_ITEM_RUNTIME_BIN,
@@ -125,11 +122,4 @@ MAIN_MENU_KEYS = [
     KEY_CONFIG_ITEM_OPEN_PORTS,
     KEY_CONFIG_ITEM_PCAP_NODE_NAME,
     KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
-]
-
-# Choice lists for config items
-# Keep UI-friendly strings centralized to ensure consistent display across UIs
-ORCHESTRATION_MODE_CHOICES = [
-    ("DOCKER_COMPOSE", "Docker Compose"),
-    ("KUBERNETES", "Kubernetes"),
 ]

@@ -274,7 +274,6 @@ Enter item number or action: 1
 Container Runtime (current: docker)
 1: docker
 2: podman
-3: kubernetes
 Enter choice number (docker): 2
 ```
 
