@@ -34,35 +34,22 @@ export class CustomReportsServerPlugin {
   setup(core: OsdCoreSetup, _plugins?: unknown) {
     core.savedObjects.registerType({
       name: SAVED_OBJECT_TYPE,
-      // hidden: true is a security boundary, not a cosmetic choice.
+      // A security boundary, not cosmetic: OSD's generic /api/saved_objects/*
+      // routes use a client whose allowedTypes covers visible types only, so
+      // hiding the type is what makes the validation in routes/templates.ts
+      // unbypassable. Without it anyone with a session cookie can POST a
+      // template the validator never saw. Only a client built with
+      // includedHiddenTypes reaches it — see the route context below.
       //
-      // OSD builds the client behind its generic /api/saved_objects/* routes
-      // with allowedTypes = visible types only, and SavedObjectsRepository
-      // checks _allowedTypes on every create/update/get/find. So a hidden type
-      // is unreachable there, and only a client explicitly constructed with
-      // includedHiddenTypes can touch it — which is what the route context
-      // below provides.
-      //
-      // That is what makes the validation in routes/templates.ts
-      // unbypassable. Without it, anyone with a session cookie could POST
-      // straight to /api/saved_objects/smart_report_template and store a
-      // template the validator never saw — including an <img src> the
-      // inline-data-URL allow-list exists to reject.
-      //
-      // Cost of this choice: hidden types do not appear in Saved Objects
-      // management. `management.importableAndExportable` was already unset
-      // (it defaults to false), so these templates were never in OSD's
-      // export/import UI anyway; this plugin's own API is the documented way
-      // to move them between clusters.
+      // Costs nothing that worked: hidden types are absent from Saved Objects
+      // management, but management.importableAndExportable was already unset,
+      // so these were never in the export/import UI either.
       hidden: true,
       namespaceType: 'single',
       mappings: {
-        // dynamic: false — `sections` and `style` are opaque user-authored
-        // JSON and must not be indexed field-by-field. A template can carry
-        // hundreds of sections with arbitrary style keys; indexing them would
-        // map an unbounded number of fields into .kibana and risk a mapping
-        // explosion. Validating that content is routes/templates.ts's job,
-        // not the mapping's.
+        // sections and style are opaque user-authored JSON. A template can
+        // carry hundreds of sections with arbitrary style keys, so indexing
+        // them field-by-field risks a mapping explosion in .kibana.
         dynamic: false,
         properties: {
           title: { type: 'text' },
@@ -72,18 +59,14 @@ export class CustomReportsServerPlugin {
       },
     });
 
-    // A saved-objects client, scoped to the calling user, that can see the
-    // hidden type. Registered under this plugin's own context name because
-    // core's `core` context is registered with a private Symbol and cannot be
-    // overridden by a plugin.
+    // Scoped to the calling user, but able to see the hidden type. Registered
+    // under the plugin's own context name because core's `core` context uses a
+    // private Symbol and cannot be overridden. getScopedClient is on the start
+    // contract, hence getStartServices() inside the per-request provider.
     //
-    // getScopedClient lives on the *start* contract, so it is reached through
-    // core.getStartServices() rather than the setup contract directly. The
-    // provider runs per request, by which time start has resolved.
-    //
-    // This grants no extra privilege: the client derives from the incoming
-    // request, so the caller's own permissions still apply. It widens only
-    // which saved-object *types* are addressable, not who may address them.
+    // Grants no extra privilege — the client derives from the request, so the
+    // caller's permissions still apply. It widens which types are addressable,
+    // not who may address them.
     core.http.registerRouteHandlerContext('customReports', async (_context: any, request: any) => {
       const [coreStart] = await core.getStartServices();
       return {

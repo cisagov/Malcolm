@@ -1,21 +1,14 @@
 import { schema } from '@osd/config-schema';
 
-// Server-side PDF export is not implemented yet; the client renders its own PDF
-// via html2canvas + jsPDF. This route exists as the Phase 2 seam.
+// Not implemented: the client renders its own PDF (html2canvas + jsPDF). This
+// is the seam for doing it server-side.
 //
-// The body schema is declared now, and deliberately, even though the handler
-// ignores it. `validate: false` would accept arbitrary unvalidated input the
-// moment Phase 2 starts reading the body, and that is precisely the shape of a
-// server-side request forgery: a headless renderer handed an attacker-supplied
-// URL will happily fetch cloud instance metadata or an internal service.
-//
-// So Phase 2 inherits a closed door rather than an open one:
-//   - `templateId` must be a saved-object id, not a URL or markup. Resolve the
-//     template server-side from this id. Never accept a URL or an HTML/CSS blob
-//     to render; if that ever seems necessary, it needs its own threat review
-//     and an allow-list, not a looser schema.
-//   - unknowns are rejected (schema.object defaults to disallowing them), so a
-//     future `url` or `html` field cannot be smuggled past this.
+// The schema is declared even though the handler ignores the body, so whoever
+// implements this inherits a closed door: resolve the template server-side from
+// templateId, and never accept a URL or markup to render. A headless renderer
+// handed an attacker-supplied URL is an SSRF — it will fetch cloud instance
+// metadata or an internal service. schema.object rejects unknown keys, so a
+// `url` or `html` field cannot be added without touching this.
 const exportBodySchema = schema.object({
   templateId: schema.string({ minLength: 1, maxLength: 256 }),
 });

@@ -520,10 +520,7 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
   const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set());
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropInfo, setDropInfo] = useState<DropInfo | null>(null);
-  // Per-section image upload errors, keyed by section index, so a failure is
-  // reported next to the control that caused it. Replaces an alert(), which
-  // blocks the page, cannot be dismissed in place, and is easy to miss when
-  // the file picker closes at the same moment.
+  // Keyed by section index so an upload failure shows next to the input.
   const [imageErrors, setImageErrors] = useState<Record<number, string>>({});
   const prevViewModeRef = useRef(viewMode);
   const builderScrollRef = useRef<HTMLDivElement>(null);

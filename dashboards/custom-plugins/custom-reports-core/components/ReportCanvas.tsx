@@ -178,12 +178,8 @@ export const ReportCanvas = React.forwardRef<HTMLDivElement, Props>(
                     <button
                       onClick={() => onSectionClick(i)}
                       className="custom-reports__jump-to-builder"
-                      // Builder-only affordance: must not appear in the PDF.
-                      // Observed in the export despite the opacity:0 hover CSS
-                      // above, so that styling cannot be relied on to keep it
-                      // out of a capture. Marked instead for the explicit hide
-                      // pass in ExportButton — the same mechanism the pagebreak
-                      // markers use, and the one that is actually verified.
+                      // Keeps it out of the PDF: it appeared in exports despite
+                      // the opacity:0 hover CSS above. See ExportButton.
                       data-sr-no-export="true"
                       style={{
                         position: 'absolute',

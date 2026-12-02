@@ -1,23 +1,10 @@
-// Server-side build of this shared library: the DOM-free subtree only.
+// Server-side build of this library: the DOM-free subtree only, so a plugin's
+// server can share the browser's validator rather than reimplementing it.
 //
-// A plugin's server process runs plain CommonJS emitted by tsc, with no
-// bundler and no browser globals, so it can only consume the parts of this
-// library that have no runtime dependencies and no DOM. That is the template
-// validator and the type definitions — `template/schema.ts` imports nothing at
-// runtime (its one import is `import type`), and `types.ts` is pure types.
-//
-// Deliberately NOT tsconfig.build.json, which compiles the whole library
-// including the React components. Those need `react` and `@elastic/eui`, which
-// the plugin build does not install (the platform supplies them to the browser
-// bundle, and they are declared peerDependencies here) — so that build fails
-// with TS2307 in this context and would drag browser code server-side even if
-// it did not.
-//
-// The build compiles this, then copies the library into each plugin's
-// node_modules, so a plugin's server code can
-// `require('custom-reports-core/dist/template/schema')`. Keeping the server's
-// validator and the browser's the same module is the point: the two cannot
-// drift.
+// Separate from tsconfig.build.json because that one also compiles the React
+// components, which need the react and @elastic/eui peers the plugin build
+// does not install — it fails TS2307 here, and would pull browser code into
+// the server process if it did not.
 {
   "compilerOptions": {
     "target": "ES2019",

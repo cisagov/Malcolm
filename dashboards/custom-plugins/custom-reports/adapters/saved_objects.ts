@@ -24,18 +24,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const TEMPLATES_API = '/api/custom-reports/templates';
 
 export class OsdSavedObjectsAdapter {
-  // Two clients, deliberately:
-  //
-  // - `http` for report templates. They go through this plugin's own routes so
-  //   the server validates every write (see server/routes/templates.ts). The
-  //   template saved-object type is registered `hidden: true`, so the
-  //   saved-objects client below cannot read or write it even if asked — which
-  //   is the point: there is exactly one write path, and it validates.
-  //
-  // - `client` for *other* plugins' saved objects (visualization, lens, map,
-  //   search, index-pattern), which are read-only here and owned by OSD. Those
-  //   are ordinary visible types; proxying them through our own routes would
-  //   add a hop and re-implement OSD's own permission handling for no gain.
+  // Two clients on purpose. `http` for templates, because the plugin's own
+  // routes validate every write and the type is hidden, so `client` could not
+  // reach it anyway. `client` for other plugins' saved objects
+  // (visualization, lens, map, search, index-pattern), which are read-only
+  // here and ordinary visible types.
   constructor(
     private readonly client: SavedObjectsClient,
     private readonly http: HttpClient
