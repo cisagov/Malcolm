@@ -7,13 +7,15 @@ import argparse
 import ast
 import logging
 import os
+import re
+import shutil
 import sys
 import malcolm_utils
+import fetch_plugin_requirements
 from tempfile import TemporaryDirectory
 
-from packaging.utils import canonicalize_name
+from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import Version
-from distutils import dir_util
 
 ###################################################################################################
 script_name = os.path.basename(__file__)
@@ -30,18 +32,28 @@ PIP_BASE_ARGS = [
 
 
 ###################################################################################################
-def pip_offline_args():
-    # Plugins are built and installed without build isolation so pip uses the setuptools/wheel
-    #   already in NetBox's venv instead of downloading a build backend from an index. Plugins
-    #   that use another build backend (hatchling, poetry-core, etc.) need that backend provided
-    #   under the "requirements" subdirectory.
-    # --no-index is added by default so startup never depends on reaching PyPI. If the user has
-    #   set any PIP_NO_INDEX, PIP_INDEX_URL or PIP_EXTRA_INDEX_URL environment variable, pip's own
-    #   handling of those is left alone.
-    args = ["--no-build-isolation"]
-    if not any(os.getenv(var) is not None for var in ("PIP_NO_INDEX", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL")):
-        args.append("--no-index")
-    return args
+# Every install is a local directory or wheel with --no-deps, and builds use the setuptools/wheel
+#   already in NetBox's venv (--no-build-isolation), so pip has nothing to fetch from an index.
+#   --no-index makes that explicit and overrides any PIP_INDEX_URL/PIP_NO_INDEX in the
+#   environment. Packages that use another build backend (hatchling, poetry-core, etc.) need that
+#   backend provided in the "requirements" subdirectory, preferably as a wheel.
+PIP_INSTALL_OFFLINE_ARGS = [
+    "--no-build-isolation",
+    "--no-index",
+]
+
+
+###################################################################################################
+# Lines that say nothing about why a command failed: what NetBox prints on every manage.py run
+#   (config loading, settings warnings) and the ~~~^^^ markers Python puts under traceback lines.
+NETBOX_OUTPUT_NOISE = re.compile(r"^(loaded config '|\S+\.py:\d+: \w*Warning:|warnings\.warn\(|[~^]+$)")
+
+
+def output_tail(results, count=5):
+    # The last few meaningful lines of a subprocess's output, which is where Python and pip put the
+    #   actual error, joined into one line so a failure doesn't log a huge list of startup noise.
+    lines = [line.strip() for line in (results or []) if line.strip()]
+    return ' / '.join([line for line in lines if not NETBOX_OUTPUT_NOISE.match(line)][-count:])
 
 
 ###################################################################################################
@@ -110,7 +122,7 @@ def install_package_dir_if_needed(
         "install",
         "--upgrade",
         "--no-deps",
-        *pip_offline_args(),
+        *PIP_INSTALL_OFFLINE_ARGS,
         "--progress-bar",
         "off",
     ]
@@ -120,7 +132,7 @@ def install_package_dir_if_needed(
     # The custom plugins directory is mounted read-only and some build backends write into the
     #   source tree (e.g., *.egg-info), so both the dry run and the install work from a copy.
     with TemporaryDirectory() as tmpPackageDir:
-        dir_util.copy_tree(packageDir, tmpPackageDir, preserve_symlinks=True)
+        shutil.copytree(packageDir, tmpPackageDir, symlinks=True, dirs_exist_ok=True)
 
         # First do a "dry run" install to determine what would happen. The report from this will
         #   help us determine if the package actually needs installed or not, as pip always treats
@@ -183,7 +195,7 @@ def install_package_dir_if_needed(
                 err, results = malcolm_utils.run_process(cmd, logger=logging)
                 installResult = err == 0
                 if not installResult:
-                    logging.warning(f"install of {packageDir} failed with err={err}: {results}")
+                    logging.warning(f"install of {packageDir} failed with err={err}: {output_tail(results)}")
         else:
             logging.debug(f"{packageDir} is already up to date, skipping install")
 
@@ -237,7 +249,12 @@ def parse_args():
             parser.print_help()
         sys.exit(e.code)
 
-    args.verbose = malcolm_utils.set_logging(os.getenv("LOGLEVEL", ""), args.verbose, set_traceback_limit=True)
+    # This runs once at container startup and its output is how users find out what happened to their
+    #   plugins, so log at INFO unless LOGLEVEL says otherwise (with neither LOGLEVEL nor VERBOSITY set,
+    #   set_logging would only show CRITICAL messages, hiding install failures and pip check warnings).
+    args.verbose = malcolm_utils.set_logging(
+        os.getenv("LOGLEVEL", "") or "INFO", args.verbose, set_traceback_limit=True
+    )
 
     logging.debug(os.path.join(script_path, script_name))
     logging.debug(f"Arguments: {sys.argv[1:]}")
@@ -246,64 +263,88 @@ def parse_args():
     return args
 
 
-def write_local_settings(args):
-    success = False
+def install_wheels_if_needed(
+    wheelDir,
+    venvPy,
+    preinstalledPackagesDict={},
+):
+    # Pre-built wheels need no build step, so build backends and install order don't matter for
+    #   them, and they can all be installed in a single pip call.
+    installResult = False
+    targetDir = os.getenv('NETBOX_CUSTOM_VENV_PACKAGES_PATH', '')
 
-    # set a variable in local_settings.py for netbox-healthcheck-plugin
-    #   see https://github.com/netbox-community/netbox-healthcheck-plugin/issues/12#issuecomment-2451665212
-    netboxSettingsPyDir = os.path.join(args.netboxDir, os.path.join('netbox', 'netbox'))
-    if os.path.isdir(netboxSettingsPyDir):
+    wheelsNeeded = []
+    for wheelFile in sorted(f.path for f in os.scandir(wheelDir) if f.is_file() and f.name.endswith('.whl')):
         try:
-            localSettingsPyContents = "import os\n\nREDIS_URL = f\"redis://{os.environ.get('REDIS_USERNAME', '')}:{os.environ.get('REDIS_PASSWORD', '')}@{os.environ.get('REDIS_HOST', 'redis')}:{os.environ.get('REDIS_PORT', '6379')}/{os.environ.get('REDIS_NETBOX_DATABASE', os.environ.get('REDIS_DATABASE', '0'))}\"\n"
-            with open(f"{netboxSettingsPyDir}/local_settings.py", 'w') as f:
-                f.write(localSettingsPyContents)
-            success = True
-            logging.debug(f"wrote local_settings.py to {netboxSettingsPyDir}")
-        except Exception as e:
-            logging.error(f"{type(e).__name__} writing local_settings.py: {e}")
-    else:
-        logging.warning(f"{netboxSettingsPyDir} does not exist, skipping local_settings.py")
+            name, version, _, _ = parse_wheel_filename(os.path.basename(wheelFile))
+        except InvalidWheelFilename as e:
+            logging.warning(f"skipping {wheelFile}: {e}")
+            continue
+        installed = preinstalledPackagesDict.get(name)
+        if installed and (Version(installed['version']) >= version):
+            logging.debug(f"{os.path.basename(wheelFile)} is already installed ({installed['version']}), skipping")
+        else:
+            wheelsNeeded.append(wheelFile)
 
-    return success
+    if wheelsNeeded:
+        logging.info(f"installing/upgrading wheel(s): {[os.path.basename(x) for x in wheelsNeeded]}")
+        cmd = [
+            venvPy,
+            "-m",
+            "pip",
+            *PIP_BASE_ARGS,
+            "install",
+            "--upgrade",
+            "--no-deps",
+            *PIP_INSTALL_OFFLINE_ARGS,
+            "--progress-bar",
+            "off",
+        ]
+        if os.path.isdir(targetDir):
+            cmd.extend(['--target', targetDir])
+        cmd.extend(wheelsNeeded)
+        logging.debug(f"wheel install command: {cmd}")
+        err, results = malcolm_utils.run_process(cmd, logger=logging)
+        installResult = err == 0
+        if not installResult:
+            logging.warning(f"install of wheel(s) from {wheelDir} failed with err={err}: {output_tail(results)}")
+
+    return installResult
 
 
 def install_requirements(args, netboxVenvPy, packagesInstalled):
-    if os.path.isdir(os.path.join(args.customPluginsDir, 'requirements')):
-        requirementsSubDirs = [
-            malcolm_utils.remove_suffix(f.path, '/')
-            for f in os.scandir(os.path.join(args.customPluginsDir, 'requirements'))
-            if f.is_dir()
-        ]
-        logging.debug(f"found {len(requirementsSubDirs)} requirements subdirectory(ies): {requirementsSubDirs}")
-        for packageDir in requirementsSubDirs:
-            packageInstalled = install_package_dir_if_needed(packageDir, netboxVenvPy, packagesInstalled)
-            logging.info(f"{os.path.basename(packageDir)} (dependency): {'' if packageInstalled else 'not ' }installed")
-    else:
+    installedAny = False
+    requirementsDir = os.path.join(args.customPluginsDir, 'requirements')
+    if not os.path.isdir(requirementsDir):
         logging.debug(f"no requirements subdirectory found under {args.customPluginsDir}")
+        return installedAny
+
+    # *.whl files directly under "requirements" are handled first, then each subdirectory is
+    #   built and installed as a package source tree.
+    if install_wheels_if_needed(requirementsDir, netboxVenvPy, packagesInstalled):
+        installedAny = True
+
+    requirementsSubDirs = sorted(
+        malcolm_utils.remove_suffix(f.path, '/') for f in os.scandir(requirementsDir) if f.is_dir()
+    )
+    logging.debug(f"found {len(requirementsSubDirs)} requirements subdirectory(ies): {requirementsSubDirs}")
+    for packageDir in requirementsSubDirs:
+        packageInstalled = install_package_dir_if_needed(packageDir, netboxVenvPy, packagesInstalled)
+        if packageInstalled:
+            installedAny = True
+        logging.info(f"{os.path.basename(packageDir)} (dependency): {'' if packageInstalled else 'not ' }installed")
+
+    return installedAny
 
 
 def perform_migrations(netboxVenvPy, manageScript, pluginNames):
     success = True
 
+    # Only apply migrations. Plugins ship their own migrations, and running makemigrations here would
+    #   generate new ones inside an installed package whenever its models and migrations disagree
+    #   (e.g., with a different NetBox or Django version), conflicting with the plugin's next release.
     logging.info(f"performing migrations for plugin(s): {pluginNames}")
     with malcolm_utils.pushd(os.path.dirname(manageScript)):
-        for plugin in pluginNames:
-            cmd = [
-                netboxVenvPy,
-                os.path.basename(manageScript),
-                "makemigrations",
-                plugin,
-                "--no-input",
-                "--no-color",
-            ]
-            logging.debug(f"makemigrations command for {plugin}: {cmd}")
-            err, results = malcolm_utils.run_process(cmd, logger=logging)
-            if err != 0:
-                logging.warning(f'{err} making migrations for {plugin}: {results}')
-                success = False
-            else:
-                logging.debug(f"makemigrations succeeded for {plugin}")
-
         cmd = [
             netboxVenvPy,
             os.path.basename(manageScript),
@@ -314,7 +355,7 @@ def perform_migrations(netboxVenvPy, manageScript, pluginNames):
         logging.debug(f"migrate command: {cmd}")
         err, results = malcolm_utils.run_process(cmd, logger=logging)
         if err != 0:
-            logging.warning(f'{err} migrating: {results}')
+            logging.warning(f'{err} migrating: {output_tail(results)}')
             success = False
         else:
             logging.debug("migrate succeeded")
@@ -514,15 +555,38 @@ def install_plugins(args):
     packagesInstalled = get_installed_packages(netboxVenvPy)
     logging.debug(f"{len(packagesInstalled)} package(s) currently installed in venv")
 
-    # if there is a "requirements" subdirectory, handle that first as it contains dependencies
-    install_requirements(args, netboxVenvPy, packagesInstalled)
+    # Optionally download whatever the plugins need that isn't available locally. This is off by
+    #   default so startup never depends on network access; any failure here just falls back to
+    #   what is in the "requirements" subdirectory.
+    fetchedInstalled = False
+    try:
+        fetchEnabled = malcolm_utils.str2bool(os.getenv('NETBOX_PLUGINS_FETCH_REQUIREMENTS', 'false'))
+    except ValueError:
+        logging.warning("NETBOX_PLUGINS_FETCH_REQUIREMENTS is not a boolean value, not fetching requirements")
+        fetchEnabled = False
+    if fetchEnabled:
+        with TemporaryDirectory() as fetchedWheelsDir:
+            try:
+                fetched = fetch_plugin_requirements.fetch_requirements(
+                    netboxVenvPy,
+                    args.customPluginsDir,
+                    fetchedWheelsDir,
+                    pip_args=["--retries", "2", "--timeout", "15"],
+                )
+                logging.info(f"fetched plugin requirement(s): {fetched}")
+            except Exception as e:
+                logging.warning(f"{type(e).__name__} fetching plugin requirements, continuing without them: {e}")
+            fetchedInstalled = install_wheels_if_needed(fetchedWheelsDir, netboxVenvPy, packagesInstalled)
+
+    # then the "requirements" subdirectory, before the plugins, as it contains dependencies
+    requirementsInstalled = install_requirements(args, netboxVenvPy, packagesInstalled) or fetchedInstalled
 
     # Install custom plugins separately from their static configuration discovery.
     installedOrUpdatedPlugins = _install_custom_plugin_dirs(args, netboxVenvPy, packagesInstalled)
     # for any packages that were newly installed (or updated, we'll be thorough) we need to make
     # sure the package name is in plugins.py.
     logging.info('Plugins installed or updated: %s', installedOrUpdatedPlugins)
-    if installedOrUpdatedPlugins:
+    if installedOrUpdatedPlugins or requirementsInstalled:
         # get updated list of installed packages
         logging.debug("refreshing installed package list after install/update")
         packagesInstalled = get_installed_packages(netboxVenvPy)
@@ -564,7 +628,7 @@ def collect_static(args):
         logging.debug(f"collectstatic command: {cmd}")
         err, results = malcolm_utils.run_process(cmd, logger=logging)
         if err != 0:
-            logging.warning(f'{err} collecting static files: {results}')
+            logging.warning(f'{err} collecting static files: {output_tail(results)}')
             success = False
         else:
             logging.debug("collectstatic succeeded")
@@ -576,7 +640,6 @@ def collect_static(args):
 # main
 def main():
     args = parse_args()
-    write_local_settings(args)
     install_plugins(args)
     collect_static(args)
 

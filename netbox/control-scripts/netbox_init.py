@@ -519,7 +519,7 @@ def restore_media_directory(args, database_file):
         try:
             malcolm_utils.RemoveEmptyFolders(media_path, removeRoot=False)
             with tarfile.open(media_file_name) as t:
-                t.extractall(media_path)
+                t.extractall(media_path, filter="data")
                 success = True
         except Exception as e:
             logging.error(f"{type(e).__name__} processing restoring {os.path.basename(media_file_name)}: {e}")

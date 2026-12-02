@@ -110,6 +110,7 @@ RUN --mount=type=bind,source=shared/bin/install-verified-binary.sh,target=/usr/l
     cp /tmp/netbox-config/* "${NETBOX_CONFIG_PATH}" && \
     chown -R ${PUSER}:root /etc/netbox && \
     chown -R root:root "${NETBOX_PATH}" && \
+    chown -R ${PUSER}:root "${NETBOX_PATH}/netbox/static" && \
     cd "$(dirname "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_PATH}")" && \
         curl -fsSL -o /tmp/devicetype-library-import.tar.gz "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_URL}" && \
         echo "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_SHA256}  /tmp/devicetype-library-import.tar.gz" | sha256sum -c - && \

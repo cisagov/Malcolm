@@ -23,12 +23,15 @@ Usually, Hedgehog Linux is configured to [communicate with a Malcolm aggregator]
         - Set **Capture Interface(s)** and **Capture Filter** (if needed) as usual.
     * **Save and Continue** to apply the settings.
 3. Run [`./scripts/auth_setup`](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) and select **all**.
-    * Select **No** for **Store username/password for OpenSearch/Elasticsearch instance**. The standalone option below writes placeholder credentials, which certain startup checks require for now.
+    * Select **No** for **Store username/password for OpenSearch/Elasticsearch instance**. The standalone option in the next step writes placeholder credentials, which certain startup checks require for now.
     * Select **Yes** for **Regenerate internal passwords for Valkey**.
     * Select **No** for **Store password hash secret for Arkime viewer cluster**.
     * Select **No** for **Receive client certificates from Malcolm**.
-    * Select **Yes** for **Prepare startup files for standalone Hedgehog**. This disables main Filebeat log forwarding (`FILEBEAT_MAIN_LOGS=false`), clears `OPENSEARCH_URL`, and creates placeholder OpenSearch credentials and client certificates where none exist. Existing credentials and certificates are not overwritten. Select **No** to leave these files and settings unchanged. The option is also available separately in the authentication menu.
-    * `./scripts/configure` can set `OPENSEARCH_URL` again when it saves. If `./scripts/configure` is run again later, run `./scripts/auth_setup` afterward and select **Prepare startup files for standalone Hedgehog**.
+4. Run `./scripts/auth_setup` again and select **Prepare startup files for standalone Hedgehog**. This option is not part of **all**.
+    * This disables main Filebeat log forwarding (`FILEBEAT_MAIN_LOGS=false`), clears `OPENSEARCH_URL`, and creates placeholder OpenSearch credentials and client certificates where none exist. Existing credentials and certificates are not overwritten.
+    * To do this from a script, pass `--auth-standalone-hedgehog` to `./scripts/auth_setup --auth-noninteractive`.
+    * `./scripts/configure` can set `OPENSEARCH_URL` again when it saves. If `./scripts/configure` is run again later, repeat this step afterward.
+    * Nothing sets `FILEBEAT_MAIN_LOGS` back automatically. To switch the sensor to forwarding logs to Malcolm later, set `FILEBEAT_MAIN_LOGS` to `true` (or remove it completely) in `filebeat.env` and complete the usual [Hedgehog configuration for communicating with Malcolm](malcolm-hedgehog-e2e-iso-install.md#HedgehogCommConfig).
 
 Hedgehog can now be [started](running.md#Starting), [stopped or restarted](running.md#StopAndRestart) in the usual ways. Artifacts (Zeek logs, Suricata logs, PCAP files, etc.) will be stored as [configured under the **Default Storage Location Settings**](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfigItems) for manual retrieval and analysis later.
 
