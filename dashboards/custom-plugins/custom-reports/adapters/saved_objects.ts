@@ -93,9 +93,10 @@ export class OsdSavedObjectsAdapter {
     return [];
   }
 
-  //TODO: needs tested. Get existing filters. This will not affect filters that are embedded in vega json.
-  //TODO: only handles simple phrase (term) filters. More investigation for range/date_range filters.
- async getExistingFiltersForVisualization(savedObjectId: string): Promise<{
+  // Known limits, neither tested: only phrase (term) filters are recognised,
+  // not range or date_range, and filters embedded in a Vega spec's own JSON are
+  // invisible here.
+  async getExistingFiltersForVisualization(savedObjectId: string): Promise<{
     filters: Array<{ field: string; value: string }>;
     query?: string;
     isVega?: boolean;

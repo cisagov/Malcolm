@@ -134,8 +134,8 @@ services:
       context: .
       # Vanilla Malcolm. Pass --custom-plugins to scripts/build.sh (or set
       # MALCOLM_CUSTOM_PLUGINS=true) to additionally compile the custom
-      # OpenSearch Dashboards plugins under dashboards/plugins and layer them
-      # onto this image, via Dockerfiles/dashboards-plugins.Dockerfile.
+      # OpenSearch Dashboards plugins under dashboards/custom-plugins and layer
+      # them onto this image, via Dockerfiles/dashboards-plugins.Dockerfile.
       dockerfile: Dockerfiles/dashboards.Dockerfile
     image: ghcr.io/idaholab/malcolm/dashboards:26.10.0
     profiles: ["malcolm"]

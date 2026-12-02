@@ -5,14 +5,11 @@ function parseWidth(v: unknown): SectionWidth | undefined {
   return VALID_WIDTHS.includes(v as SectionWidth) ? (v as SectionWidth) : undefined;
 }
 
-// An image section's src goes straight into <img src={...}>, so restrict it to
-// the self-contained inline data URL that ImageSection is documented to hold.
-// Without this, a stored template could point at an attacker-controlled URL,
-// which loads on every view and leaks each viewer's IP and the fact they opened
-// that report — and the same unchecked string becomes executable if it is ever
-// reused in an href or a CSS url(). An allow-list of image subtypes is used
-// rather than a deny-list so that data:text/html and data:image/svg+xml (which
-// can carry script) are both excluded by construction.
+// src goes straight into <img src={...}>, so only self-contained inline data
+// URLs are allowed — an external one would load on every view, leaking each
+// viewer's IP. Subtypes are an allow-list, not a deny-list, so data:text/html
+// and data:image/svg+xml (both able to carry script) are excluded by
+// construction.
 const INLINE_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[A-Za-z0-9+/]+=*$/i;
 
@@ -53,8 +50,6 @@ function parseSectionFilters(sec: Record<string, unknown>): SectionFilter[] | un
   return filters.length > 0 ? filters : undefined;
 }
 
-
-// individual vis filter
 function parseSectionStyle(sec: Record<string, unknown>): SectionStyle | undefined {
   const raw = sec.style;
   if (!raw || typeof raw !== 'object') return undefined;
@@ -70,7 +65,8 @@ function parseSectionStyle(sec: Record<string, unknown>): SectionStyle | undefin
   if (s.fontStyle === 'italic') style.fontStyle = 'italic';
   return Object.keys(style).length > 0 ? style : undefined;
 }
-// global filter
+
+// Report-level filter controls, as opposed to a section's own overrides.
 function parseFilterField(raw: unknown, i: number): FilterField {
   if (typeof raw !== 'object' || raw === null) throw new Error(`filterFields[${i}] must be an object`);
   const f = raw as Record<string, unknown>;

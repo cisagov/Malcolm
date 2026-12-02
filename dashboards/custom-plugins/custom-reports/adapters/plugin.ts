@@ -87,9 +87,10 @@ export class OsdPlatformAdapter implements IPlatformAdapter {
       const factory = this.embeddableStart?.getEmbeddableFactory(type);
       if (!factory) continue;
 
-      //diableTriggers - temporary workaround to ensure embeddable visualizations do not allow the user to select filters from there.
-      //currently, they are thrown into global filters that affect some other visualizations.
-      //TODO: Find a way to allow this but only add the filters to our individual filter area.
+      // disableTriggers: clicking a value inside an embedded visualization adds
+      // a *global* filter, which then affects the report's other sections.
+      // Until those can be routed into the section's own filter list, selection
+      // is turned off entirely.
       const embeddable = await factory.createFromSavedObject(savedObjectId, {
         id: savedObjectId,
         timeRange,

@@ -70,7 +70,7 @@ export const ExportButton: React.FC<Props> = ({ templateTitle, getContainer }) =
         .filter((mm) => mm > 0 && mm < imgHeightMm)
         .sort((a, b) => a - b);
 
-      //pagebreak on export to prevent cutting off images.
+      // Section bounds, so a page break never lands mid-image.
       const sectionEls = Array.from(container.querySelectorAll<HTMLElement>('[data-sr-section-index]'));
       const sectionRangesMm = sectionEls.map((el) => {
         const rect = el.getBoundingClientRect();
@@ -81,7 +81,7 @@ export const ExportButton: React.FC<Props> = ({ templateTitle, getContainer }) =
         };
       });
 
-      //attempt to ensure we keep headings with images
+      // Heading positions, used below to avoid orphaning one at a page foot.
       const headingEls = Array.from(container.querySelectorAll('h1, h2, h3'));
       const headingTopsMm = headingEls
         .map((h) => {
@@ -127,14 +127,10 @@ export const ExportButton: React.FC<Props> = ({ templateTitle, getContainer }) =
       });
       const cuts = pageCuts.map((c) => c.position);
 
-      // IMPORTANT: each page must show only its own slice [cuts[i], cuts[i+1]),
-      // not a full pageHeight-tall window starting at cuts[i]. Repositioning
-      // one full-height image per page (the old approach) always reveals a
-      // full page's worth of content regardless of where the *next* cut is,
-      // which caused forced-break pages to silently overlap/duplicate content
-      // with the following page instead of ending early with blank space.
-      // Cropping a fresh canvas per page avoids that: a short slice is
-      // genuinely short, leaving real blank space below it on that page.
+      // Each page is cropped to its own slice [cuts[i], cuts[i+1]). Placing one
+      // full-height image per page instead always reveals a whole page of
+      // content regardless of the next cut, which made forced-break pages
+      // duplicate the content below them rather than ending early.
       const cutsPx = cuts.map((mm) => Math.round(mm * pxPerMm));
 
       for (let i = 0; i < cutsPx.length - 1; i++) {
