@@ -42,9 +42,11 @@ IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | s
 # stock build or be mistaken for one. Plugins are compiled from source against
 # the matching OSD version, which adds ~10-15 min to a cold dashboards build.
 #
-# Which plugins get built is currently fixed by the Dockerfile below.
-# Generalizing that to an arbitrary plugin list is deliberately not done here —
-# this flag only controls whether the plugin build runs at all.
+# Which plugins get built is not configured here and no plugin is named
+# anywhere: the Dockerfile builds every directory under
+# dashboards/custom-plugins that has an opensearch_dashboards.json, and each
+# directory brings its own package.json + package-lock.json for its runtime
+# dependencies. This flag only controls whether that plugin build runs at all.
 MALCOLM_CUSTOM_PLUGINS="${MALCOLM_CUSTOM_PLUGINS:-false}"
 CUSTOM_PLUGINS_DOCKERFILE="Dockerfiles/dashboards-plugins.Dockerfile"
 
