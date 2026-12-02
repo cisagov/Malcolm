@@ -33,7 +33,13 @@ export const ExportButton: React.FC<Props> = ({ templateTitle, getContainer }) =
     // layout doesn't reflow and every other measurement stays valid).
     const pagebreakMarkers = Array.from(container.querySelectorAll<HTMLElement>('[data-sr-pagebreak]'));
     const overlayEls = Array.from(container.querySelectorAll<HTMLElement>('[data-sr-page-overlay]'));
-    const elementsToHide = [...pagebreakMarkers, ...overlayEls];
+    // Editing affordances (the per-section "Edit" button) are marked
+    // data-sr-no-export rather than relying on their hover styling, which was
+    // observed not to keep them out of the capture: a control that is
+    // invisible on screen can still be painted into the PDF. Anything that
+    // exists only for the builder belongs in this selector.
+    const noExportEls = Array.from(container.querySelectorAll<HTMLElement>('[data-sr-no-export]'));
+    const elementsToHide = [...pagebreakMarkers, ...overlayEls, ...noExportEls];
     const containerTop = container.getBoundingClientRect().top;
     const breakOffsetsCssPx = pagebreakMarkers.map((m) => m.getBoundingClientRect().top - containerTop);
     const prevVisibility = elementsToHide.map((m) => m.style.visibility);
