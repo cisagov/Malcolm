@@ -1,4 +1,4 @@
-import { SmartReportsServerPlugin } from './plugin';
+import { CustomReportsServerPlugin } from './plugin';
 export function plugin() {
-  return new SmartReportsServerPlugin();
+  return new CustomReportsServerPlugin();
 }
