@@ -520,6 +520,11 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
   const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set());
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropInfo, setDropInfo] = useState<DropInfo | null>(null);
+  // Per-section image upload errors, keyed by section index, so a failure is
+  // reported next to the control that caused it. Replaces an alert(), which
+  // blocks the page, cannot be dismissed in place, and is easy to miss when
+  // the file picker closes at the same moment.
+  const [imageErrors, setImageErrors] = useState<Record<number, string>>({});
   const prevViewModeRef = useRef(viewMode);
   const builderScrollRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -1206,12 +1211,26 @@ export const TemplateBuilder = React.forwardRef<TemplateBuilderHandle, Props>(({
                                       onChange={(e) => {
                                         const file = e.target.files?.[0];
                                         if (!file) return;
+                                        setImageErrors((prev) => {
+                                          const { [sectionIdx]: _cleared, ...rest } = prev;
+                                          return rest;
+                                        });
                                         downscaleImage(file)
                                           .then((dataUrl) => updateSection(sectionIdx, { src: dataUrl }))
-                                          .catch((err) => alert(err.message)); // TODO: Wire appropriate error.
+                                          .catch((err) =>
+                                            setImageErrors((prev) => ({
+                                              ...prev,
+                                              [sectionIdx]: err?.message || 'Could not read image file',
+                                            }))
+                                          );
                                       }}
                                     />
                                   </EuiFormRow>
+                                  {imageErrors[sectionIdx] && (
+                                    <EuiText size="xs" color="danger" style={{ marginBottom: 8 }}>
+                                      <p>{imageErrors[sectionIdx]}</p>
+                                    </EuiText>
+                                  )}
                                   {section.src && (
                                     <img src={section.src} alt="" style={{ maxWidth: '100%', maxHeight: 160, display: 'block', marginBottom: 8, borderRadius: 4 }} />
                                   )}
