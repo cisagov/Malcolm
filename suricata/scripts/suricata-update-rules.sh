@@ -46,7 +46,18 @@ if type suricata-update >/dev/null 2>&1; then
   # Enable indexed rule sources requested through the environment. Source specs are
   # comma-separated; optional source parameters are separated from the source name
   # with '|', for example: et/pro|secret-code=example.
-  if [[ -n "${SURICATA_UPDATE_ENABLE_SOURCES:-}" ]]; then
+  #
+  # Not in offline mode: suricata-update --offline refuses to run at all if any enabled
+  # source has never been downloaded, and only ET Open is cached at build time. Skipping
+  # this lets the offline rebuild fall back to the cached ET Open ruleset so disable.conf
+  # and the other .conf files are still applied.
+  if [[ -n "${SURICATA_UPDATE_ENABLE_SOURCES:-}" ]] && [[ -n "${OFFLINE_FLAG}" ]]; then
+    SKIPPED_SOURCES="$(tr ',' '\n' <<< "${SURICATA_UPDATE_ENABLE_SOURCES}" | \
+      awk -F'|' '{ gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); if (length($1) && ($1 != "et/open")) print $1 }' | \
+      paste -sd, -)"
+    [[ -n "${SKIPPED_SOURCES}" ]] && \
+      echo "NOTICE: offline Suricata rule rebuild uses only cached sources; not enabling ${SKIPPED_SOURCES}" >&2
+  elif [[ -n "${SURICATA_UPDATE_ENABLE_SOURCES:-}" ]]; then
     IFS=',' read -r -a SOURCE_SPECS <<< "${SURICATA_UPDATE_ENABLE_SOURCES}"
     for SOURCE_SPEC in "${SOURCE_SPECS[@]}"; do
       IFS='|' read -r -a SOURCE_PARTS <<< "${SOURCE_SPEC}"
