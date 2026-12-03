@@ -15,7 +15,6 @@ def install_item_is_visible(
     key: str,
     item=None,
     *,
-    orchestration_mode=None,
     runtime_bin: Optional[str] = None,
     image_archive_path: Optional[str] = None,
     get_value: Optional[Callable[[str], object]] = None,
@@ -28,7 +27,6 @@ def install_item_is_visible(
     Uses context defaults but allows explicit overrides for tests.
     """
     # Resolve inputs from context when not provided
-    orchestration_mode = orchestration_mode or getattr(ctx, "_orchestration_mode", None)
     runtime_bin = (runtime_bin or getattr(ctx, "_runtime_bin", None) or "").lower()
     has_system_tweaks = has_system_tweaks if has_system_tweaks is not None else getattr(ctx, "has_system_tweaks", True)
     image_archive_path = image_archive_path or getattr(ctx, "image_archive_path", None)
@@ -44,17 +42,6 @@ def install_item_is_visible(
     if item is None:
         return False
     meta = item.metadata or {}
-
-    # Kubernetes hides docker/podman-gated items
-    try:
-        from scripts.malcolm_constants import OrchestrationFramework
-
-        if orchestration_mode == OrchestrationFramework.KUBERNETES:
-            rt = meta.get("visible_when_runtime")
-            if rt in ("docker", "podman"):
-                return False
-    except Exception:
-        pass
 
     # hide when parent enabled (e.g., auto tweaks)
     vwp = meta.get("visible_when_parent_disabled")

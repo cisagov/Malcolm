@@ -365,7 +365,9 @@ class ContextLockedOrderedDict(OrderedDict):
 
     def __exit__(self, type, value, traceback):
         self.lock.release()
-        return self
+        # a truthy return would suppress any exception raised in the with block (whenever the
+        #   dict was non-empty, since this used to return self)
+        return False
 
 
 ###################################################################################################
@@ -1069,7 +1071,14 @@ def ChownRecursive(path, uid, gid):
     if os.path.isdir(path):
         for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
             for dname in dirnames:
-                os.chown(os.path.join(dirpath, dname), int(uid), int(gid))
+                # os.walk lists symlinks to directories in dirnames even with followlinks=False,
+                # so don't follow them here either (a link to /etc would otherwise chown /etc)
+                os.chown(
+                    os.path.join(dirpath, dname),
+                    int(uid),
+                    int(gid),
+                    follow_symlinks=False,
+                )
             for fname in filenames:
                 os.chown(
                     os.path.join(dirpath, fname),

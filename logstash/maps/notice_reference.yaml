@@ -5,5 +5,6 @@
 "CVE_2020_13777": "https://github.com/0xxon/cve-2020-13777"
 "EternalSafety": "https://github.com/0xl3x1/zeek-EternalSafety"
 "HTTPATTACKS": "https://github.com/precurse/zeek-httpattacks"
+"NFS4Det": "https://github.com/initconf/nfs2root"
 "SNIFFPASS": "https://github.com/cybera/zeek-sniffpass"
 "VMWareRCE2022": "https://github.com/corelight"

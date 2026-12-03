@@ -7,10 +7,7 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 from enum import Enum
 
-from scripts.installer.configs.constants.configuration_item_keys import (
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-    KEY_CONFIG_ITEM_RUNTIME_BIN,
-)
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 
 from scripts.malcolm_constants import PLATFORM_LINUX, PLATFORM_MAC, PLATFORM_WINDOWS
 
@@ -36,7 +33,6 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
     KEY_INSTALLATION_ITEM_USE_HOMEBREW,
 )
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.core.visibility import install_item_is_visible
 from scripts.installer.core.transform_registry import apply_inbound
 from scripts.installer.utils.logger_utils import InstallerLogger
@@ -62,7 +58,6 @@ class InstallContext:
     items: Dict[str, Any] = field(default_factory=dict)
     # Cached cross-store runtime inputs
     _runtime_bin: Optional[str] = field(default=None, init=False)
-    _orchestration_mode: Optional[OrchestrationFramework] = field(default=None, init=False)
     _docker_installed: Optional[bool] = field(default=None, init=False)
     _compose_available: Optional[bool] = field(default=None, init=False)
     _sysctl_children_ids: List[str] = field(default_factory=list, init=False)
@@ -120,7 +115,6 @@ class InstallContext:
     def attach_runtime_source(self, malcolm_config: Any) -> None:
         """Cache runtime values from MalcolmConfig for visibility checks."""
         self._runtime_bin = malcolm_config.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN)
-        self._orchestration_mode = malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE)
 
     def attach_platform_probe(self, platform: Any) -> None:
         """Probe platform for container tooling availability for visibility rules."""
