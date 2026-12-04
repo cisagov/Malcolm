@@ -49,7 +49,7 @@ RUN --mount=type=secret,id=GITHUB_TOKEN,env=JEKYLL_GITHUB_TOKEN \
     find /site/_site -type f -name "*.html" -exec sed -i 's@\(href=\)"/"@\1"/readme/"@g' "{}" \;
 
 # obtain openresty source code bundle from download site or Git
-FROM alpine:3.24 AS getresty
+FROM alpine:3.25 AS getresty
 
 # OPENRESTY_VERSION can be like "1.29.2.4" or "318a52b814ef903066002ffa3166b7714b3b9c6f"
 ARG OPENRESTY_VERSION=1.31.9.1
@@ -79,7 +79,7 @@ RUN set -e; \
     fi
 
 # build NGINX image
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL maintainer="malcolm@inl.gov"
 LABEL org.opencontainers.image.authors='malcolm@inl.gov'
