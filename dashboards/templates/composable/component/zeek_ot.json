@@ -6545,6 +6545,9 @@
                 "start_time": {
                   "type": "date"
                 },
+                "start_immediate": {
+                  "type": "keyword"
+                },
                 "transfer_interval": {
                   "type": "integer"
                 },
