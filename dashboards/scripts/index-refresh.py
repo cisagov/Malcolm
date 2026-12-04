@@ -143,6 +143,15 @@ def parse_args():
         help="Set number_of_replicas for unassigned index shards to 0",
     )
     parser.add_argument(
+        '--field-formats',
+        dest='field_formats',
+        type=malcolm_utils.str2bool,
+        nargs='?',
+        const=True,
+        default=True,
+        help="Build Arkime/NetBox drilldown field formatting (fieldFormatMap) for the index pattern",
+    )
+    parser.add_argument(
         '-n',
         '--dry-run',
         dest='dryrun',
@@ -452,6 +461,9 @@ def build_field_format_map(args, fields, prev_field_format_map):
 
 def update_dashboard_index_pattern(args, session, index_id, fields, field_format_map):
     if args.opensearch_mode == DatabaseMode.ElasticsearchRemote:
+        if field_format_map is None:
+            # field formats are the only thing written to a Kibana data view here
+            return
         payload = {
             'data_view': {
                 'title': args.index,
@@ -465,9 +477,10 @@ def update_dashboard_index_pattern(args, session, index_id, fields, field_format
             'attributes': {
                 'title': args.index,
                 'fields': json.dumps(fields),
-                'fieldFormatMap': json.dumps(field_format_map),
             }
         }
+        if field_format_map is not None:
+            payload['attributes']['fieldFormatMap'] = json.dumps(field_format_map)
         resp = session.put(f"{args.dashboards_url}/{OPENSEARCH_INDEX_PATTERN_URI}/{index_id}", data=json.dumps(payload))
         resp.raise_for_status()
 
@@ -504,7 +517,12 @@ def main():
     logging.info(f'{args.index} would have {len(fields)} fields')
 
     # define field formatting map for Dashboards -> Arkime drilldown and other URL drilldowns
-    field_format_map = build_field_format_map(args, fields, get_prev_field_format_map(args, session, index_id))
+    # (skipped with --field-formats false for non-session indices like arkime_stats_*, where the drilldowns don't apply)
+    field_format_map = (
+        build_field_format_map(args, fields, get_prev_field_format_map(args, session, index_id))
+        if args.field_formats
+        else None
+    )
 
     if not args.dryrun:
         # set the index pattern with our complete list of fields
