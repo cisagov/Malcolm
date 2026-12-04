@@ -2052,6 +2052,7 @@ class MalcolmSource extends WISESource {
       "zeek.iccp_transfers.report_by_exception",
       "zeek.iccp_transfers.report_correlation",
       "zeek.iccp_transfers.report_timestamp",
+      "zeek.iccp_transfers.start_immediate",
       "zeek.iccp_transfers.start_time",
       "zeek.iccp_transfers.tle",
       "zeek.iccp_transfers.transfer_interval",
