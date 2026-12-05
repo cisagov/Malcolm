@@ -76,3 +76,4 @@ https://github.com/salesforce/GQUIC_Protocol_Analyzer|cee18874e4ad7bb1943cbac098
 https://github.com/SeisoLLC/zeek-kafka|3802acf313fac27921f4ddb4ea358d64e7ed63e8|main||
 https://github.com/zeek/spicy-tftp|b2d1f29da40fb88728a93f3a02c7570e5ef4c9d2|main||
 https://github.com/cisagov/ACID|695758de8c2f5a9702d8d687e0e314a19a5c2e66|HEAD||clone:share/zeek/site/ACID
+https://github.com/sandialabs/gait|6bf08844b75b915165dc8faa554a123dc8bc5246|main||clone:share/zeek/site/gait

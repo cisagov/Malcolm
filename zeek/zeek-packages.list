@@ -90,3 +90,6 @@ https://github.com/zeek/spicy-tftp|main
 
 # plugins/packages/scripts that don't play nicely with zkg
 https://github.com/cisagov/ACID|||clone:share/zeek/site/ACID
+# gait is loaded by local.zeek after the zkg packages (and only when ZEEK_DISABLE_GAIT isn't set), so its
+#   fields are the last columns of conn.log, ssl.log and ssh.log, after those added by other packages
+https://github.com/sandialabs/gait|main||clone:share/zeek/site/gait
