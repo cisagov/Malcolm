@@ -6,10 +6,11 @@ mapping for the expected column layout, and a split-and-zip Ruby fallback for ot
 produce has to land in the right keys: gait can be turned off with ZEEK_DISABLE_GAIT, and ssl.log's
 validation_status with ZEEK_DISABLE_SSL_VALIDATE_CERTS.
 
-The expected layouts are the real "#fields" headers and rows that Zeek 9.0.1 wrote with Malcolm's
+The expected layouts are the real "#fields" headers and rows that Zeek 9.0.2 wrote with Malcolm's
 zeek/config/local.zeek and every package in zeek/zeek-packages.lock installed by
-zeek/scripts/zeek_install_plugins.sh (gait from its clone: entry), for each combination of those
-two variables (see SAMPLES). They are not derived from the pipeline files.
+zeek/scripts/zeek_install_plugins.sh, for each combination of those two variables (see SAMPLES).
+The rows come from gait with the fixes in sandialabs/gait 7f0dd9b; the pinned commit writes the same
+columns in the same order. They are not derived from the pipeline files.
 
 No Logstash is needed: the pipeline files get the same space-to-tab rewrite that
 logstash/scripts/logstash-start.sh applies at startup (its sed commands are run as-is), the
