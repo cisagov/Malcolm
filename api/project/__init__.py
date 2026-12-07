@@ -2075,21 +2075,26 @@ def event():
                 ],
             )
         ):
-            sevnum = 100 - ((int(alertSeverity) - 1) * 20) if alertSeverity.isdigit() else 40
+            # isdecimal rather than isdigit: some digit characters (e.g., superscripts) pass isdigit but
+            #   int() rejects them, which would turn a malformed submission into a 500
+            sevnum = 100 - ((int(alertSeverity) - 1) * 20) if alertSeverity.isdecimal() else 40
             alert['event']['risk_score'] = sevnum
             alert['event']['risk_score_norm'] = sevnum
             alert['event']['severity'] = sevnum
             alert['event']['severity_tags'] = 'Alert'
-        if alertResults := malcolm_utils.deep_get(
+        # Alerting sends results as a list of search responses; take the hit count from the first one.
+        #   Anything else (a dict, a scalar, a non-numeric count) is ignored rather than raising a 500.
+        alertResults = malcolm_utils.deep_get(
             data,
             [
                 'alert',
                 'results',
             ],
-        ):
-            if len(alertResults) > 0:
-                if hitCount := malcolm_utils.deep_get(alertResults[0], ['hits', 'total', 'value'], 0):
-                    alert['event']['hits'] = hitCount
+        )
+        if isinstance(alertResults, list) and alertResults:
+            hitCount = malcolm_utils.deep_get(alertResults[0], ['hits', 'total', 'value'], 0)
+            if isinstance(hitCount, int) and not isinstance(hitCount, bool) and hitCount:
+                alert['event']['hits'] = hitCount
 
         # Record who submitted this document. It's set after the merge so the submitted body can't supply it.
         alert['event']['submitter'] = (
