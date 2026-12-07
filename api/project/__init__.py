@@ -231,6 +231,9 @@ opensearchCreds = malcolm_utils.ParseCurlFile(app.config["OPENSEARCH_CREDS_CONFI
 netboxSslVerify = app.config["NETBOX_SSL_CERTIFICATE_VERIFICATION"] == "true"
 # scheme/host/port of the configured NetBox, used to bound which URLs we'll send the API token to
 netboxOrigin = urlparse(netboxUrl)
+# upper bound on pages netbox_sites() will request, so a NetBox that keeps returning a "next" link
+#   can't hold an API worker indefinitely (at NetBox's default page size this is 50,000 sites)
+NETBOX_SITES_MAX_PAGES = 1000
 
 DatabaseInitArgs = {}
 if urlparse(opensearchUrl).scheme == 'https':
@@ -285,6 +288,10 @@ def same_origin_as_netbox(url):
     "next" URL taken from the response body, so without this check a hostile or spoofed
     response could point the next request (and the Authorization header on it) at a host
     of the attacker's choosing.
+
+    Host names are compared case-insensitively and without a trailing dot (netbox. and netbox
+    are the same host). A URL carrying userinfo is refused unless it matches the configured
+    URL's, since requests would turn it into HTTP Basic credentials in place of the token.
     """
 
     def effective_port(parsed):
@@ -302,7 +309,9 @@ def same_origin_as_netbox(url):
         return False
     if candidate.scheme.lower() != netboxOrigin.scheme.lower():
         return False
-    if (candidate.hostname or '').lower() != (netboxOrigin.hostname or '').lower():
+    if (candidate.hostname or '').lower().rstrip('.') != (netboxOrigin.hostname or '').lower().rstrip('.'):
+        return False
+    if (candidate.username, candidate.password) != (netboxOrigin.username, netboxOrigin.password):
         return False
     candidatePort = effective_port(candidate)
     if (candidatePort is False) or (candidatePort != effective_port(netboxOrigin)):
@@ -1465,6 +1474,7 @@ def ready():
                 headers={"Authorization": f"Token {netboxToken}"} if netboxToken else None,
                 verify=netboxSslVerify,
                 timeout=readyTimeout,
+                allow_redirects=False,
             ).json(),
             {},
         ),
@@ -1750,13 +1760,29 @@ def netbox_sites():
     try:
         headers = {"Authorization": f"Token {netboxToken}"} if netboxToken else None
         url = f'{netboxUrl}/api/dcim/sites/?format=json'
+        # Pagination is bounded three ways: redirects are not followed (NetBox's API doesn't
+        #   redirect pagination, and every URL the token is sent to has to pass
+        #   same_origin_as_netbox), a "next" URL already requested ends the loop, and so does
+        #   reaching NETBOX_SITES_MAX_PAGES.
+        requested = set()
         while url:
+            if (url in requested) or (len(requested) >= NETBOX_SITES_MAX_PAGES):
+                if debugApi:
+                    print(f"Stopping NetBox sites pagination after {len(requested)} pages at {url}")
+                break
+            requested.add(url)
             try:
-                response = requests.get(url, headers=headers, verify=netboxSslVerify, timeout=httpTimeout)
+                response = requests.get(
+                    url, headers=headers, verify=netboxSslVerify, timeout=httpTimeout, allow_redirects=False
+                )
                 response.raise_for_status()
             except Exception as e:
                 if debugApi:
                     print(f"{type(e).__name__}: \"{str(e)}\" getting NetBox sites")
+                break
+            if response.is_redirect:
+                if debugApi:
+                    print(f"Not following NetBox redirect from {url} to {response.headers.get('Location')}")
                 break
             if response and (data := response.json()):
                 result.update(
