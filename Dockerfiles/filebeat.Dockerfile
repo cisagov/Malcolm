@@ -1,4 +1,4 @@
-FROM docker.elastic.co/beats/filebeat-oss:9.5.7
+FROM docker.elastic.co/beats/filebeat-oss:9.6.0
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
