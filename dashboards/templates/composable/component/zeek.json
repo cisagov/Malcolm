@@ -1032,14 +1032,38 @@
                 "version": {
                   "type": "keyword"
                 },
-                "prog": {
-                  "type": "long"
-                },
                 "vers": {
                   "type": "long"
                 },
                 "minorversion": {
                   "type": "long"
+                },
+                "confirmed": {
+                  "type": "keyword"
+                },
+                "auth": {
+                  "type": "keyword"
+                },
+                "rpc_programs": {
+                  "type": "keyword"
+                },
+                "server_impl": {
+                  "type": "keyword"
+                },
+                "server_owner": {
+                  "type": "keyword"
+                },
+                "server_scope": {
+                  "type": "keyword"
+                },
+                "pnfs_role": {
+                  "type": "keyword"
+                },
+                "client_impl": {
+                  "type": "keyword"
+                },
+                "client_owner": {
+                  "type": "keyword"
                 }
               }
             },
