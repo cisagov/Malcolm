@@ -12,7 +12,7 @@ There are several places in the Malcolm source code where the release version it
 
 ## 2. Build Malcolm container images using GitHub runners
 
-Images and artifacts for release should not be built on Romeo's own development workstation. Instead, carefully reviews the documentation for [using GitHub runners to build Malcolm images](contributing-github-runners.md#GitHubRunners) (including setting up his [GitHub repository actions secrets and variables](contributing-github-runners.md#secrets-and-variables)) and starts builds of the GitHub container images [with a workflow or repository dispatch API trigger](contributing-github-runners.md#triggers). He monitors the [progress of the workflow actions]({{ site.github.repository_url }}/actions) and ensures that they complete successfully, including jobs for both `docker (linux/amd64)` and `docker (linux/arm64)` where applicable.
+Images and artifacts for release should not be built on Romeo's own development workstation. Instead, carefully reviews the documentation for [using GitHub runners to build Malcolm images](contributing-github-runners.md#GitHubRunners) (including setting up his [GitHub repository actions secrets and variables](contributing-github-runners.md#secrets-and-variables)) and starts builds of the GitHub container images [with a workflow or repository dispatch API trigger](contributing-github-runners.md#triggers). He monitors the [progress of the workflow actions]({{ site.github.repository_url }}/actions) and ensures that they complete successfully, including the per-architecture `docker` jobs (`amd64` and `arm64`) and the `manifest` job that follows them.
 
 ## 3. Build Malcolm ISO images using GitHub runners
 
@@ -40,7 +40,7 @@ In addition to the `.iso` spot checks described above, Romeo uses [`malcolm-test
 
 ## 6. Extract Hedgehog Linux Raspberry Pi image
 
-The Hedgehog Linux [Raspberry Pi Image](hedgehog-raspi.md#HedgehogRaspiBuild) is also built on GitHub. As that image targets an ARM64 architecture, it can be pulled and extracted on an ARM64-based machine using the [convenience helper script](contributing-github-runners.md#convenience-scripts-for-development) mentioned earlier in step 4.
+The Hedgehog Linux [Raspberry Pi Image](hedgehog-raspi.md#HedgehogRaspiBuild) is also built on GitHub, one for each supported Raspberry Pi model and Debian release. Although the images target ARM64 hardware, their wrapper container images are published for both `amd64` and `arm64`, so Romeo extracts them on his workstation with option 2 of the [convenience helper script](contributing-github-runners.md#convenience-scripts-for-development) mentioned earlier in step 4. Option 0 in step 4 has already done this if he used it.
 
 ## 7. Submit and merge a pull request
 
@@ -50,35 +50,41 @@ Once the PR has been carefully reviewed by the necessary parties to everyone's s
 
 ## 8. Push official images to ghcr.io
 
-Earlier Romeo used the [convenience helper script](contributing-github-runners.md#convenience-scripts-for-development) to pull and tag the container images that would become the official images for this release. He now pushes those images to ghcr.io, making them available to the public in the official upstream namespace with their final release tags. He uses some script-fu to do this, listing the container images, filtering for the newly-tagged `idaholab` images for this release, and using `xargs` to execute a `docker push` command for each:
+Romeo now publishes the release candidate images under their official names, making them available to the public in the upstream namespace with their final release tags. Each image his fork built is a multi-architecture manifest list (`amd64` and `arm64`), and the release tag needs to stay one too. Running `docker push` on a locally re-tagged image would not do that: his workstation only holds the `amd64` image, so the push would replace the release tag with a single-architecture image.
+
+Instead, he uses options 6 and 7 of the [convenience helper script](contributing-github-runners.md#convenience-scripts-for-development). These copy each manifest list registry-to-registry (e.g., `ghcr.io/romeogdetlevjr/malcolm/zeek:main` to `ghcr.io/idaholab/malcolm/zeek:{{ site.malcolm.version }}`) without pulling anything into the local image store. He has already run `docker login ghcr.io` with an account that can push to `idaholab`.
 
 ```bash
-$ docker images \
-    | grep -P "ghcr\.io/idaholab/malcolm/.+24\.10\.1" \
-    | awk '{print $1 ":" $2}' \
-    | xargs -r -l docker push
+$ ./scripts/github_image_helper.sh 6
+…
+Operation:PushGithubWorkflowImages
+Checking linux/amd64 linux/arm64 for Malcolm images from ghcr.io/romeogdetlevjr (main) as {{ site.malcolm.version }}...
+Push Malcolm images from ghcr.io/romeogdetlevjr (main) as {{ site.malcolm.version }} to ghcr.io/idaholab (overwriting existing tags) [y/N]? y
+ghcr.io/romeogdetlevjr/malcolm/api:main -> ghcr.io/idaholab/malcolm/api:{{ site.malcolm.version }}
+ghcr.io/romeogdetlevjr/malcolm/arkime:main -> ghcr.io/idaholab/malcolm/arkime:{{ site.malcolm.version }}
+…
+ghcr.io/romeogdetlevjr/malcolm/zeek:main -> ghcr.io/idaholab/malcolm/zeek:{{ site.malcolm.version }}
+done
 
-Getting image source signatures
-Copying blob f944ed4242ed skipped: already exists
+$ ./scripts/github_image_helper.sh 7
 …
-Copying config 2c88f94597 done   |
-Writing manifest to image destination
+Operation:PushGithubWorkflowISOImages
+Checking linux/amd64 linux/arm64 for ISO wrapper images from ghcr.io/romeogdetlevjr (main) as {{ site.malcolm.version }}...
+Push ISO wrapper images from ghcr.io/romeogdetlevjr (main) as {{ site.malcolm.version }} to ghcr.io/idaholab (overwriting existing tags) [y/N]? y
+ghcr.io/romeogdetlevjr/malcolm/malcolm:main -> ghcr.io/idaholab/malcolm/malcolm:{{ site.malcolm.version }}
+ghcr.io/romeogdetlevjr/malcolm/hedgehog:main -> ghcr.io/idaholab/malcolm/hedgehog:{{ site.malcolm.version }}
+ghcr.io/romeogdetlevjr/malcolm/hedgehog-raspi-4-trixie:main -> ghcr.io/idaholab/malcolm/hedgehog-raspi-4-trixie:{{ site.malcolm.version }}
 …
-Writing manifest to image destination
-Getting image source signatures
-Copying blob 43c4264eed91 skipped: already exists
-…
-Copying config caff12e3c5 done   |
-Writing manifest to image destination
+done
 ```
 
-The push should actually go very quickly, because the container registry is smart enough to realize that the images already exist (with the `romeogdetlevjr` tags), so there will be a lot of "Copying blob … skipped: already exists" messages in the output.
+Before it pushes anything, option 6 checks that every image in `docker-compose.yml` has both `linux/amd64` and `linux/arm64` in its manifest list. If one is missing (for example, because that image's arm64 build failed and its `manifest` job never ran), the script names the image and pushes nothing. Option 7 runs the same check on the installer ISO and Raspberry Pi wrapper images. The check looks at architectures only; it can't tell whether a manifest list is from the latest workflow run, so step 2 still matters.
 
-## 9. Pulling and pushing the arm64 images
+The copy goes quickly because the registry already has every layer under Romeo's namespace. To try this out without touching `idaholab`, set `MALCOLM_RELEASE_OWNER` to another namespace he can push to (e.g., `MALCOLM_RELEASE_OWNER=romeogdetlevjr ./scripts/github_image_helper.sh 6`).
 
-Romeo's primary development workstation is a Linux system running on the x86_64/amd64 architecture. He realizes that Malcolm has had [arm64 support](https://github.com/idaholab/Malcolm/issues/389) for some time. However, the convenience script he used to pull and tag the Malcolm images as described above is only doing so for the `amd64` container images.
+## 9. Pulling the arm64 images for packaging
 
-Romeo switches over to an arm64-based machine (in his case, his Apple M2 Max MacBook Pro) and repeats the steps from **Pull the container images from ghcr.io** and **Push official images to ghcr.io** above, only this time for the Malcolm images with the `-arm64` suffixed tags.
+The release image archives in the next step are saved from the local image store on a machine of each architecture. Romeo's workstation already has the `amd64` images from step 4. He switches over to an arm64-based machine (in his case, his Apple M2 Max MacBook Pro) and runs option 4 of the helper script there. It pulls the same tags as on his workstation, and Docker picks the `arm64` image out of each manifest list.
 
 ## 10. Prepare release artifacts
 

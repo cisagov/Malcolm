@@ -78,7 +78,6 @@ MALCOLM_USER_GROUP="$(id -gn $MALCOLM_UID)"
 MALCOLM_USER_HOME="$(getent passwd "$MALCOLM_USER" | cut -d: -f6)"
 MALCOLM_URL="https://codeload.github.com/$MALCOLM_REPO/tar.gz/$MALCOLM_TAG"
 LINUX_CPU=$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/')
-IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
 
 ###################################################################################
 # InstallEssentialPackages
@@ -361,7 +360,6 @@ function InstallMalcolm {
     if [[ -s ./Malcolm/docker-compose.yml ]]; then
         pushd ./Malcolm >/dev/null 2>&1
         for ENVEXAMPLE in ./config/*.example; do ENVFILE="${ENVEXAMPLE%.*}"; cp "$ENVEXAMPLE" "$ENVFILE"; done
-        sed -i "s@\(/malcolm/.*\):\(.*\)@\1:\2${IMAGE_ARCH_SUFFIX}@g" docker-compose.yml
         echo "Pulling Docker images..." >&2
         grep 'image:' docker-compose.yml | awk '{print $2}' | xargs -r -l docker pull
         rm -f ./config/*.env

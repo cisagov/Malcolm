@@ -117,6 +117,7 @@ jobs:
         id: extract_commit_sha
       -
         name: Extract Malcolm version
+        id: extract_malcolm_version
         shell: bash
         run: |
           echo "mversion=$(python3 - <<'PYCODE'
@@ -130,10 +131,10 @@ jobs:
       -
         name: Build image
         run: |
-          IMAGES=( $(yq -r '.services[] | select(.profiles[]? == "${{ inputs.profile }}") | .image' docker-compose.yml | sort -u | sed 's/$/-arm64/' ) )
+          IMAGES=( $(yq -r '.services[] | select(.profiles[]? == "${{ inputs.profile }}") | .image' docker-compose.yml | sort -u) )
           for IMAGE in "${IMAGES[@]}"; do
-            REPO_IMAGE="$(echo "$IMAGE" | sed "s@^.*\(malcolm\)@ghcr.io/${{ github.repository_owner }}/\1@" | sed "s/:.*/:${{ steps.extract_branch.outputs.branch }}-arm64/")"
-            docker pull "$REPO_IMAGE" && \
+            REPO_IMAGE="$(echo "$IMAGE" | sed "s@^.*\(malcolm\)@ghcr.io/${{ github.repository_owner }}/\1@" | sed "s/:.*/:${{ steps.extract_branch.outputs.branch }}/")"
+            docker pull --platform ${{ matrix.platform }} "$REPO_IMAGE" && \
               docker tag "$REPO_IMAGE" "$IMAGE" && \
               docker rmi "$REPO_IMAGE"
           done
@@ -151,6 +152,7 @@ jobs:
           echo "export VCS_REVISION=${{ steps.extract_commit_sha.outputs.sha }}" > ./shared/environment.chroot
           sudo make raspi_${{ inputs.rpi_model }}_${{ inputs.rpi_os }}.img.xz
           sudo rm -f raspi_${{ inputs.rpi_model }}_${{ inputs.rpi_os }}.img
+          test -s raspi_${{ inputs.rpi_model }}_${{ inputs.rpi_os }}.img.xz
           sudo chmod 644 ./raspi_${{ inputs.rpi_model }}_${{ inputs.rpi_os }}*.*
           popd
       -
@@ -169,5 +171,5 @@ jobs:
             IMAGE_NAME=${{ inputs.profile }}-raspi-${{ inputs.rpi_model }}-${{ inputs.rpi_os }}
           push: true
           provenance: false
-          platforms: ${{ matrix.platform }}
+          platforms: linux/amd64,linux/arm64
           tags: ghcr.io/${{ github.repository_owner }}/malcolm/${{ inputs.profile }}-raspi-${{ inputs.rpi_model }}-${{ inputs.rpi_os }}:${{ steps.extract_branch.outputs.branch }}

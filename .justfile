@@ -118,7 +118,6 @@ _base_config +CAPTURE_FLAG:
     | .configuration.filePreserveMode = "${FILE_PRESERVATION:-quarantined}"
     | .configuration.filescanLogDir = "${FILESCAN_PATH}"
     | .configuration.fileScanRuleUpdate = ${FILE_SCAN_RULE_UPDATE:-false}
-    | if "${IMAGE_ARCH}" == "" then . else .configuration.imageArch = "${IMAGE_ARCH}" end
     | .configuration.indexDir = "${OPENSEARCH_PATH}"
     | .configuration.indexManagementHistoryInWeeks = ${INDEX_MANAGEMENT_WEEKS_OF_HISTORY:-13}
     | .configuration.indexManagementHotWarm = ${INDEX_MANAGEMENT_HOT_WARM_ENABLE:-false}
