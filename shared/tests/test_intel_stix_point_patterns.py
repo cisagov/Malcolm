@@ -73,8 +73,14 @@ def test_exactly_representable_patterns(stix_version, pattern, expected):
     'pattern,expected',
     [
         # OR branches Zeek can't express are dropped; the rest still match exactly
-        ("[domain-name:value = 'a.example' OR (domain-name:value = 'b.example' AND domain-name:value = 'c.example')]", ['a.example']),
-        ("[(domain-name:value = 'a.example' AND domain-name:value = 'b.example') OR domain-name:value = 'c.example']", ['c.example']),
+        (
+            "[domain-name:value = 'a.example' OR (domain-name:value = 'b.example' AND domain-name:value = 'c.example')]",
+            ['a.example'],
+        ),
+        (
+            "[(domain-name:value = 'a.example' AND domain-name:value = 'b.example') OR domain-name:value = 'c.example']",
+            ['c.example'],
+        ),
         ("[domain-name:value = 'a.example' OR domain-name:value != 'b.example']", ['a.example']),
         ("[domain-name:value = 'a.example' OR domain-name:value NOT = 'b.example']", ['a.example']),
         ("[domain-name:value = 'a.example' OR domain-name:value LIKE '%.example']", ['a.example']),
