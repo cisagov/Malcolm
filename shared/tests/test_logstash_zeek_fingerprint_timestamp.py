@@ -130,11 +130,26 @@ def test_fingerprint_substitution_surrounds_all_branches():
     fingerprint_ids = list(re.finditer(r'id => "fingerprint_zeek_', text))
     assert fingerprint_ids
     assert all(before < match.start() < after for match in fingerprint_ids)
-    sources = re.findall(r'source => \[(.*?)\]\s*concatenate_sources', text[before:after], re.S)
-    # All 55 source lists keep the same timestamp field name; the default
-    # mode leaves its value unchanged.
+    # Keep upstream's existing per-dataset fingerprint input fields.
+    # ICCP, MPLS and SLMP already retain the original microsecond timestamp.
+    sources = re.findall(
+        r'id => "fingerprint_zeek_([^"]+)"[^}]*?source => \[(.*?)\]\s*concatenate_sources',
+        text[before:after],
+        re.S,
+    )
+    # The SLMP branch has an explanatory comment before the plugin ID;
+    # each fingerprint source list must be accounted for.
     assert len(sources) == len(fingerprint_ids)
-    assert all('"[zeek][ts]"' in source for source in sources)
+    raw_datasets = {
+        'iccp', 'iccp_controls', 'iccp_errors', 'iccp_objects',
+        'iccp_transfers', 'mpls', 'slmp',
+    }
+    assert {name for name, fields in sources if '"[@metadata][zeek_ts_raw]"' in fields} == raw_datasets
+    assert all(
+        ('"[@metadata][zeek_ts_raw]"' in fields and '"[zeek][ts]"' not in fields)
+        if name in raw_datasets else ('"[zeek][ts]"' in fields)
+        for name, fields in sources
+    )
     assert text.count('if ([@metadata][zeek_fingerprint_ts_us])') == 2
     assert 'copy => { "[zeek][ts]" => "[@metadata][zeek_display_ts]" }' in text[:before]
     assert 'copy => { "[@metadata][zeek_fingerprint_ts_us]" => "[zeek][ts]" }' in text[before:after]
