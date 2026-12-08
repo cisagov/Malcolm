@@ -1,4 +1,4 @@
-FROM docker.elastic.co/beats/filebeat-oss:9.5.7
+FROM docker.elastic.co/beats/filebeat-oss:9.6.0
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
@@ -85,7 +85,7 @@ ENV YQ_URL="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_
 ENV JQ_VERSION="1.8.2"
 ENV JQ_URL="https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-"
 
-ENV EVTX_VERSION="0.15.1"
+ENV EVTX_VERSION="0.16.1"
 ENV EVTX_URL="https://github.com/omerbenamram/evtx/releases/download/v${EVTX_VERSION}/evtx_dump-v${EVTX_VERSION}-XXX-unknown-linux-gnu"
 
 USER root
@@ -147,6 +147,7 @@ ADD filebeat/scripts /usr/local/bin/
 ADD --chmod=644 scripts/malcolm_utils.py /usr/local/bin/
 ADD --chmod=644 scripts/malcolm_constants.py /usr/local/bin/
 ADD --chmod=755 scripts/safe-extract.py /usr/local/bin/
+ADD --chmod=644 shared/bin/upload_file_ops.py /usr/local/bin/
 ADD --chmod=644 shared/bin/watch_common.py /usr/local/bin/
 ADD --chmod=755 shared/bin/opensearch_status.sh /usr/local/bin/
 ADD --chmod=644 filebeat/supervisord.conf /etc/supervisord.conf

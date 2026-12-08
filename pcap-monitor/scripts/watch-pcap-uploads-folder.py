@@ -19,7 +19,6 @@ import magic
 import os
 import pathlib
 import re
-import shutil
 import signal
 import stat
 import sys
@@ -29,6 +28,7 @@ import time
 import malcolm_utils
 from malcolm_utils import sizeof_fmt, str2bool, remove_suffix, set_logging, get_verbosity_env_var_count
 from pcap_utils import PCAP_MIME_TYPES
+import upload_file_ops
 import watch_common
 
 ###################################################################################################
@@ -92,64 +92,37 @@ def is_pcap_upload(file_mime, file_type):
 
 ###################################################################################################
 # Uploads are processed by this script as root, but the upload directory is writable by the
-#   upload service (e.g., via SFTP), which can create symlinks. Anything that touches an upload's
-#   contents or ownership goes through a file descriptor opened with O_NOFOLLOW, so a symlink (or a
-#   regular file swapped for one between checks) is never followed.
-UPLOAD_OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-
-
-def open_upload_nofollow(pathname):
-    """Open an upload without following symlinks and verify it's a regular file.
-
-    Returns (fd, stat_result). Raises OSError (ELOOP for a symlink) or ValueError for any other
-    non-regular file. The caller is responsible for closing the descriptor.
-    """
-    fd = os.open(pathname, UPLOAD_OPEN_FLAGS)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError('not a regular file')
-        return fd, st
-    except Exception:
-        os.close(fd)
-        raise
-
-
-def same_directory_entry(pathname, st):
-    """True if pathname still refers (without following symlinks) to the file described by st."""
-    try:
-        cur = os.lstat(pathname)
-    except FileNotFoundError:
-        return False
-    return stat.S_ISREG(cur.st_mode) and (cur.st_dev, cur.st_ino) == (st.st_dev, st.st_ino)
-
-
-def remove_non_regular_upload(pathname, reason, logger):
-    logger.error(f"{scriptName}:\t🗑\t{pathname} {reason}, removing")
-    try:
-        os.unlink(pathname)
-    except FileNotFoundError:
-        pass
+#   upload service (e.g., via SFTP), which can create symlinks and rename entries. Each upload is
+#   opened once with O_NOFOLLOW, that descriptor is held until the upload has been placed or
+#   deleted, and everything in between goes through it. See shared/bin/upload_file_ops.py.
 
 
 ###################################################################################################
-def move_uploaded_file(pathname, destination, file_mime, file_type, logger):
-    logger.info(f"{scriptName}:\t🖅\t{pathname} [{file_mime}][{file_type}] to {destination}")
-    shutil.move(pathname, os.path.join(destination, os.path.basename(pathname)))
+def move_uploaded_file(pathname, fd, st, destination, uid, gid, file_mime, file_type, logger):
+    target = upload_file_ops.place_from_descriptor(fd, st, pathname, destination, os.path.basename(pathname), uid, gid)
+    if os.path.basename(target) != os.path.basename(pathname):
+        logger.warning(f"{scriptName}:\t{os.path.basename(pathname)} already exists in {destination}, using {os.path.basename(target)}")
+    logger.info(f"{scriptName}:\t🖅\t{pathname} [{file_mime}][{file_type}] to {target}")
+    upload_file_ops.unlink_if_same(pathname, st, logger, scriptName)
 
 
 ###################################################################################################
-def delete_uploaded_file(pathname, file_size, file_mime, file_type, reason, logger):
-    logger.error(f"{scriptName}:\t🗑\t{pathname} ({sizeof_fmt(file_size)}, {file_mime}, {file_type}) {reason}, deleting")
-    os.unlink(pathname)
+def delete_uploaded_file(pathname, st, file_mime, file_type, reason, logger):
+    logger.error(f"{scriptName}:\t🗑\t{pathname} ({sizeof_fmt(st.st_size)}, {file_mime}, {file_type}) {reason}, deleting")
+    upload_file_ops.unlink_if_same(pathname, st, logger, scriptName)
 
 
 ###################################################################################################
-def try_decompress_pcap_stream(pathname, file_mime, pcap_dir, min_bytes, max_bytes, logger, uid, gid):
+def try_decompress_pcap_stream(pathname, source_fd, source_st, file_mime, pcap_dir, min_bytes, max_bytes, logger, uid, gid):
     """Decompress a raw single-stream upload when its payload is PCAP/PCAPNG.
 
     Container archives such as tar.gz continue through the existing Zeek/Filebeat archive path.
     Returns True when the upload was handled as a compressed PCAP, otherwise False.
+
+    The upload is read through the caller's descriptor. The decompressed output is written to a
+    temporary file in the upload directory and placed in pcap_dir through
+    upload_file_ops.place_from_descriptor(),
+    so neither the upload nor the temporary file is ever moved by name.
     """
     if (
         (file_mime not in RAW_COMPRESSED_PCAP_MIME_OPENERS)
@@ -159,13 +132,17 @@ def try_decompress_pcap_stream(pathname, file_mime, pcap_dir, min_bytes, max_byt
         return False
 
     open_fn = RAW_COMPRESSED_PCAP_MIME_OPENERS[file_mime]
+    temp_fd = None
     temp_path = None
+    temp_st = None
     identified_pcap = False
 
     try:
-        source_fd, source_st = open_upload_nofollow(pathname)
-        source_mode = source_st.st_mode & 0o7777
-        with os.fdopen(source_fd, 'rb') as source_file, open_fn(source_file, 'rb') as src:
+        source_mode = stat.S_IMODE(source_st.st_mode) & 0o777
+        # read through a duplicate so closing the stream leaves the caller's descriptor open
+        read_fd = os.dup(source_fd)
+        os.lseek(read_fd, 0, os.SEEK_SET)
+        with os.fdopen(read_fd, 'rb') as source_file, open_fn(source_file, 'rb') as src:
             header = src.read(65536)
             if not header:
                 return False
@@ -176,26 +153,21 @@ def try_decompress_pcap_stream(pathname, file_mime, pcap_dir, min_bytes, max_byt
             if not identified_pcap:
                 return False
 
-            with tempfile.NamedTemporaryFile(
-                mode='wb',
-                dir=os.path.dirname(pathname),
-                prefix='.pcap-decompress-',
-                delete=False,
-            ) as dst:
-                temp_path = dst.name
-                # set ownership and mode through the open descriptor rather than by path
-                os.fchown(dst.fileno(), uid, gid)
-                os.fchmod(dst.fileno(), source_mode)
-                total_bytes = len(header)
+            temp_fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(pathname), prefix='.pcap-decompress-')
+            temp_st = os.fstat(temp_fd)
+            # set ownership and mode through the open descriptor rather than by path
+            os.fchown(temp_fd, uid, gid)
+            os.fchmod(temp_fd, source_mode)
+            total_bytes = len(header)
+            if total_bytes > max_bytes:
+                raise ValueError(f'decompressed PCAP exceeds {sizeof_fmt(max_bytes)}')
+            upload_file_ops.write_all(temp_fd, header)
+
+            while chunk := src.read(65536):
+                total_bytes += len(chunk)
                 if total_bytes > max_bytes:
                     raise ValueError(f'decompressed PCAP exceeds {sizeof_fmt(max_bytes)}')
-                dst.write(header)
-
-                while chunk := src.read(65536):
-                    total_bytes += len(chunk)
-                    if total_bytes > max_bytes:
-                        raise ValueError(f'decompressed PCAP exceeds {sizeof_fmt(max_bytes)}')
-                    dst.write(chunk)
+                upload_file_ops.write_all(temp_fd, chunk)
 
         if total_bytes < min_bytes:
             raise ValueError(f'decompressed PCAP is smaller than {sizeof_fmt(min_bytes)}')
@@ -214,13 +186,14 @@ def try_decompress_pcap_stream(pathname, file_mime, pcap_dir, min_bytes, max_byt
         if os.path.commonpath((pcap_dir_real, output_path)) != pcap_dir_real:
             raise ValueError(f'decompressed PCAP output escapes destination: {output_name!r}')
 
+        target = upload_file_ops.place_from_descriptor(
+            temp_fd, os.fstat(temp_fd), temp_path, pcap_dir_real, output_name, uid, gid
+        )
         logger.info(
-            f"{scriptName}:\t🖅\t{pathname} [{file_mime}] decompressed to {output_path} "
+            f"{scriptName}:\t🖅\t{pathname} [{file_mime}] decompressed to {target} "
             f"[{payload_mime}][{payload_type}]"
         )
-        shutil.move(temp_path, output_path)
-        temp_path = None
-        os.unlink(pathname)
+        upload_file_ops.unlink_if_same(pathname, source_st, logger, scriptName)
         return True
 
     except Exception as genericError:
@@ -228,16 +201,17 @@ def try_decompress_pcap_stream(pathname, file_mime, pcap_dir, min_bytes, max_byt
             logger.error(
                 f"{scriptName}:\t🗑\t{pathname} compressed PCAP could not be processed: {genericError}, deleting"
             )
-            try:
-                os.unlink(pathname)
-            except FileNotFoundError:
-                pass
+            upload_file_ops.unlink_if_same(pathname, source_st, logger, scriptName)
             return True
         return False
 
     finally:
-        if temp_path and os.path.lexists(temp_path):
-            os.unlink(temp_path)
+        # unlink before closing, so the temporary file's inode can't be reused by another entry
+        #   while its name is being compared
+        if temp_path and temp_st:
+            upload_file_ops.unlink_if_same(temp_path, temp_st, logger, scriptName)
+        if temp_fd is not None:
+            os.close(temp_fd)
 
 
 ###################################################################################################
@@ -252,28 +226,14 @@ def file_processor(pathname, **kwargs):
 
     logger.info(f"{scriptName}:\t👓\t{pathname}")
 
-    # inspect the directory entry itself (don't follow symlinks)
-    try:
-        entryStat = os.lstat(pathname)
-    except FileNotFoundError:
-        return
-    if stat.S_ISDIR(entryStat.st_mode):
-        return
-    if not stat.S_ISREG(entryStat.st_mode):
-        remove_non_regular_upload(pathname, "is not a regular file (e.g., a symlink)", logger)
-        return
-
     time.sleep(0.1)
     try:
-        try:
-            fd, fileStat = open_upload_nofollow(pathname)
-        except (OSError, ValueError) as openError:
-            if isinstance(openError, FileNotFoundError):
-                return
-            # replaced with a symlink or other non-regular file since the check above
-            remove_non_regular_upload(pathname, f"could not be opened safely ({openError})", logger)
+        opened = upload_file_ops.open_watched_upload(pathname, logger, scriptName)
+        if opened is None:
             return
+        fd, fileStat = opened
 
+        # the descriptor stays open until the upload has been placed or deleted
         try:
             os.fchown(fd, uid, gid)
 
@@ -283,34 +243,37 @@ def file_processor(pathname, **kwargs):
             os.lseek(fd, 0, os.SEEK_SET)
             fileType = magic.from_descriptor(fd)
             fileSize = fileStat.st_size
+
+            if not upload_file_ops.same_directory_entry(pathname, fileStat):
+                logger.warning(f"{scriptName}:\t{pathname} changed while being processed, skipping")
+                return
+
+            if not (minBytes <= fileSize <= maxBytes):
+                delete_uploaded_file(pathname, fileStat, fileMime, fileType, "unacceptable file size", logger)
+                return
+
+            if os.path.isdir(pcapDir) and is_pcap_upload(fileMime, fileType):
+                # a pcap file to be processed by dropping it into pcapDir
+                move_uploaded_file(pathname, fd, fileStat, pcapDir, uid, gid, fileMime, fileType, logger)
+                return
+
+            if try_decompress_pcap_stream(
+                pathname, fd, fileStat, fileMime, pcapDir, minBytes, maxBytes, logger, uid, gid
+            ):
+                # a raw-compressed PCAP was decompressed and placed in pcapDir
+                return
+
+            if os.path.isdir(zeekDir) and fileMime in ARCHIVE_OR_EVTX_MIME_TYPES:
+                # looks like this is a compressed file (or evtx file), we're assuming it's:
+                #  * a zeek log archive to be processed by filebeat
+                #  * a windows event log archive to be processed into JSON and then also sent through filebeat
+                move_uploaded_file(pathname, fd, fileStat, zeekDir, uid, gid, fileMime, fileType, logger)
+                return
+
+            delete_uploaded_file(pathname, fileStat, fileMime, fileType, "invalid file type", logger)
+
         finally:
             os.close(fd)
-
-        if not same_directory_entry(pathname, fileStat):
-            remove_non_regular_upload(pathname, "changed while being processed", logger)
-            return
-
-        if not (minBytes <= fileSize <= maxBytes):
-            delete_uploaded_file(pathname, fileSize, fileMime, fileType, "unacceptable file size", logger)
-            return
-
-        if os.path.isdir(pcapDir) and is_pcap_upload(fileMime, fileType):
-            # a pcap file to be processed by dropping it into pcapDir
-            move_uploaded_file(pathname, pcapDir, fileMime, fileType, logger)
-            return
-
-        if try_decompress_pcap_stream(pathname, fileMime, pcapDir, minBytes, maxBytes, logger, uid, gid):
-            # a raw-compressed PCAP was decompressed and moved into pcapDir
-            return
-
-        if os.path.isdir(zeekDir) and fileMime in ARCHIVE_OR_EVTX_MIME_TYPES:
-            # looks like this is a compressed file (or evtx file), we're assuming it's:
-            #  * a zeek log archive to be processed by filebeat
-            #  * a windows event log archive to be processed into JSON and then also sent through filebeat
-            move_uploaded_file(pathname, zeekDir, fileMime, fileType, logger)
-            return
-
-        delete_uploaded_file(pathname, fileSize, fileMime, fileType, "invalid file type", logger)
 
     except Exception as genericError:
         logger.critical(f"{scriptName}:\texception: {genericError}")

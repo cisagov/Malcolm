@@ -181,7 +181,7 @@ Contributors writing code that handles uploaded files as a privileged user shoul
 
 ### <a name="NginxAuthLayer"></a>nginx is the authentication layer
 
-All user authentication happens in the `nginx-proxy` container. Backend services do not authenticate users. They receive the authenticated identity from nginx and act on it.
+All user authentication happens in the `nginx-proxy` container, with one deliberate exception described in [**NetBox API tokens**](#NetBoxTokens). Backend services do not authenticate users. They receive the authenticated identity from nginx and act on it.
 
 This means a backend service reached directly, bypassing nginx, applies no user authentication. That is by design and follows from [the internal network being a single trust domain](#InternalNetwork): the only callers that can reach a backend directly are other Malcolm containers.
 
@@ -202,6 +202,14 @@ location @iddash2ark_pivot {
 ```
 
 Named locations can't be requested by a client, so the redirect is reachable only through the gated location. [`shared/tests/test_nginx_auth_phase_order.py`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/shared/tests/test_nginx_auth_phase_order.py) parses the nginx configuration, including every alternative of the `*_rt.conf` runtime links, and fails on a gated location that finalizes in the rewrite phase or on a location in a user-facing server with no authentication at all. A location that is meant to be public goes on one of that file's allowlists with a reason.
+
+#### <a name="NetBoxTokens"></a>NetBox API tokens
+
+A request to `/netbox/api`, `/mapi/netbox/api/` or `/mapi/netbox/` whose `Authorization` header carries a NetBox API token (`Token <key>`) is proxied to NetBox without Malcolm authentication, and NetBox validates the token itself. An invalid token is refused with NetBox's own `401`, and a valid one acts with the permissions of the NetBox user it belongs to. This lets scripts and integrations use the NetBox REST API with NetBox's own credentials. A request to those paths without a token goes through Malcolm authentication as usual.
+
+On the token path nginx clears `X-Forwarded-User`, `X-Forwarded-Groups` and `X-Forwarded-Roles`, so a token request can't also assert a Malcolm identity. Malcolm's role checks don't apply to it, because there is no Malcolm identity to check: the token's NetBox permissions are what govern it. These locations are on the coverage allowlist in [`shared/tests/test_nginx_auth_phase_order.py`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/shared/tests/test_nginx_auth_phase_order.py) for that reason.
+
+Because a NetBox token is a NetBox credential, removing a user's access in Malcolm (disabling their Keycloak account, or removing their NetBox role) does not revoke tokens they have already created in NetBox. When offboarding a user or narrowing their access, also deactivate their NetBox user or delete their tokens in NetBox, and consider giving tokens an expiration date when they're created.
 
 ### <a name="IdentityHeaders"></a>Identity headers
 
