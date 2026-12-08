@@ -19,7 +19,6 @@ from scripts.malcolm_constants import (  # noqa: E402
     PROFILE_HEDGEHOG,
     PROFILE_MALCOLM,
     DatabaseMode,
-    OrchestrationFramework,
 )
 
 GIB = 1024**3
@@ -70,16 +69,15 @@ ELASTIC = DATABASE_MODE_LABELS[DatabaseMode.ElasticsearchRemote]
 
 
 @pytest.mark.parametrize(
-    'profile,orchestration,os_mode,expected',
+    'profile,os_mode,expected',
     [
-        (PROFILE_MALCOLM, OrchestrationFramework.DOCKER_COMPOSE, LOCAL, True),
-        (PROFILE_MALCOLM, OrchestrationFramework.DOCKER_COMPOSE, None, True),
-        (PROFILE_MALCOLM, OrchestrationFramework.DOCKER_COMPOSE, DatabaseMode.OpenSearchLocal, True),
-        (PROFILE_MALCOLM, OrchestrationFramework.DOCKER_COMPOSE, REMOTE, False),
-        (PROFILE_MALCOLM, OrchestrationFramework.DOCKER_COMPOSE, ELASTIC, False),
-        (PROFILE_MALCOLM, OrchestrationFramework.KUBERNETES, LOCAL, False),
-        (PROFILE_HEDGEHOG, OrchestrationFramework.DOCKER_COMPOSE, LOCAL, False),
+        (PROFILE_MALCOLM, LOCAL, True),
+        (PROFILE_MALCOLM, None, True),
+        (PROFILE_MALCOLM, DatabaseMode.OpenSearchLocal, True),
+        (PROFILE_MALCOLM, REMOTE, False),
+        (PROFILE_MALCOLM, ELASTIC, False),
+        (PROFILE_HEDGEHOG, LOCAL, False),
     ],
 )
-def test_check_applies_only_to_full_local_stack(profile, orchestration, os_mode, expected):
-    assert preflight.host_memory_check_applies(profile, orchestration, os_mode) is expected
+def test_check_applies_only_to_full_local_stack(profile, os_mode, expected):
+    assert preflight.host_memory_check_applies(profile, os_mode) is expected

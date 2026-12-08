@@ -1,33 +1,14 @@
 {
-  /**  /**
-    Version 1.0
-    Authors:
-      Nicholas Donovan
-      
-      Sara Hudson
-    Thanks to:
-      Sebastian Vera
-      Mackenzie Zappe
-      Melanie Pierce
-      Jessica Rooney
-    References:
-      https://vega.github.io/vega/docs/
-      https://vega.github.io/vega/examples/overview-plus-detail/
-      https://vega.github.io/vega/examples/interactive-legend/
-      https://vega.github.io/vega/examples/table-scrollbar/
-    Commit:
-      Corresponds to 8ca1225 in SMILE-Analytics/squiggles/release
-
-    To Do
-      Allow drag from main graph
-      Allow IP Selection text filter box thing (on hold until I can set a signal bind position)
-  **/
-
   "$schema": "https://vega.github.io/schema/vega/v5.json",
+  "autosize": {
+    "type": "fit-x",
+    "contains": "padding"
+  },
+  "padding": {
+    "bottom": -50
+  },
   ##  --------------------------------------------------------------------------------------------------------------------------
   ##  SECTION 0: Config --------------------------------------------------------------------------------------------------------
-  ##  Define Specification constants like multiple instruction positioning
-  ##  - arguments set in Config WILL be overwritten if redefined later in specification
   "config": {
     "signals": [
       {
@@ -59,12 +40,12 @@
         "update": "width * 0.80"
       },
       {
-        "name": "overviewGraphY",
+        "name": "lowerviewGraphY",
         "update": "upperHeight + (200 * paddingScale)"
       },
       {
         "name": "ipSelectX",
-        "init": "graphWidth + (40 * paddingScale)"
+        "init": "graphWidth + (5 * paddingScale)"
       },
       {
         "name": "interpolate",
@@ -72,41 +53,25 @@
       }
     ],
     "axis": {
-      "titleFontSize": {
-        "signal": "titleFontSize"
-      },
-      "titlePadding": {
-        "signal": "25 * paddingScale"
-      },
-      "labelFontSize": {
-        "signal": "labelFontSize"
-      },
+      "titleFontSize": {"signal": "titleFontSize"},
+      "titlePadding": {"signal": "25 * paddingScale"},
+      "labelFontSize": {"signal": "labelFontSize"},
       "labelFontWeight": "bold",
       "tickWidth": 3
     },
     "title": {
-      "fontSize": {
-        "signal": "titleFontSize"
-      }
+      "fontSize": {"signal": "titleFontSize"}
     },
     "legend": {
       "orient": "top-left",
-      "titleFontSize": {
-        "signal": "titleFontSize * 0.9"
-      },
-      "labelFontSize": {
-        "signal": "labelFontSize"
-      },
+      "titleFontSize": {"signal": "titleFontSize * 0.9"},
+      "labelFontSize": {"signal": "labelFontSize"},
       "symbolSize": 128,
       "symbolStrokeWidth": 2,
-      "padding": {
-        "signal": "10 * paddingScale"
-      }
+      "padding": {"signal": "10 * paddingScale"}
     },
     "text": {
-      "fontSize": {
-        "signal": "labelFontSize * 0.9"
-      },
+      "fontSize": {"signal": "labelFontSize * 0.9"},
       "baseline": "middle"
     },
     "rule": {
@@ -119,44 +84,107 @@
   },
   ##  ---------------------------------------------------------------------------------------------------------------------------
   ##  SECTION 1: Signals --------------------------------------------------------------------------------------------------------
-  ##  - Define dynamic variables (Signals) that can be updated at any point during the specification
   "signals": [
-    /** For main and overview graphs **/
-    {
-      "name": "xDetailZoom"
-    },
-    // updated in overview marks group
-    {
-      "name": "yDetailZoom"
-    },
-    // updated in overview marks group
-
     // Holds the identification for a hovered dot tooltip
     {
       "name": "hoveredTimestamp",
-      "value": [
-        null,
-        null
-      ],
+      "value": [null, null],
+      "on": [
+        {"events": "@infoDot:mouseover", "update": "[datum.addr, datum.timestamp]"},
+        {"events": "@infoDot:mouseout", "update": "[null, null]"}
+      ]
+    },
+
+    /** Time window: range buttons, wheel scroll, background drag, timeline box **/
+    // dataExtent: [first, last] timestamp of the data. Everything below (zoom limits, "Show All", the overview) is measured against it
+    {
+      "name": "dataExtent",
+      "update": "extent(pluck(data('markData'), 'timestamp'))"
+    },
+    // Human-readable length of the whole data set (first point to last point)
+    {
+      "name": "totalSpanLabel",
+      "update": "(dataExtent[1] - dataExtent[0]) < 60000 ? floor((dataExtent[1] - dataExtent[0]) / 1000) + ' Sec' : (dataExtent[1] - dataExtent[0]) < 3600000 ? floor((dataExtent[1] - dataExtent[0]) / 60000) + ' Min' : (dataExtent[1] - dataExtent[0]) < 86400000 ? floor((dataExtent[1] - dataExtent[0]) / 3600000) + ' Hr ' + floor(((dataExtent[1] - dataExtent[0]) % 3600000) / 60000) + ' Min' : floor((dataExtent[1] - dataExtent[0]) / 86400000) + ' Day ' + floor(((dataExtent[1] - dataExtent[0]) % 86400000) / 3600000) + ' Hr'"
+    },
+    // Length of the time window currently shown on the graph (changes as you zoom / click a range button)
+    {
+      "name": "visibleSpanLabel",
+      "update": "(xdom[1] - xdom[0]) < 1000 ? round((xdom[1] - xdom[0])) + ' ms' : (xdom[1] - xdom[0]) < 10000 ? format((xdom[1] - xdom[0]) / 1000, '.1f') + ' Sec' : (xdom[1] - xdom[0]) < 60000 ? floor((xdom[1] - xdom[0]) / 1000) + ' Sec' : (xdom[1] - xdom[0]) < 3600000 ? floor((xdom[1] - xdom[0]) / 60000) + ' Min ' + floor(((xdom[1] - xdom[0]) % 60000) / 1000) + ' Sec' : (xdom[1] - xdom[0]) < 86400000 ? floor((xdom[1] - xdom[0]) / 3600000) + ' Hr ' + floor(((xdom[1] - xdom[0]) % 3600000) / 60000) + ' Min' : floor((xdom[1] - xdom[0]) / 86400000) + ' Day ' + floor(((xdom[1] - xdom[0]) % 86400000) / 3600000) + ' Hr'"
+    },
+    // quickRange: the window length (ms) picked by the last preset button; the starting window is 1 minute
+    {
+      "name": "quickRange",
+      "value": 60000
+    },
+    // visibleSpan: the starting window length, never longer than the data itself
+    {
+      "name": "visibleSpan",
+      "update": "min(quickRange, dataExtent[1] - dataExtent[0])"
+    },
+    // panAnchor: remembers where the mouse went down and what the window was, so a drag can move the graph relative to that point
+    {
+      "name": "panAnchor",
+      "value": null,
+      "on": [
+        // Click-and-drag starts on empty space OR on any line/dot of the graph
+        {
+          "events": [{"type": "mousedown", "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'detailLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'pairLine' || event.item.mark.name === 'pairInfoDot' || event.item.mark.name === 'pulseLine' || event.item.mark.name === 'pulseInfoDot' || event.item.mark.name === 'latchLine' || event.item.mark.name === 'latchInfoDot'"}],
+          "update": "[x('plotBackground'), xdom]"
+        },
+        {"events": "window:mouseup", "update": "null"}
+      ]
+    },
+    // xdom: THE time window [start, end] shown on the graph. Every way of moving or zooming (buttons, drag, wheel, overview box) just writes a new [start, end] here
+    {
+      "name": "xdom",
+      "init": "[dataExtent[0], dataExtent[0] + visibleSpan]",
       "on": [
         {
-          "events": "@infoDot:mouseover",
-          "update": "[datum.addr, datum.timestamp]"
+          // span is computed inline here (not via visibleSpan) so a newly selected IP never uses a stale value
+          "events": {"signal": "dataExtent"},
+          "update": "[dataExtent[0], dataExtent[0] + min(quickRange, dataExtent[1] - dataExtent[0])]"
         },
+        // Preset buttons: set the window length, keeping the centre of what you are looking at
         {
-          "events": "@infoDot:mouseout",
-          "update": "[null, null]"
+          "events": "@rangeButtonRect:click",
+          "update": "[clamp(((xdom[0] + xdom[1]) / 2) - min(datum.ms, dataExtent[1] - dataExtent[0]) / 2, dataExtent[0], max(dataExtent[0], dataExtent[1] - min(datum.ms, dataExtent[1] - dataExtent[0]))), clamp(((xdom[0] + xdom[1]) / 2) - min(datum.ms, dataExtent[1] - dataExtent[0]) / 2, dataExtent[0], max(dataExtent[0], dataExtent[1] - min(datum.ms, dataExtent[1] - dataExtent[0]))) + min(datum.ms, dataExtent[1] - dataExtent[0])]"
+        },
+        // Navigation buttons: left / right (one window), zoom out / in (x2), show all
+        {
+          "events": "@navButtonRect:click",
+          "update": "[clamp((datum.id === 'left' ? xdom[0] - (xdom[1] - xdom[0]) : datum.id === 'right' ? xdom[0] + (xdom[1] - xdom[0]) : ((xdom[0] + xdom[1]) / 2) - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])) / 2), dataExtent[0], max(dataExtent[0], dataExtent[1] - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])))), clamp((datum.id === 'left' ? xdom[0] - (xdom[1] - xdom[0]) : datum.id === 'right' ? xdom[0] + (xdom[1] - xdom[0]) : ((xdom[0] + xdom[1]) / 2) - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])) / 2), dataExtent[0], max(dataExtent[0], dataExtent[1] - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])))) + (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0]))]"
+        },
+        // Mouse wheel: zoom in/out around the cursor, so the time under the mouse stays where it is. 1.002^deltaY gives smooth zoom; limited to 100 ms .. whole data set
+        {
+          "events": [{"type": "wheel", "consume": true, "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'detailLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'pairLine' || event.item.mark.name === 'pairInfoDot' || event.item.mark.name === 'pulseLine' || event.item.mark.name === 'pulseInfoDot' || event.item.mark.name === 'latchLine' || event.item.mark.name === 'latchInfoDot'"}],
+          "update": "[clamp(xdom[0] + clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * (xdom[1] - xdom[0]) - clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)), dataExtent[0], max(dataExtent[0], dataExtent[1] - clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)))), clamp(xdom[0] + clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * (xdom[1] - xdom[0]) - clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)), dataExtent[0], max(dataExtent[0], dataExtent[1] - clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)))) + clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100))]"
+        },
+        // Click-and-drag: while the mouse moves between mousedown and mouseup, shift the window by the distance dragged (converted from pixels to time)
+        {
+          "events": [
+            {
+              "source": "window",
+              "type": "mousemove",
+              "consume": true,
+              "between": [
+                {"type": "mousedown", "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'detailLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'pairLine' || event.item.mark.name === 'pairInfoDot' || event.item.mark.name === 'pulseLine' || event.item.mark.name === 'pulseInfoDot' || event.item.mark.name === 'latchLine' || event.item.mark.name === 'latchInfoDot'"},
+                {"source": "window", "type": "mouseup"}
+              ]
+            }
+          ],
+          "update": "panAnchor ? [clamp(panAnchor[1][0] - (x('plotBackground') - panAnchor[0]) * ((panAnchor[1][1] - panAnchor[1][0]) / (graphWidth - 60)), dataExtent[0], dataExtent[1] - (panAnchor[1][1] - panAnchor[1][0])), clamp(panAnchor[1][0] - (x('plotBackground') - panAnchor[0]) * ((panAnchor[1][1] - panAnchor[1][0]) / (graphWidth - 60)), dataExtent[0], dataExtent[1] - (panAnchor[1][1] - panAnchor[1][0])) + (panAnchor[1][1] - panAnchor[1][0])] : xdom"
         }
       ]
     },
+
     /** Legend **/
-    // Clear the legend when clicking but not interacting with another event
+    // Clear the legend when clicking empty space (or finishing a background drag)
     {
       "name": "clear",
       "value": true,
       "on": [
         {
-          "events": "pointerup[!event.item]",
+          "events": "pointerup[!event.item || event.item.mark.name === 'plotBackground']",
           "update": "true",
           "force": true
         }
@@ -168,29 +196,83 @@
       "value": false,
       "on": [
         {
-          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup || @legendLabel:pointerdown, @legendLabel:pointerup",
+          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup || @legendLabel:pointerdown, @legendLabel:pointerup || @legendSymbolPaired:pointerdown, @legendSymbolPaired:pointerup || @legendLabelPaired:pointerdown, @legendLabelPaired:pointerup || @legendSymbolPulse:pointerdown, @legendSymbolPulse:pointerup || @legendLabelPulse:pointerdown, @legendLabelPulse:pointerup || @legendSymbolLatch:pointerdown, @legendSymbolLatch:pointerup || @legendLabelLatch:pointerdown, @legendLabelLatch:pointerup",
           "update": "event.shiftKey",
           "force": true
         }
       ]
     },
-    // Add clicked items to selected data set
+    // signals to determine value domain min/max values
     {
-      "name": "clicked",
+      "name": "graph_min",
+      "update": "toNumber(extent(pluck(data('dnp3Data'), 'value'))[0])"
+    },
+    {
+      "name": "graph_max",
+      "update": "toNumber(extent(pluck(data('dnp3Data'), 'value'))[1])"
+    },
+    // ensures domain in format [min,max]
+    {
+      "name": "graphExtent",
+      "update": "graph_min > graph_max ? [graph_max, graph_min] : [graph_min, graph_max]"
+    },
+    {
+      "name": "extentClicked",
+      "update": "length(data('selectedAddr')) > 0 ? extent(pluck(data('markData2'), 'value')) : graphExtent"
+    },
+    {
+      "name": "clickedAddr",
       "value": null,
       "on": [
         {
-          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup || @legendLabel:pointerdown, @legendLabel:pointerup",
-          "update": "{value: datum.value}",
+          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup, @legendLabel:pointerdown, @legendLabel:pointerup",
+          "update": "legendMode === 'individual' ? {value: datum.value} : clickedAddr",
           "force": true
         },
         {
-          "events": "@detailLine:pointerdown, @detailLine.pointerup",
-          "update": "{value: datum.addr}",
+          "events": "@legendSymbolPulse:pointerdown, @legendSymbolPulse:pointerup, @legendLabelPulse:pointerdown, @legendLabelPulse:pointerup",
+          "update": "legendMode === 'pulse' ? {value: datum.value} : clickedAddr",
+          "force": true
+        },
+        {
+          "events": "@legendSymbolLatch:pointerdown, @legendSymbolLatch:pointerup, @legendLabelLatch:pointerdown, @legendLabelLatch:pointerup",
+          "update": "legendMode === 'latch' ? {value: datum.value} : clickedAddr",
+          "force": true
+        },
+        {
+          "events": "@detailLine:pointerdown, @detailLine:pointerup",
+          "update": "legendMode === 'individual' ? {value: datum.addr} : clickedAddr",
+          "force": true
+        },
+        {
+          "events": "@pulseLine:pointerdown, @pulseLine:pointerup",
+          "update": "legendMode === 'pulse' ? {value: datum.addr} : clickedAddr",
+          "force": true
+        },
+        {
+          "events": "@latchLine:pointerdown, @latchLine:pointerup",
+          "update": "legendMode === 'latch' ? {value: datum.addr} : clickedAddr",
           "force": true
         }
       ]
     },
+    {
+      "name": "clickedPair",
+      "value": null,
+      "on": [
+        {
+          "events": "@legendSymbolPaired:pointerdown, @legendSymbolPaired:pointerup, @legendLabelPaired:pointerdown, @legendLabelPaired:pointerup",
+          "update": "legendMode === 'paired' ? {value: datum.value} : clickedPair",
+          "force": true
+        },
+        {
+          "events": "@pairLine:pointerdown, @pairLine:pointerup",
+          "update": "legendMode === 'paired' ? {value: datum.pairId} : clickedPair",
+          "force": true
+        }
+      ]
+    },
+
     /** Selection Tables **/
     {
       "name": "ips",
@@ -248,16 +330,8 @@
       "on": [
         {
           "events": [
-            {
-              "markname": "destIps-rect-cell",
-              "type": "wheel",
-              "consume": true
-            },
-            {
-              "markname": "destIps-text-content",
-              "type": "wheel",
-              "consume": true
-            }
+            {"markname": "destIps-rect-cell", "type": "wheel", "consume": true},
+            {"markname": "destIps-text-content", "type": "wheel", "consume": true}
           ],
           "update": "clamp(round(ipsScrollPosition + event.deltaY / abs(event.deltaY) * pow(1.0001, event.deltaY * pow(16, event.deltaMode)), 0), 1, ipsScrollPositionMax)"
         },
@@ -267,30 +341,58 @@
         }
       ]
     },
-
     {
       "name": "potentialDate",
       "value": null,
       "update": "timeParse(pluck(data('ipData'), 'value')[0], '%-m/%-d/%Y')"
-      // pluck(data('destIps'), 'destIp')
     },
     {
       "name": "isDate",
       "value": false,
-      "update": "potentialDate == null ? false : true"
+      "update": "potentialDate != null"
     },
     {
       "name": "markDataset_signal",
-      "update": "data('markDataset') ? pluck(data('markDataset'), 'dataset') : ['']"
+      "update": "length(data('markDataset')) ? pluck(data('markDataset'), 'dataset') : ['']"
     },
     {
       "name": "markDatasetName",
-      "update": "length(markDataset_signal) > 1 ? markDataset_signal : (markDataset_signal[0] === 'dnp3_control' ? 'DNP3 Control' : markDataset_signal[0])"
+      "update": "length(markDataset_signal) > 1 ? markDataset_signal : (markDataset_signal[0] === 'bacnet_property' ? 'BACnet - Analog/Binary IO' : (markDataset_signal[0] === 'dnp3_control' ? 'DNP3 Control' : markDataset_signal))"
+    },
+    {
+      "name": "legendMode",
+      "value": "paired",
+      "bind": {
+        "input": "radio",
+        "name": "Legend Mode:",
+        "options": ["paired", "pulse", "latch", "individual"],
+        "labels": ["Index Pair", "Pulse Hold", "Latch", "Other"]
+      }
+    },
+    // hasRequestRows: true when the data has SELECT/OPERATE rows. Used so the IP list falls back to all IPs if there are none
+    {
+      "name": "hasRequestRows",
+      "update": "length(data('dnp3Req')) > 0"
+    },
+    // customActive: true when valid custom pairs have been typed. Switches the Index Pair view to "only these pairs"
+    {
+      "name": "customActive",
+      "update": "length(data('customPairLookup')) > 0"
+    },
+    // Custom pairs for the Index Pair view, e.g.  0-3, 1-2, 4-5   (blank = default 0-1, 2-3, ...)
+    {
+      "name": "customPairs",
+      "value": "",
+      "bind": {
+        "input": "text",
+        "name": "Custom Pairs:",
+        "debounce": 400,
+        "placeholder": "e.g. 0-3, 1-2   (blank = default 0-1, 2-3, ...)"
+      }
     }
   ],
   ## --------------------------------------------------------------------------------------------------------------------------
   ##  SECTION 2: DATA --------------------------------------------------------------------------------------------------------
-  ##  Define datasets and data normalization to be worked with in schema
   "data": [
     {
       "name": "dnp3Raw",
@@ -304,7 +406,7 @@
                   "match": {
                     "event.dataset": "dnp3_control"
                   }
-                }
+                },
                 "%dashboard_context-must_clause%"
               ],
               "must_not": [
@@ -315,32 +417,33 @@
                 {
                   "range": {
                     "firstPacket": {
-                          "%timefilter%": true
-                      }
+                      "%timefilter%": true
                     }
-                  },
+                  }
+                },
                 {
                   "exists": {
                     "field": "event.action"
                   }
                 },
                 {
-                  "terms":{
-                  "zeek.dnp3_control.function_code": [
-                    "SELECT",
-                    "OPERATE",
-                    "DIRECT_OPERATE",
-                    "DIRECT_OPERATE_NR"
-                  ]
+                  "terms": {
+                    "zeek.dnp3_control.function_code": [
+                      "SELECT",
+                      "OPERATE",
+                      "DIRECT_OPERATE",
+                      "DIRECT_OPERATE_NR",
+                      "RESPONSE"
+                    ]
                   }
                 }
-              ],
+              ]
             }
           },
           "size": 10000,
           "sort": [
             {
-              "timestamp": {
+              "firstPacket": {
                 "order": "asc"
               }
             }
@@ -350,14 +453,15 @@
             "event.dataset",
             "event.id",
             "event.action",
-            "timestamp",
+            "firstPacket",
+            "source.ip",
             "destination.ip",
             "destination.port",
             "zeek.dnp3_control.execute_count",
             "zeek.dnp3_control.index_number",
             "zeek.dnp3_control.on_time",
-            "zeek.dnp3_control.off_time",
-         ]
+            "zeek.dnp3_control.off_time"
+          ]
         }
       },
       "format": {
@@ -370,47 +474,62 @@
           "fields": [
             "_source.event.dataset",
             "_source.event.id",
-            "_source.event.action"
-            "_source.timestamp",
+            "_source.event.action",
+            "_source.firstPacket",
+            "_source.source.ip",
             "_source.destination.ip",
             "_source.destination.port",
             "_source.zeek.dnp3_control.execute_count",
             "_source.zeek.dnp3_control.index_number",
             "_source.zeek.dnp3_control.on_time",
-            "_source.zeek.dnp3_control.off_time",
+            "_source.zeek.dnp3_control.off_time"
           ],
           "as": [
             "dataset",
             "id",
-            "pduService"
+            "pduService",
             "timestamp",
+            "srcIp",
             "destIp",
             "destPort",
             "execute_count",
             "instanceNumber",
             "on_time",
-            "off_time",
-
+            "off_time"
           ]
         },
         {
           "type": "formula",
           "expr": "datum.on_time - datum.off_time",
-          "as": "value"       // duration
+          "as": "value"
+        },
+        {
+          "type": "formula",
+          "expr": "datum.pduService == 'OPERATE:unknown-f:unknown-3' ? 'N/A' : datum.pduService == 'OPERATE' ? 'N/A' : datum.pduService == 'OPERATE:Pulse On' ? 'Close' : datum.pduService == 'OPERATE:Pulse On:Trip' ? 'Close' :  datum.pduService == 'OPERATE:Pulse Off:Close' ? 'Open' : datum.pduService == 'OPERATE:Latch On' ? 'Close' : datum.pduService == 'RESPONSE:Latch On' ? 'Close' : datum.pduService == 'RESPONSE:Pulse On:Trip' ? 'Close' : datum.pduService == 'RESPONSE:Pulse Off:Close' ? 'Open' : datum.pduService == 'SELECT:Latch On' ? 'Close' : datum.pduService == 'SELECT:Pulse On:Trip' ? 'Close' : datum.pduService == 'SELECT:Pulse Off:Close' ? 'Open' : datum.pduService == 'DIRECT_OPERATE:Latch On' ? 'Close' : datum.pduService == 'DIRECT_OPERATE_NR:Latch On' ? 'Close' : datum.pduService == 'DIRECT_OPERATE:Pulse Off' ? 'Open' : 'Unknown' ",
+          "as": "controlState"
         }
       ]
-
     },
+    // ipData: only rows to or from the selected IP, so requests (to the PLC) AND responses (from the PLC) are both kept
     {
       "name": "ipData",
       "source": "dnp3Raw",
       "transform": [
         {
           "type": "filter",
-          "expr": "datum.destIp === selectedIp"
+          "expr": "datum.destIp === selectedIp || datum.srcIp === selectedIp"
         }
       ]
     },
+    // Rows that are not RESPONSE rows: their destination is the PLC
+    {
+      "name": "dnp3Req",
+      "source": "dnp3Raw",
+      "transform": [
+        {"type": "filter", "expr": "indexof(datum.pduService + '', 'RESPONSE') !== 0"}
+      ]
+    },
+    // dnp3Data: cleans the IP rows (numbers, values) and keeps only the fields the graph needs
     {
       "name": "dnp3Data",
       "source": "ipData",
@@ -432,21 +551,40 @@
             "dataset",
             "id",
             "timestamp",
+            "srcIp",
             "destIp",
             "destPort",
             "pduService",
             "execute_count",
             "instanceNumber",
             "value",
+            "controlState"
           ]
         }
       ]
     },
+    // Parses the customPairs text ("0-3, 1-2") into one row per address: addr, label ("0-3"), order. The order you type the two numbers in does not matter ("10-5" = "5-10")
+    {
+      "name": "customPairLookup",
+      "values": [{}],
+      "transform": [
+        {"type": "formula", "expr": "split(customPairs, ',')", "as": "parts"},
+        {"type": "flatten", "fields": ["parts"], "as": ["part"]},
+        {"type": "formula", "expr": "toNumber(split(trim(datum.part), '-')[0])", "as": "a"},
+        {"type": "formula", "expr": "toNumber(split(trim(datum.part), '-')[1])", "as": "b"},
+        {"type": "filter", "expr": "datum.a != null && datum.b != null && isFinite(datum.a) && isFinite(datum.b)"},
+        // The label is always written smaller number first, so "10-5" and "5-10" are the same pair and plot the same way
+        {"type": "formula", "expr": "min(datum.a, datum.b) + '-' + max(datum.a, datum.b)", "as": "label"},
+        {"type": "formula", "expr": "min(datum.a, datum.b)", "as": "order"},
+        {"type": "fold", "fields": ["a", "b"], "as": ["which", "addr"]},
+        {"type": "project", "fields": ["addr", "label", "order"]}
+      ]
+    },
+    // markData: the main table every view draws from. Adds func (SELECT/OPERATE/RESPONSE...), addr (the point address), and the pair fields:
+    // cLabel/cOrder come from customPairLookup; pairId is the custom label or the default pair "0-1", "2-3"...; pairOrder keeps pairs sorted by number
     {
       "name": "markData",
-      "source": [
-        "dnp3Data",
-      ],
+      "source": ["dnp3Data"],
       "transform": [
         {
           "type": "formula",
@@ -458,41 +596,82 @@
           "expr": "datum.instanceNumber",
           "as": "addr"
         },
+        // Match each row's addr against the custom pairs typed by the user (cLabel is empty when the address is not in a custom pair)
+        {
+          "type": "lookup",
+          "from": "customPairLookup",
+          "key": "addr",
+          "fields": ["addr"],
+          "values": ["label", "order"],
+          "as": ["cLabel", "cOrder"]
+        },
+        // pairId: the label for the pair (custom if typed, otherwise addresses grouped two at a time)
+        {
+          "type": "formula",
+          "as": "pairId",
+          "expr": "datum.cLabel != null ? datum.cLabel : (floor(datum.addr / 2) * 2 + '-' + (floor(datum.addr / 2) * 2 + 1))"
+        },
+        // pairOrder: number used only to sort pairs in the legend and colours
+        {
+          "type": "formula",
+          "as": "pairOrder",
+          "expr": "datum.cOrder != null ? datum.cOrder : floor(datum.addr / 2) * 2"
+        },
         {
           "type": "project",
           "fields": [
             "dataset",
             "id",
             "timestamp",
+            "srcIp",
             "destIp",
             "destPort",
             "func",
             "execute_count",
             "addr",
+            "pairId",
+            "pairOrder",
+            "cLabel",
             "value",
+            "controlState"
           ]
         }
+      ]
+    },
+    // customPairByAddr: for each address, the list of ALL the custom pairs it is in (an address can be in more than one, e.g. "4-5, 5-10" puts 5 in both)
+    {
+      "name": "customPairByAddr",
+      "source": "customPairLookup",
+      "transform": [
+        {"type": "aggregate", "groupby": ["addr"], "ops": ["values"], "fields": ["label"], "as": ["plist"]}
+      ]
+    },
+    // Index Pair view: when custom pairs are typed in, only those addresses are shown.
+    // A record whose address is in several custom pairs is repeated once for each pair, so every pair gets all of its address's points.
+    // With no custom pairs typed, each record is in its default pair ("0-1", "2-3"...)
+    {
+      "name": "pairData",
+      "source": "markData",
+      "transform": [
+        {"type": "lookup", "from": "customPairByAddr", "key": "addr", "fields": ["addr"], "values": ["plist"], "as": ["plist"]},
+        {"type": "filter", "expr": "!customActive || (datum.plist && length(datum.plist) > 0)"},
+        {"type": "formula", "as": "plist2", "expr": "customActive ? datum.plist : [{'label': datum.pairId, 'order': datum.pairOrder}]"},
+        {"type": "flatten", "fields": ["plist2"], "as": ["pp"]},
+        {"type": "formula", "as": "pairId", "expr": "datum.pp.label"},
+        {"type": "formula", "as": "pairOrder", "expr": "datum.pp.order"},
+        // collect + sort by time: lines are drawn in the order of the data, so without this a pair line can zig-zag (the diagonal lines)
+        {"type": "collect", "sort": {"field": "timestamp"}}
       ]
     },
     // Group unique IPs
     {
       "name": "destIps",
-      "source": [
-        "dnp3Raw"
-      ],
+      "source": ["dnp3Raw"],
       "transform": [
-        {
-          "type": "aggregate",
-          "groupby": [
-            "destIp"
-          ]
-        },
-        {
-          "type": "collect",
-          "sort": {
-            "field": "destIp"
-          }
-        }
+        // List PLC IPs (destinations of SELECT / OPERATE rows); falls back to every IP if there are no such rows
+        {"type": "filter", "expr": "!hasRequestRows || indexof(datum.pduService + '', 'RESPONSE') !== 0"},
+        {"type": "aggregate", "groupby": ["destIp"]},
+        {"type": "collect", "sort": {"field": "destIp"}}
       ]
     },
     // Hack for the table, filters only the position in the table
@@ -506,25 +685,36 @@
         }
       ]
     },
-    // Holds selected legend items
     {
-      "name": "selected",
+      "name": "selectedAddr",
+      "values": [],
       "on": [
+        {"trigger": "clear", "remove": true},
+        {"trigger": "!shift", "remove": true},
+        {"trigger": "!shift && clickedAddr", "insert": "clickedAddr"},
+        {"trigger": "shift && clickedAddr", "toggle": "clickedAddr"}
+      ]
+    },
+    // selectedPair: the pairs clicked in the legend. Cleared when the custom pairs text changes
+    {
+      "name": "selectedPair",
+      "values": [],
+      "on": [
+        {"trigger": "clear", "remove": true},
+        // Typing new custom pairs unselects any pair that was clicked
+        {"trigger": "customPairs", "remove": true},
+        {"trigger": "!shift", "remove": true},
+        {"trigger": "!shift && clickedPair", "insert": "clickedPair"},
+        {"trigger": "shift && clickedPair", "toggle": "clickedPair"}
+      ]
+    },
+    {
+      "name": "markData2",
+      "source": "markData",
+      "transform": [
         {
-          "trigger": "clear",
-          "remove": true
-        },
-        {
-          "trigger": "!shift",
-          "remove": true
-        },
-        {
-          "trigger": "!shift && clicked",
-          "insert": "clicked"
-        },
-        {
-          "trigger": "shift && clicked",
-          "toggle": "clicked"
+          "type": "filter",
+          "expr": "length(data('selectedAddr')) > 0 ? datum.addr == pluck(data('selectedAddr'), 'value') : datum.addr == -1"
         }
       ]
     },
@@ -532,38 +722,223 @@
       "name": "markDataset",
       "source": "markData",
       "transform": [
+        {"type": "aggregate", "groupby": ["dataset"]}
+      ]
+    },
+
+    /** Other records: everything that falls outside Index Pair (a custom pair), Pulse Hold and Latch **/
+    // addrData: drop the pulse and latch rows, and (when custom pairs are typed) the rows whose address is in a custom pair. What is left is shown in the Address view
+    {
+      "name": "addrData",
+      "source": "markData",
+      "transform": [
+        {"type": "formula", "as": "operateType", "expr": "split(datum.func, ':')[1]"},
+        {"type": "filter", "expr": "!test(/pulse/i, datum.operateType) && !test(/latch/i, datum.operateType) && (!customActive || datum.cLabel == null)"}
+      ]
+    },
+
+    /** Latch events **/
+    {
+      "name": "latchEvents",
+      "source": "markData",
+      "transform": [
+        {"type": "formula", "as": "operateType", "expr": "split(datum.func, ':')[1]"},
+        {"type": "filter", "expr": "test(/latch/i, datum.operateType)"},
+        {"type": "formula", "as": "controlState", "expr": "test(/on$/i, datum.operateType) ? 'Close' : 'Open'"},
+        {"type": "collect", "sort": {"field": ["addr", "timestamp"]}}
+      ]
+    },
+
+    /** Pulse events: SELECT + OPERATE + RESPONSE rows of one command are tied together **/
+    // pulseEvents steps: 1) keep pulse rows, 2) work out the target state (On = Close, Off = Open), 3) sort per address, 4) group rows into commands (cmdId), 5) work out the state before the pulse (cmdPrior) and whether it changed anything
+    {
+      "name": "pulseEvents",
+      "source": "markData",
+      "transform": [
+        {"type": "formula", "as": "operateType", "expr": "split(datum.func, ':')[1]"},
+        {"type": "filter", "expr": "test(/pulse/i, datum.operateType)"},
+        {"type": "formula", "as": "targetState", "expr": "test(/on$/i, datum.operateType) ? 'Close' : 'Open'"},
+        {"type": "collect", "sort": {"field": ["addr", "timestamp"]}},
+        {"type": "formula", "as": "endTimestamp", "expr": "datum.timestamp + toNumber(datum.value)"},
         {
-          "type": "aggregate",
-          "groupby": ["dataset"],
-        }
+          "type": "window",
+          "groupby": ["addr"],
+          "sort": {"field": "timestamp"},
+          "ops": ["first_value", "row_number", "lag", "lag"],
+          "fields": ["targetState", null, "endTimestamp", "targetState"],
+          "params": [0, 0, 1, 1],
+          "as": ["firstTargetState", "rowNum", "prevEnd", "prevTarget"]
+        },
+        // A row that starts while the previous row's pulse is still holding (same state) belongs to the same command
+        {"type": "formula", "as": "newCmd", "expr": "(isValid(datum.prevEnd) && datum.timestamp < datum.prevEnd && datum.targetState === datum.prevTarget) ? 0 : 1"},
+        {
+          "type": "window",
+          "groupby": ["addr"],
+          "sort": {"field": "timestamp"},
+          "ops": ["sum"],
+          "fields": ["newCmd"],
+          "as": ["cmdId"]
+        },
+        // Facts about the command, taken from its first row
+        {
+          "type": "window",
+          "groupby": ["addr", "cmdId"],
+          "sort": {"field": "timestamp"},
+          "ops": ["first_value", "first_value", "first_value"],
+          "fields": ["rowNum", "endTimestamp", "targetState"],
+          "as": ["cmdRow", "cmdEnd", "cmdTarget"]
+        },
+        {"type": "formula", "as": "baselineState", "expr": "datum.firstTargetState === 'Close' ? 'Open' : 'Close'"},
+        {"type": "formula", "as": "cmdPrior", "expr": "datum.cmdRow === 1 ? null : datum.baselineState"},
+        {"type": "formula", "as": "isLead", "expr": "datum.newCmd === 1 ? 1 : 0"},
+        {"type": "formula", "as": "cmdNoChange", "expr": "isValid(datum.cmdPrior) && datum.cmdPrior === datum.cmdTarget"},
+        // State the point is in BEFORE the OPERATE: the prior state (or the opposite of the target for the first command)
+        {"type": "formula", "as": "cmdBefore", "expr": "isValid(datum.cmdPrior) ? datum.cmdPrior : (datum.targetState === 'Close' ? 'Open' : 'Close')"},
+        // Time of the OPERATE row in this command (empty on every other row)...
+        {"type": "formula", "as": "opTs", "expr": "indexof(datum.func + '', 'OPERATE') >= 0 ? datum.timestamp : null"},
+        // ...copied to every row of the command, so SELECT and RESPONSE rows know when the OPERATE happened
+        {
+          "type": "window",
+          "groupby": ["addr", "cmdId"],
+          "sort": {"field": "timestamp"},
+          "ops": ["min"],
+          "fields": ["opTs"],
+          "frame": [null, null],
+          "as": ["cmdOpTs"]
+        },
+        // When the pulse ends: counted from the OPERATE (not from the SELECT)
+        {"type": "formula", "as": "holdEnd", "expr": "isValid(datum.cmdOpTs) ? datum.cmdOpTs + toNumber(datum.value) : datum.endTimestamp"}
+      ]
+    },
+    // One node for every row of the command (SELECT, OPERATE, RESPONSE), at its own time.
+    // The state only switches to Open/Close once the OPERATE row is reached: rows before it stay in the prior state
+    {
+      "name": "pulseStepNodes",
+      "source": "pulseEvents",
+      "transform": [
+        {"type": "formula", "as": "nodeTimestamp", "expr": "datum.timestamp"},
+        {"type": "formula", "as": "controlState", "expr": "(isValid(datum.cmdOpTs) && datum.timestamp >= datum.cmdOpTs) ? datum.targetState : datum.cmdBefore"},
+        {"type": "formula", "as": "nodeRole", "expr": "'step'"},
+        {"type": "formula", "as": "nodeOrder", "expr": "1"}
+      ]
+    },
+    // Prior state, hold end and revert: once per command.
+    // PRIOR only appears when the command does not start with a SELECT (a SELECT already sits in the prior state)
+    {
+      "name": "pulsePriorNodes",
+      "source": "pulseEvents",
+      "transform": [
+        {"type": "filter", "expr": "datum.isLead === 1 && isValid(datum.cmdPrior) && datum.cmdPrior !== datum.targetState && indexof(datum.func + '', 'SELECT') !== 0"},
+        {"type": "formula", "as": "nodeTimestamp", "expr": "datum.timestamp"},
+        {"type": "formula", "as": "controlState", "expr": "datum.cmdPrior"},
+        {"type": "formula", "as": "nodeRole", "expr": "'prior'"},
+        {"type": "formula", "as": "nodeOrder", "expr": "0"}
+      ]
+    },
+    // Hold: where the pulse ends (OPERATE time + duration) with the pulsed state
+    {
+      "name": "pulseHoldNodes",
+      "source": "pulseEvents",
+      "transform": [
+        {"type": "filter", "expr": "datum.isLead === 1 && !datum.cmdNoChange && isValid(datum.cmdOpTs)"},
+        {"type": "formula", "as": "nodeTimestamp", "expr": "datum.holdEnd"},
+        {"type": "formula", "as": "controlState", "expr": "datum.targetState"},
+        {"type": "formula", "as": "nodeRole", "expr": "'hold'"},
+        {"type": "formula", "as": "nodeOrder", "expr": "2"}
+      ]
+    },
+    // Revert: same time as the hold end, but back at the state before the pulse
+    {
+      "name": "pulseRevertNodes",
+      "source": "pulseEvents",
+      "transform": [
+        {"type": "filter", "expr": "datum.isLead === 1 && !datum.cmdNoChange && isValid(datum.cmdOpTs)"},
+        {"type": "formula", "as": "nodeTimestamp", "expr": "datum.holdEnd"},
+        {"type": "formula", "as": "controlState", "expr": "isValid(datum.cmdPrior) ? datum.cmdPrior : (datum.targetState === 'Close' ? 'Open' : 'Close')"},
+        {"type": "formula", "as": "nodeRole", "expr": "'revert'"},
+        {"type": "formula", "as": "nodeOrder", "expr": "3"}
+      ]
+    },
+    // pulseStateData: all node types merged and sorted, so the Pulse Hold line goes prior -> SELECT/OPERATE/RESPONSE -> hold -> revert for each command
+    {
+      "name": "pulseStateData",
+      "source": ["pulseStepNodes", "pulsePriorNodes", "pulseHoldNodes", "pulseRevertNodes"],
+      "transform": [
+        // Command by command: prior, then the steps in time order, then hold, then revert
+        {"type": "collect", "sort": {"field": ["addr", "cmdId", "nodeOrder", "nodeTimestamp"]}}
+      ]
+    },
+
+    /** Symbol key (shown above the legend): Pulse Hold has its own list, every other view shares one **/
+    {
+      "name": "symbolKey",
+      "values": [
+        {"set": "pulse", "row": 0, "sym": "\u2715", "label": "PRIOR"},
+        {"set": "pulse", "row": 1, "sym": "\u25BD", "label": "SELECT"},
+        {"set": "pulse", "row": 2, "sym": "\u25A1", "label": "OPERATE"},
+        {"set": "pulse", "row": 3, "sym": "\u25B3", "label": "RESPONSE"},
+        {"set": "pulse", "row": 4, "sym": "\u25CB", "label": "HOLD"},
+        {"set": "pulse", "row": 5, "sym": "\u25C7", "label": "REVERT"},
+        {"set": "std", "row": 0, "sym": "\u25BD", "label": "SELECT"},
+        {"set": "std", "row": 1, "sym": "\u25A1", "label": "OPERATE"},
+        {"set": "std", "row": 2, "sym": "\u25B3", "label": "RESPONSE"},
+        {"set": "std", "row": 3, "sym": "\u25C7", "label": "DIRECT OPERATE"},
+        {"set": "std", "row": 4, "sym": "+", "label": "UNKNOWN OPERATE"}
+      ]
+    },
+    // symbolKeyShown: only the key rows for the current view (Pulse Hold has its own list, other views share one)
+    {
+      "name": "symbolKeyShown",
+      "source": "symbolKey",
+      "transform": [
+        {"type": "filter", "expr": "datum.set === (legendMode === 'pulse' ? 'pulse' : 'std')"}
+      ]
+    },
+
+    /** Quick time-range buttons **/
+    {
+      "name": "rangeOptions",
+      "values": [
+        {"label": "1 sec", "ms": 1000},
+        {"label": "5 sec", "ms": 5000},
+        {"label": "10 sec", "ms": 10000},
+        {"label": "30 sec", "ms": 30000},
+        {"label": "1 min", "ms": 60000},
+        {"label": "5 min", "ms": 300000},
+        {"label": "10 min", "ms": 600000},
+        {"label": "30 min", "ms": 1800000},
+        {"label": "1 hour", "ms": 3600000},
+        {"label": "4 hour", "ms": 14400000},
+        {"label": "8 hour", "ms": 28800000}
       ]
     }
   ],
   ## --------------------------------------------------------------------------------------------------------------------------
   ##  SECTION 3: Scales -------------------------------------------------------------------------------------------------------
-  ##  Maps data values to either categorical data or numerical data to change the way the data presents visually
-   
   "scales": [
     {
       "name": "color",
       "type": "ordinal",
-      "domain": {
-        "data": "markData",
-        "field": "addr",
-        "sort": true
-      },
-      "range": {
-        "scheme": "category20"
-      }
+      "domain": {"data": "markData", "field": "addr", "sort": true},
+      "range": {"scheme": "category20"}
+    },
+    {
+      "name": "colorAddr",
+      "type": "ordinal",
+      "domain": {"data": "addrData", "field": "addr", "sort": true},
+      "range": {"scheme": "category20"}
+    },
+    {
+      "name": "colorPaired",
+      "type": "ordinal",
+      "domain": {"data": "pairData", "field": "pairId", "sort": {"field": "pairOrder", "op": "min"}},
+      "range": {"scheme": "category10"}
     },
     {
       "name": "nodeSize",
       "type": "linear",
-      "domain": {
-        "data": "dnp3Raw",
-        "field": "execute_count"
-      },
-      "range": [100,300],
+      "domain": {"data": "dnp3Raw", "field": "execute_count"},
+      "range": [100, 300],
       "zero": true
     },
     {
@@ -575,81 +950,66 @@
     {
       "name": "ipsScaleScrollBarY",
       "type": "linear",
-      "domain": [
-        1,
-        {
-          "signal": "ipsScrollPositionMax"
-        }
-      ],
-      "range": [
-        0,
-        {
-          "signal": "rowHeight * ipsToDisplay - ipsScrollBarHeight - 1"
-        }
-      ]
+      "domain": [1, {"signal": "ipsScrollPositionMax"}],
+      "range": [0, {"signal": "rowHeight * ipsToDisplay - ipsScrollBarHeight - 1"}]
     },
+    {
+      "name": "minimapScale",
+      "type": "time",
+      "domain": {"signal": "dataExtent"},
+      "range": [0, {"signal": "graphWidth"}]
+    }
   ],
   ## --------------------------------------------------------------------------------------------------------------------------
   ##  SECTION 5: Marks --------------------------------------------------------------------------------------------------------
-  ##  Determines how the data visually appears in the visualization
-  /****** START MAIN GRAPH MARKS ******/
   "marks": [
+    // Transparent layer UNDER the chart that catches wheel and drag on empty plot space
+    {
+      "type": "rect",
+      "name": "plotBackground",
+      "encode": {
+        "enter": {
+          "x": {"value": 0},
+          "y": {"value": 0},
+          "fill": {"value": "#000000"},
+          "fillOpacity": {"value": 0.01}
+        },
+        "update": {
+          "width": {"signal": "graphWidth"},
+          "height": {"signal": "upperHeight"}
+        }
+      }
+    },
+
+    /****** START MAIN GRAPH MARKS ******/
     {
       "type": "group",
       "name": "detail",
       "encode": {
         "enter": {
-          "height": {
-            "signal": "upperHeight"
-          },
-          "width": {
-            "signal": "graphWidth"
-          }
+          "height": {"signal": "upperHeight"},
+          "width": {"signal": "graphWidth"}
         }
       },
       "title": {
-        "text": {
-          "signal": "'Detailed Graph: ' + markDatasetName"
-        },
+        "text": {"signal": "'Detailed Graph: ' + markDatasetName"},
         "orient": "top",
         "align": "center"
       },
       "scales": [
+        // xScale: time axis. range starts 30 px in from each side so the first and last points are not on the Y axis or the edge
         {
           "name": "xScale",
           "type": "time",
-          "domain": {
-            "data": "markData",
-            "field": "timestamp"
-          },
-          "domainRaw": {
-            "signal": "xDetailZoom"
-          },
-          "range": [
-            0,
-            {
-              "signal": "graphWidth"
-            }
-          ],
-          "nice": true
+          "domainRaw": {"signal": "xdom"},
+          "range": [30, {"signal": "graphWidth - 30"}],
+          "nice": false
         },
         {
           "name": "yScale",
-          "type": "symlog",
-          "domain": {
-            "data": "markData",
-            "field": "value"
-          },
-          "domainRaw": {
-            "signal": "yDetailZoom"
-          },
-          "range": [
-            {
-              "signal": "upperHeight - 10"
-            },
-            10
-          ],
-          "nice": true
+          "type": "point",
+          "domain": ["Unknown", "Close", "Open", "N/A"],
+          "range": [0, {"signal": "upperHeight - 10"}]
         }
       ],
       "axes": [
@@ -660,44 +1020,43 @@
           "format": "%m-%d-%Y %H:%M:%S",
           "formatType": "time",
           "labelAngle": -30,
-          "labelPadding": {
-            "signal": "50 * paddingScale"
-          },
-          "labelFontSize": {
-            "signal": "labelFontSize * 0.95"
-          },
+          "labelPadding": {"signal": "50 * paddingScale"},
+          "labelFontSize": {"signal": "labelFontSize * 0.95"},
           "grid": true
         },
         {
           "scale": "yScale",
-          "title": "Values",
-          "orient": "left",
-          // "labelSeparation": 100
-          "labelOverlap": true
+          "title": "Operation State",
+          "orient": "left"
         }
       ],
       "legends": [
         {
-          "title": "PLC Address",
-          "stroke": "color",
-          "fill": "color",
+          "title": {"signal": "legendMode === 'individual' ? 'PLC Address - Other' : ''"},
+          "stroke": "colorAddr",
+          "fill": "colorAddr",
+          "orient": "none",
           "encode": {
+            "legend": {
+              "update": {
+                "x": {"signal": "legendMode === 'individual' ? graphWidth + 75 : 0"},
+                "y": {"signal": "400"},
+                "opacity": [
+                  {"test": "legendMode !== 'individual'", "value": 0},
+                  {"value": 1}
+                ]
+              }
+            },
             "symbols": {
               "name": "legendSymbol",
               "interactive": true,
               "update": {
                 "opacity": [
-                  {
-                    "test": "!length(data('selected')) || indata('selected', 'value', datum.value)",
-                    "value": 0.7
-                  },
-                  {
-                    "value": 0.15
-                  }
+                  {"test": "legendMode !== 'individual'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 0.7},
+                  {"value": 0.15}
                 ],
-                "cursor": {
-                  "value": "pointer"
-                }
+                "cursor": {"value": "pointer"}
               }
             },
             "labels": {
@@ -705,513 +1064,440 @@
               "interactive": true,
               "update": {
                 "opacity": [
-                  {
-                    "test": "!length(data('selected')) || indata('selected', 'value', datum.value)",
-                    "value": 1
-                  },
-                  {
-                    "value": 0.25
-                  }
+                  {"test": "legendMode !== 'individual'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 1},
+                  {"value": 0.25}
                 ],
-                "text": {
-                  "signal": "'Address ' + datum.label"
-                },
-                "cursor": {
-                  "value": "pointer"
-                }
+                "text": {"signal": "'Address ' + datum.label"},
+                "cursor": {"value": "pointer"}
+              }
+            }
+          }
+        },
+        {
+          "title": {"signal": "legendMode === 'paired' ? 'PLC Address - Index Pair' : ''"},
+          "stroke": "colorPaired",
+          "fill": "colorPaired",
+          "orient": "none",
+          "encode": {
+            "legend": {
+              "update": {
+                "x": {"signal": "legendMode === 'paired' ? graphWidth + 75 : 0"},
+                "y": {"signal": "400"},
+                "opacity": [
+                  {"test": "legendMode !== 'paired'", "value": 0},
+                  {"value": 1}
+                ]
+              }
+            },
+            "symbols": {
+              "name": "legendSymbolPaired",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'paired'", "value": 0},
+                  {"test": "!length(data('selectedPair')) || indata('selectedPair', 'value', datum.value)", "value": 0.7},
+                  {"value": 0.15}
+                ],
+                "cursor": {"value": "pointer"}
+              }
+            },
+            "labels": {
+              "name": "legendLabelPaired",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'paired'", "value": 0},
+                  {"test": "!length(data('selectedPair')) || indata('selectedPair', 'value', datum.value)", "value": 1},
+                  {"value": 0.25}
+                ],
+                "text": {"signal": "'Address ' + datum.label"},
+                "cursor": {"value": "pointer"}
+              }
+            }
+          }
+        },
+        {
+          "title": {"signal": "legendMode === 'pulse' ? 'PLC Address - Pulse Hold' : ''"},
+          "stroke": "color",
+          "fill": "color",
+          "orient": "none",
+          "columns": 1,
+          "encode": {
+            "legend": {
+              "update": {
+                "x": {"signal": "legendMode === 'pulse' ? graphWidth + 75 : 0"},
+                "y": {"signal": "400"},
+                "opacity": [
+                  {"test": "legendMode !== 'pulse'", "value": 0},
+                  {"value": 1}
+                ]
+              }
+            },
+            "symbols": {
+              "name": "legendSymbolPulse",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'pulse'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 0.7},
+                  {"value": 0.15}
+                ],
+                "cursor": {"value": "pointer"}
+              }
+            },
+            "labels": {
+              "name": "legendLabelPulse",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'pulse'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 1},
+                  {"value": 0.25}
+                ],
+                "text": {"signal": "'Address ' + datum.label"},
+                "cursor": {"value": "pointer"}
+              }
+            }
+          }
+        },
+        {
+          "title": {"signal": "legendMode === 'latch' ? 'PLC Address - Latch' : ''"},
+          "stroke": "color",
+          "fill": "color",
+          "orient": "none",
+          "columns": 1,
+          "encode": {
+            "legend": {
+              "update": {
+                "x": {"signal": "legendMode === 'latch' ? graphWidth + 75 : 0"},
+                "y": {"signal": "400"},
+                "opacity": [
+                  {"test": "legendMode !== 'latch'", "value": 0},
+                  {"value": 1}
+                ]
+              }
+            },
+            "symbols": {
+              "name": "legendSymbolLatch",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'latch'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 0.7},
+                  {"value": 0.15}
+                ],
+                "cursor": {"value": "pointer"}
+              }
+            },
+            "labels": {
+              "name": "legendLabelLatch",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {"test": "legendMode !== 'latch'", "value": 0},
+                  {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.value)", "value": 1},
+                  {"value": 0.25}
+                ],
+                "text": {"signal": "'Address ' + datum.label"},
+                "cursor": {"value": "pointer"}
               }
             }
           }
         }
       ],
       "marks": [
+        // Symbol key: one entry per line, same style in every view
+        {
+          "type": "text",
+          "name": "symbolKeyText",
+          "from": {"data": "symbolKeyShown"},
+          "interactive": false,
+          "encode": {
+            "update": {
+              // Placed right of the graph, starting at y=310, 13 px per line; the legends below start at y=400 so they never overlap
+              "x": {"signal": "graphWidth + 75"},
+              "y": {"signal": "310 + datum.row * 13"},
+              "fontSize": {"value": 10},
+              "fill": {"value": "#9fb0c0"},
+              "text": {"signal": "datum.sym + '  ' + datum.label"}
+            }
+          }
+        },
+        // Section for By Address: only the records that are NOT in Index Pair (a custom pair), Pulse Hold or Latch (see addrData)
         {
           "type": "group",
           "clip": true,
           "encode": {
             "enter": {
-              "height": {
-                "field": {
-                  "group": "height"
-                }
-              },
-              "width": {
-                "field": {
-                  "group": "width"
-                }
-              }
+              "height": {"field": {"group": "height"}},
+              "width": {"field": {"group": "width"}}
             }
           },
           "from": {
-            // Separate data points by addr for graphing
-            "facet": {
-              "name": "series",
-              "data": "markData",
-              "groupby": "addr"
-            }
+            "facet": {"name": "series", "data": "addrData", "groupby": "addr"}
           },
           "marks": [
             {
               "type": "line",
               "name": "detailLine",
-              "from": {
-                "data": "series"
-              },
+              "from": {"data": "series"},
               "interactive": true,
               "encode": {
                 "update": {
-                  "x": {
-                    "scale": "xScale",
-                    "field": "timestamp"
-                  },
-                  "y": {
-                    "scale": "yScale",
-                    "field": "value"
-                  },
-                  "interpolate": {
-                    "signal": "interpolate"
-                  },
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "interpolate": {"signal": "interpolate"},
                   "opacity": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "value": 1
-                    },
-                    {
-                      "value": 0.05
-                    }
+                    {"test": "legendMode !== 'individual'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
                   ],
                   "stroke": [
                     {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "scale": "color",
+                      "test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)",
+                      "scale": "colorAddr",
                       "field": "addr"
                     },
-                    {
-                      "value": "#ccc"
-                    }
+                    {"value": "#ccc"}
                   ],
-                  "cursor": {
-                    "value": "pointer"
-                  }
+                  "cursor": {"value": "pointer"}
                 }
-              }
+              },
+              "sort": {"field": "timestamp"}
             },
             {
-              // TODO different symbol for registers vs coils
               "type": "symbol",
               "name": "infoDot",
-              "from": {
-                "data": "series"
-              },
+              "from": {"data": "series"},
               "encode": {
                 "update": {
-                  "x": {
-                    "scale": "xScale",
-                    "field": "timestamp"
-                  },
-                  "y": {
-                    "scale": "yScale",
-                    "field": "value"
-                  },
-                  "interpolate": {
-                    "signal": "interpolate"
-                  },
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "interpolate": {"signal": "interpolate"},
                   "tooltip": {
-                    "signal": "{ 'Dataset': datum.dataset, 'PLC IP:Port': datum.destIp + ':' + datum.destPort, 'Address': datum.addr, 'Function': datum.func, 'Execute Count': datum.execute_count, 'Duration (ms)': datum.value,  'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }"
+                    "signal": "legendMode === 'individual' && (!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)) ? ({ 'Dataset': datum.dataset, 'Source IP': datum.srcIp, 'Dest IP:Port': datum.destIp + ':' + datum.destPort, 'Address': datum.addr, 'Function': datum.func, 'Execute Count': datum.execute_count, 'Duration (ms)': datum.value, 'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }) : null"
                   },
                   "opacity": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "value": 1
-                    },
-                    {
-                      "value": 0.25
-                    }
+                    {"test": "legendMode !== 'individual'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
                   ],
                   "fill": [
                     {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "signal": "(datum.addr === hoveredTimestamp[0] && datum.timestamp === hoveredTimestamp[1]) ? 'orange' : scale('color', datum.addr)"
-                    }
-                  ],
-                  "size": [ 
-                    {
-                      "test": "datum.execute_count === '0'",
-                      "value": [50]
+                      "test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)",
+                      "signal": "(datum.addr === hoveredTimestamp[0] && datum.timestamp === hoveredTimestamp[1]) ? 'orange' : scale('colorAddr', datum.addr)"
                     },
-                    {
-                      "scale": "nodeSize", "field": "execute_count"
-                    } 
+                    {"value": "#ccc"}
+                  ],
+                  "size": [
+                    {"test": "legendMode !== 'individual'", "value": 0},
+                    {"test": "datum.execute_count === '0'", "value": 200},
+                    {"scale": "nodeSize", "field": "execute_count"}
                   ],
                   "shape": {"scale": "nodeShape", "field": "func"}
                 }
               }
             }
           ]
-        }
-      ]
-    },
-    /****** START OVERVIEW GRAPH ******/
-    {
-      "type": "group",
-      "name": "overview",
-      "encode": {
-        "enter": {
-          "y": {
-            "signal": "overviewGraphY"
-          },
-          "height": {
-            "signal": "lowerHeight"
-          },
-          "width": {
-            "signal": "graphWidth"
-          },
-          "fill": {
-            "value": "transparent"
-          },
-          "cursor": {
-            "value": "crosshair"
-          }
-        }
-      },
-      "title": {
-        "text": "Overview Selection Graph",
-        "orient": "bottom",
-        "align": "center"
-      },
-      "signals": [
-        // Holds click-drag coordinates
-        {
-          "name": "brush",
-          "value": [
-            0,
-            0
-          ],
-          "on": [
-            {
-              "events": "@overview:pointerdown",
-              "update": "[[x(), x()], [y('overview'), y('overview')]]"
-            },
-            {
-              "events": "[@overview:pointerdown, window:pointerup] > @overview:pointermove!",
-              "update": "[[brush[0][0], clamp(x(), 0, graphWidth)], [brush[1][0], clamp(y('overview'), -5, lowerHeight + 10)]]"
-              // + 5 allows the selection to go slightly lower than the minimum value
-            },
-            {
-              "events": {
-                "signal": "delta"
-              },
-              "update": "[clampRange([anchor[0][0] + delta[0], anchor[0][1] + delta[0]], 0, graphWidth), clampRange([anchor[1][0] + delta[1], anchor[1][1] + delta[1]], 0, lowerHeight + 5)]"
-            }
-          ]
         },
-        {
-          "name": "anchor",
-          "value": null,
-          "on": [
-            {
-              "events": "@brushRect:pointerdown",
-              "update": "slice(brush)"
-            }
-          ]
-        },
-        {
-          "name": "down",
-          "value": [
-            0,
-            0
-          ],
-          "on": [
-            {
-              "events": "@brushRect:pointerdown",
-              "update": "[x(), y('overview')]"
-            }
-          ]
-        },
-        {
-          "name": "delta",
-          "value": [
-            0,
-            0
-          ],
-          "on": [
-            {
-              "events": "[@brushRect:pointerdown, window:pointerup] > @brushRect:pointermove!",
-              "update": "[x() - down[0],  y('overview') - down[1]]"
-            }
-          ]
-        },
-        // Calculates and pushes X scale outward
-        {
-          "name": "xDetailZoom",
-          "push": "outer",
-          "on": [
-            {
-              "events": {
-                "signal": "brush"
-              },
-              "update": "(span(brush[0]) ? invert('xOverview', brush[0]) : null)"
-            }
-          ]
-        },
-        // Calculates and pushes Y scale outward
-        {
-          "name": "yDetailZoom",
-          "push": "outer",
-          "on": [
-            {
-              "events": {
-                "signal": "brush"
-              },
-              "update": "(span(brush[1]) ? reverse(invert('yOverview', brush[1])) : null)"
-            }
-          ]
-        }
-      ],
-      "scales": [
-        {
-          "name": "xOverview",
-          "type": "time",
-          "range": [
-            0,
-            {
-              "signal": "graphWidth"
-            }
-          ],
-          "nice": true,
-          "domain": {
-            "data": "markData",
-            "field": "timestamp"
-          }
-        },
-        {
-          "name": "yOverview",
-          "type": "symlog",
-          "range": [
-            {
-              "signal": "lowerHeight"
-            },
-            10
-          ],
-          "nice": true,
-          "domain": {
-            "data": "markData",
-            "field": "value"
-          }
-        }
-      ],
-      "axes": [
-        {
-          "scale": "xOverview",
-          "orient": "bottom",
-          "labels": false
-        },
-        {
-          "scale": "yOverview",
-          "orient": "left",
-          "labels": false
-        }
-      ],
-      "marks": [
+        // Section for By Pair
         {
           "type": "group",
-          "from": {
-            "facet": {
-              "name": "series",
-              "data": "markData",
-              "groupby": "addr"
+          "clip": true,
+          "encode": {
+            "enter": {
+              "height": {"field": {"group": "height"}},
+              "width": {"field": {"group": "width"}}
             }
+          },
+          "from": {
+            "facet": {"name": "pairSeries", "data": "pairData", "groupby": "pairId"}
           },
           "marks": [
             {
               "type": "line",
-              "interactive": false,
-              "from": {
-                "data": "series"
-              },
+              "name": "pairLine",
+              "from": {"data": "pairSeries"},
+              "interactive": true,
               "encode": {
-                "enter": {
-                  "x": {
-                    "scale": "xOverview",
-                    "field": "timestamp"
-                  },
-                  "y": {
-                    "scale": "yOverview",
-                    "field": "value"
-                  },
-                  "interpolate": {
-                    "signal": "interpolate"
-                  }
-                },
                 "update": {
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "stroke": {"scale": "colorPaired", "field": "pairId"},
+                  "strokeWidth": {"value": 2},
+                  "interpolate": {"signal": "interpolate"},
                   "opacity": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "value": 1
-                    },
-                    {
-                      "value": 0.25
-                    }
-                  ],
-                  "stroke": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "scale": "color",
-                      "field": "addr"
-                    },
-                    {
-                      "value": "#ccc"
-                    }
+                    {"test": "legendMode !== 'paired'", "value": 0},
+                    {"test": "!length(data('selectedPair')) || indata('selectedPair', 'value', datum.pairId)", "value": 1},
+                    {"value": 0}
                   ]
+                }
+              },
+              "sort": {"field": "timestamp"}
+            },
+            {
+              "type": "symbol",
+              "name": "pairInfoDot",
+              "from": {"data": "pairSeries"},
+              "interactive": true,
+              "encode": {
+                "update": {
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "tooltip": {
+                    "signal": "legendMode === 'paired' && (!length(data('selectedPair')) || indata('selectedPair', 'value', datum.pairId)) ? ({ 'Dataset': datum.dataset, 'Source IP': datum.srcIp, 'Dest IP:Port': datum.destIp + ':' + datum.destPort, 'Address': datum.addr, 'Function': datum.func, 'State': datum.controlState, 'Execute Count': datum.execute_count, 'Duration (ms)': datum.value, 'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }) : null"
+                  },
+                  "opacity": [
+                    {"test": "legendMode !== 'paired'", "value": 0},
+                    {"test": "!length(data('selectedPair')) || indata('selectedPair', 'value', datum.pairId)", "value": 1},
+                    {"value": 0}
+                  ],
+                  "fill": {"scale": "colorPaired", "field": "pairId"},
+                  "size": [
+                    {"test": "legendMode !== 'paired'", "value": 0},
+                    {"test": "datum.execute_count === '0'", "value": 200},
+                    {"scale": "nodeSize", "field": "execute_count"}
+                  ],
+                  "shape": {"scale": "nodeShape", "field": "func"}
+                }
+              }
+            }
+          ]
+        },
+        // Pulse Hold section
+        {
+          "type": "group",
+          "clip": true,
+          "encode": {
+            "enter": {
+              "height": {"field": {"group": "height"}},
+              "width": {"field": {"group": "width"}}
+            }
+          },
+          "from": {
+            "facet": {"name": "pulseSeries", "data": "pulseStateData", "groupby": "addr"}
+          },
+          "marks": [
+            {
+              "type": "line",
+              "name": "pulseLine",
+              "from": {"data": "pulseSeries"},
+              "interactive": true,
+              "encode": {
+                "update": {
+                  "x": {"scale": "xScale", "field": "nodeTimestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "stroke": {"scale": "color", "field": "addr"},
+                  "strokeWidth": {"value": 2},
+                  "interpolate": {"signal": "interpolate"},
+                  "opacity": [
+                    {"test": "legendMode !== 'pulse'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
+                  ],
+                  "cursor": {"value": "pointer"}
                 }
               }
             },
             {
               "type": "symbol",
-              "name": "infoDot",
-              "from": {
-                "data": "series"
-              },
-              "interactive": false,
+              "name": "pulseInfoDot",
+              "from": {"data": "pulseSeries"},
               "encode": {
-                "enter": {
-                  "x": {
-                    "scale": "xOverview",
-                    "field": "timestamp"
-                  },
-                  "y": {
-                    "scale": "yOverview",
-                    "field": "value"
-                  },
-                  "interpolate": {
-                    "signal": "interpolate"
-                  }
-                },
                 "update": {
+                  "x": {"scale": "xScale", "field": "nodeTimestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "fill": {"scale": "color", "field": "addr"},
+                  "size": [
+                    {"test": "legendMode !== 'pulse'", "value": 0},
+                    {"value": 100}
+                  ],
+                  // X = prior, triangle-down = SELECT, square = OPERATE, triangle-up = RESPONSE, circle = hold, diamond = revert
+                  "shape": [
+                    {"test": "datum.nodeRole === 'prior'", "value": "cross"},
+                    {"test": "datum.nodeRole === 'hold'", "value": "circle"},
+                    {"test": "datum.nodeRole === 'revert'", "value": "diamond"},
+                    {"test": "indexof(datum.func + '', 'SELECT') === 0", "value": "triangle-down"},
+                    {"test": "indexof(datum.func + '', 'RESPONSE') === 0", "value": "triangle-up"},
+                    {"test": "indexof(datum.func + '', 'OPERATE') >= 0", "value": "square"},
+                    {"value": "circle"}
+                  ],
+                  "angle": [
+                    {"test": "datum.nodeRole === 'prior'", "value": 45},
+                    {"value": 0}
+                  ],
+                  "tooltip": {
+                    "signal": "legendMode === 'pulse' && (!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)) ? ({ 'Dataset': datum.dataset, 'Source IP': datum.srcIp, 'Dest IP:Port': datum.destIp + ':' + datum.destPort, 'Address': datum.addr, 'Function': datum.func, 'State': datum.controlState, 'Role': datum.nodeRole, 'Execute Count': datum.execute_count, 'Duration (ms)': datum.value, 'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }) : null"
+                  },
                   "opacity": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "value": 1
-                    },
-                    {
-                      "value": 0.25
-                    }
+                    {"test": "legendMode !== 'pulse'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        // Latch on or off section
+        {
+          "type": "group",
+          "clip": true,
+          "encode": {
+            "enter": {
+              "height": {"field": {"group": "height"}},
+              "width": {"field": {"group": "width"}}
+            }
+          },
+          "from": {
+            "facet": {"name": "latchSeries", "data": "latchEvents", "groupby": "addr"}
+          },
+          "marks": [
+            {
+              "type": "line",
+              "name": "latchLine",
+              "from": {"data": "latchSeries"},
+              "interactive": true,
+              "encode": {
+                "update": {
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "stroke": {"scale": "color", "field": "addr"},
+                  "strokeWidth": {"value": 2},
+                  "interpolate": {"signal": "interpolate"},
+                  "opacity": [
+                    {"test": "legendMode !== 'latch'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
                   ],
-                  "fill": [
-                    {
-                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
-                      "signal": "(datum.addr === hoveredTimestamp[0] && datum.timestamp === hoveredTimestamp[1]) ? 'orange' : scale('color', datum.addr)"
-                    }
+                  "cursor": {"value": "pointer"}
+                }
+              },
+              "sort": {"field": "timestamp"}
+            },
+            {
+              "type": "symbol",
+              "name": "latchInfoDot",
+              "from": {"data": "latchSeries"},
+              "encode": {
+                "update": {
+                  "x": {"scale": "xScale", "field": "timestamp"},
+                  "y": [{"scale": "yScale", "field": "controlState"}],
+                  "fill": {"scale": "color", "field": "addr"},
+                  "size": [
+                    {"test": "legendMode !== 'latch'", "value": 0},
+                    {"value": 200}
                   ],
-                  "size": [ 
-                    {
-                      "test": "datum.execute_count === '0'",
-                      "value": [50]
-                    },
-                    {
-                      "scale": "nodeSize", "field": "execute_count"
-                    } 
+                  "tooltip": {
+                    "signal": "legendMode === 'latch' && (!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)) ? ({ 'Dataset': datum.dataset, 'Source IP': datum.srcIp, 'Dest IP:Port': datum.destIp + ':' + datum.destPort, 'Address': datum.addr, 'Function': datum.func, 'State': datum.controlState, 'Execute Count': datum.execute_count, 'Duration (ms)': datum.value, 'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }) : null"
+                  },
+                  "opacity": [
+                    {"test": "legendMode !== 'latch'", "value": 0},
+                    {"test": "!length(data('selectedAddr')) || indata('selectedAddr', 'value', datum.addr)", "value": 1},
+                    {"value": 0}
                   ],
                   "shape": {"scale": "nodeShape", "field": "func"}
-                }
-              }
-            },
-            // Shows the selected points
-            {
-              "type": "rect",
-              "name": "brushRect",
-              "encode": {
-                "enter": {
-                  "fill": {
-                    "value": "#333"
-                  },
-                  "fillOpacity": {
-                    "value": 0.2
-                  }
-                },
-                "update": {
-                  "x": {
-                    "signal": "brush[0][0]"
-                  },
-                  "x2": {
-                    "signal": "brush[0][1]"
-                  },
-                  "y": {
-                    "signal": "brush[1][0]"
-                  },
-                  "y2": {
-                    "signal": "brush[1][1]"
-                  }
-                }
-              }
-            },
-            {
-              "type": "rule",
-              "interactive": false,
-              "encode": {
-                "enter": {
-                  "y2": {
-                    "signal": "lowerHeight + 10"
-                  }
-                },
-                "update": {
-                  "x": {
-                    "signal": "brush[0][0]"
-                  }
-                }
-              }
-            },
-            {
-              "type": "rule",
-              "interactive": false,
-              "encode": {
-                "enter": {
-                  "y2": {
-                    "signal": "lowerHeight + 10"
-                  }
-                },
-                "update": {
-                  "x": {
-                    "signal": "brush[0][1]"
-                  }
-                }
-              }
-            },
-            {
-              "type": "rule",
-              "interactive": false,
-              "encode": {
-                "enter": {
-                  "x2": {
-                    "signal": "graphWidth"
-                  },
-                  "y": {
-                    "signal": "lowerHeight"
-                  }
-                },
-                "update": {
-                  "y": {
-                    "signal": "brush[1][0]"
-                  }
-                }
-              }
-            },
-            {
-              "type": "rule",
-              "interactive": false,
-              "encode": {
-                "enter": {
-                  "x2": {
-                    "signal": "graphWidth"
-                  },
-                  "y": {
-                    "signal": "lowerHeight"
-                  }
-                },
-                "update": {
-                  "y": {
-                    "signal": "brush[1][1]"
-                  }
                 }
               }
             }
@@ -1219,6 +1505,119 @@
         }
       ]
     },
+
+    /****** START TIMELINE (draggable time window) ******/
+    {
+      "type": "group",
+      "name": "timeline",
+      "signals": [
+        // timelineAnchor: where the overview window was grabbed (dragging it moves xdom)
+        {
+          "name": "timelineAnchor",
+          "value": null,
+          "on": [
+            {"events": "@timelineWindow:pointerdown", "update": "[x(), xdom]"},
+            {"events": "window:pointerup", "update": "null"}
+          ]
+        },
+        {
+          "name": "timelineDelta",
+          "value": 0,
+          "on": [
+            {
+              "events": "[@timelineWindow:pointerdown, window:pointerup] > window:pointermove!",
+              "update": "x() - timelineAnchor[0]"
+            }
+          ]
+        },
+        {
+          "name": "xdom",
+          "push": "outer",
+          "on": [
+            {
+              "events": {"signal": "timelineDelta"},
+              "update": "timelineAnchor ? [clamp(timelineAnchor[1][0] + timelineDelta * ((dataExtent[1] - dataExtent[0]) / graphWidth), dataExtent[0], dataExtent[1] - (timelineAnchor[1][1] - timelineAnchor[1][0])), clamp(timelineAnchor[1][0] + timelineDelta * ((dataExtent[1] - dataExtent[0]) / graphWidth), dataExtent[0], dataExtent[1] - (timelineAnchor[1][1] - timelineAnchor[1][0])) + (timelineAnchor[1][1] - timelineAnchor[1][0])] : xdom"
+            }
+          ]
+        }
+      ],
+      "encode": {
+        "enter": {
+          "y": {"signal": "lowerviewGraphY + 20"},
+          "height": {"signal": "lowerHeight - 20"},
+          "width": {"signal": "graphWidth"},
+          "fill": {"value": "transparent"}
+        }
+      },
+      "title": {"text": "Time Plot", "orient": "top", "align": "center"},
+      "marks": [
+        {
+          "type": "rect",
+          "name": "minilinetracker",
+          "encode": {
+            "enter": {
+              "x": {"value": 0},
+              "y": {"value": 15},
+              "width": {"signal": "graphWidth"},
+              "height": {"value": 6},
+              "fill": {"value": "#ddd"},
+              "stroke": {"value": "white"}
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "minLabel",
+          "encode": {
+            "enter": {
+              "x": {"value": 0},
+              "y": {"value": 35},
+              "align": {"value": "left"},
+              "fontSize": {"value": 11},
+              "fill": {"value": "#555"}
+            },
+            "update": {
+              "text": {"signal": "timeFormat(dataExtent[0], '%m-%d-%Y %H:%M:%S:%L')"}
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "maxLabel",
+          "encode": {
+            "enter": {
+              "y": {"value": 35},
+              "align": {"value": "right"},
+              "fontSize": {"value": 11},
+              "fill": {"value": "#555"}
+            },
+            "update": {
+              "x": {"signal": "graphWidth"},
+              "text": {"signal": "timeFormat(dataExtent[1], '%m-%d-%Y %H:%M:%S:%L')"}
+            }
+          }
+        },
+        {
+          "type": "rect",
+          "name": "timelineWindow",
+          "encode": {
+            "enter": {
+              "y": {"value": 8},
+              "height": {"value": 20},
+              "fill": {"value": "#4c78a8"},
+              "cursor": {"value": "grab"},
+              "cornerRadius": {"value": 10}
+            },
+            "update": {
+              "x": {"signal": "scale('minimapScale', xdom[0])"},
+              "width": {"signal": "max(2, scale('minimapScale', xdom[1]) - scale('minimapScale', xdom[0]))"},
+              "cursor": {"signal": "timelineAnchor ? 'grabbing' : 'grab'"}
+            }
+          }
+        }
+      ]
+    },
+
     /****** START IP SELECT TABLE ******/
     // We're doing a table since we can not (as of now) update binds dynamically
     {
@@ -1233,14 +1632,8 @@
           "name": "scrollbarFillOpacity",
           "value": 0.2,
           "on": [
-            {
-              "events": "@rect-scrollbar:mouseover",
-              "update": "0.4"
-            },
-            {
-              "events": "@rect-scrollbar:mouseout",
-              "update": "0.2"
-            }
+            {"events": "@rect-scrollbar:mouseover", "update": "0.4"},
+            {"events": "@rect-scrollbar:mouseout", "update": "0.2"}
           ]
         }
       ],
@@ -1248,17 +1641,8 @@
         {
           "name": "yScale",
           "type": "band",
-          "domain": {
-            "data": "ipSlice",
-            "field": "destIp",
-            "sort": true
-          },
-          "range": [
-            0,
-            {
-              "signal": "rowHeight * length(data('ipSlice'))"
-            }
-          ]
+          "domain": {"data": "ipSlice", "field": "destIp", "sort": true},
+          "range": [0, {"signal": "rowHeight * length(data('ipSlice'))"}]
         }
       ],
       "marks": [
@@ -1266,18 +1650,10 @@
           "type": "text",
           "encode": {
             "enter": {
-              "text": {
-                "value": "IP Selection"
-              },
-              "width": {
-                "signal": "width - ipSelectX - 20"
-              },
-              "x": {
-                "signal": "ipSelectX"
-              },
-              "dy": {
-                "value": -5
-              }
+              "text": {"value": "IP Selection"},
+              "width": {"signal": "width - ipSelectX - 20"},
+              "x": {"signal": "ipSelectX"},
+              "dy": {"value": -5}
             }
           }
         },
@@ -1286,21 +1662,11 @@
           "type": "rule",
           "encode": {
             "update": {
-              "x": {
-                "signal": "width - scrollBarWidth - 2"
-              },
-              "x2": {
-                "signal": "width - scrollBarWidth - 2"
-              },
-              "y2": {
-                "signal": "ipsScrollAreaHeight"
-              },
-              "stroke": {
-                "value": "black"
-              },
-              "strokeWidth": {
-                "signal": "!scrollBarWidth ? 0 : 0.2"
-              }
+              "x": {"signal": "width - scrollBarWidth - 2"},
+              "x2": {"signal": "width - scrollBarWidth - 2"},
+              "y2": {"signal": "ipsScrollAreaHeight"},
+              "stroke": {"value": "black"},
+              "strokeWidth": {"signal": "!scrollBarWidth ? 0 : 0.2"}
             }
           }
         },
@@ -1309,21 +1675,11 @@
           "type": "rule",
           "encode": {
             "update": {
-              "x": {
-                "signal": "width"
-              },
-              "x2": {
-                "signal": "width"
-              },
-              "y2": {
-                "signal": "ipsScrollAreaHeight"
-              },
-              "stroke": {
-                "value": "black"
-              },
-              "strokeWidth": {
-                "signal": "!scrollBarWidth ? 0 : 0.2"
-              }
+              "x": {"signal": "width"},
+              "x2": {"signal": "width"},
+              "y2": {"signal": "ipsScrollAreaHeight"},
+              "stroke": {"value": "black"},
+              "strokeWidth": {"signal": "!scrollBarWidth ? 0 : 0.2"}
             }
           }
         },
@@ -1332,61 +1688,29 @@
           "type": "rect",
           "encode": {
             "update": {
-              "x": {
-                "signal": "width - scrollBarWidth - 1"
-              },
-              "y": {
-                "scale": "ipsScaleScrollBarY",
-                "signal": "ipsScrollPosition"
-              },
-              "width": {
-                "signal": "scrollBarWidth"
-              },
-              "height": {
-                "signal": "ipsScrollBarHeight"
-              },
-              "fill": {
-                "value": "#666666"
-              },
-              "fillOpacity": {
-                "signal": "scrollbarFillOpacity"
-              }
+              "x": {"signal": "width - scrollBarWidth - 1"},
+              "y": {"scale": "ipsScaleScrollBarY", "signal": "ipsScrollPosition"},
+              "width": {"signal": "scrollBarWidth"},
+              "height": {"signal": "ipsScrollBarHeight"},
+              "fill": {"value": "#666666"},
+              "fillOpacity": {"signal": "scrollbarFillOpacity"}
             }
           }
         },
         {
           "name": "destIps-rect-cell",
           "type": "rect",
-          "from": {
-            "data": "ipSlice"
-          },
+          "from": {"data": "ipSlice"},
           "encode": {
             "update": {
-              "x": {
-                "signal": "ipSelectX"
-              },
-              "x2": {
-                "signal": "width - scrollBarWidth - 3"
-              },
-              "y": {
-                "scale": "yScale",
-                "field": "destIp",
-                "band": 0
-              },
-              "cursor": {
-                "value": "pointer"
-              },
-              "height": {
-                "signal": "rowHeight"
-              },
+              "x": {"signal": "ipSelectX"},
+              "x2": {"signal": "width - scrollBarWidth - 3"},
+              "y": {"scale": "yScale", "field": "destIp", "band": 0},
+              "cursor": {"value": "pointer"},
+              "height": {"signal": "rowHeight"},
               "opacity": [
-                {
-                  "test": "datum.destIp === selectedIp",
-                  "value": 0.4
-                },
-                {
-                  "value": 0.2
-                }
+                {"test": "datum.destIp === selectedIp", "value": 0.4},
+                {"value": 0.2}
               ]
             }
           }
@@ -1394,32 +1718,197 @@
         {
           "name": "destIps-text-content",
           "type": "text",
-          "from": {
-            "data": "ipSlice"
-          },
+          "from": {"data": "ipSlice"},
           "encode": {
             "update": {
-              "text": {
-                "signal": "datum.destIp"
-              },
-              "x": {
-                "signal": "ipSelectX"
-              },
-              "dx": {
-                "value": 5
-              },
-              "y": {
-                "scale": "yScale",
-                "field": "destIp",
-                "band": 0.5
-              },
-              "cursor": {
-                "value": "pointer"
-              }
+              "text": {"signal": "datum.destIp"},
+              "x": {"signal": "ipSelectX"},
+              "dx": {"value": 5},
+              "y": {"scale": "yScale", "field": "destIp", "band": 0.5},
+              "cursor": {"value": "pointer"}
             }
           }
         }
       ]
     },
+
+    /****** START QUICK RANGE BUTTONS ******/
+    // rangeButtons: the button strip under the graph. Left to right: nav buttons, presets, Overall box, Visible box
+    {
+      "type": "group",
+      "name": "rangeButtons",
+      "encode": {
+        "enter": {
+          "y": {"signal": "lowerviewGraphY + 80"}
+        }
+      },
+      "data": [
+        // Navigation buttons: left / right / zoom out / zoom in / show all
+        {
+          "name": "navButtons",
+          "values": [
+            {"id": "left", "label": "<", "x": 0, "w": 30},
+            {"id": "right", "label": ">", "x": 34, "w": 30},
+            {"id": "out", "label": "\u2212", "x": 68, "w": 30},
+            {"id": "in", "label": "+", "x": 102, "w": 30},
+            {"id": "all", "label": "Show All", "x": 140, "w": 70}
+          ]
+        },
+        // Presets: 1 min / 30 min / 1 hour always, plus any others shorter than the data (and not tiny compared to it)
+        {
+          "name": "rangeOptionsLaidOut",
+          "source": "rangeOptions",
+          "transform": [
+            // 1 min, 30 min and 1 hour are always shown; the others only when they fit the data
+            {"type": "filter", "expr": "datum.ms === 60000 || datum.ms === 1800000 || datum.ms === 3600000 || (datum.ms < (dataExtent[1] - dataExtent[0]) && datum.ms >= (dataExtent[1] - dataExtent[0]) / 400)"},
+            {"type": "window", "ops": ["row_number"], "as": ["idx"]},
+            {"type": "formula", "as": "xpos", "expr": "226 + (datum.idx - 1) * 65"}
+          ]
+        }
+      ],
+      "marks": [
+        // Nav button backgrounds (click handled in the xdom signal: left/right move one window, out/in zoom x2, all shows everything)
+        {
+          "type": "rect",
+          "name": "navButtonRect",
+          "from": {"data": "navButtons"},
+          "encode": {
+            "enter": {
+              "y": {"value": 0},
+              "height": {"value": 24},
+              "cornerRadius": {"value": 4},
+              "cursor": {"value": "pointer"}
+            },
+            "update": {
+              "x": {"field": "x"},
+              "width": {"field": "w"},
+              "fill": {"signal": "datum.id === 'all' ? '#e6a23c' : '#ddd'"}
+            }
+          }
+        },
+        // Nav button text
+        {
+          "type": "text",
+          "name": "navButtonLabel",
+          "from": {"data": "navButtons"},
+          "interactive": false,
+          "encode": {
+            "enter": {
+              "y": {"value": 16},
+              "align": {"value": "center"},
+              "fontSize": {"value": 11}
+            },
+            "update": {
+              "x": {"signal": "datum.x + datum.w / 2"},
+              "text": {"field": "label"},
+              "fontWeight": {"signal": "datum.id === 'all' ? 'bold' : 'normal'"},
+              "fill": {"value": "#222"}
+            }
+          }
+        },
+        // Preset button backgrounds; blue when the visible window matches that preset (within 2%)
+        {
+          "type": "rect",
+          "name": "rangeButtonRect",
+          "from": {"data": "rangeOptionsLaidOut"},
+          "encode": {
+            "enter": {
+              "y": {"value": 0},
+              "height": {"value": 24},
+              "width": {"value": 58},
+              "cornerRadius": {"value": 4},
+              "cursor": {"value": "pointer"}
+            },
+            "update": {
+              "x": {"field": "xpos"},
+              "fill": {"signal": "abs((xdom[1] - xdom[0]) - datum.ms) <= max(50, datum.ms * 0.02) ? '#4c78a8' : '#ddd'"}
+            }
+          }
+        },
+        // Preset button text (turns white on the blue button)
+        {
+          "type": "text",
+          "name": "rangeButtonLabel",
+          "from": {"data": "rangeOptionsLaidOut"},
+          "interactive": false,
+          "encode": {
+            "enter": {
+              "y": {"value": 16},
+              "align": {"value": "center"},
+              "fontSize": {"value": 11},
+              "text": {"field": "label"}
+            },
+            "update": {
+              "x": {"signal": "datum.xpos + 29"},
+              "fill": {"signal": "abs((xdom[1] - xdom[0]) - datum.ms) <= max(50, datum.ms * 0.02) ? 'white' : '#333'"}
+            }
+          }
+        },
+        // Total time covered by the data
+        {
+          "type": "rect",
+          "name": "totalSpanRect",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {"signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 10"},
+              "y": {"value": 0},
+              "height": {"value": 24},
+              "width": {"value": 190},
+              "cornerRadius": {"value": 4},
+              "fill": {"value": "#2b3a4a"},
+              "stroke": {"value": "#4c78a8"}
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "totalSpanText",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {"signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 105"},
+              "y": {"value": 16},
+              "align": {"value": "center"},
+              "fontSize": {"value": 11},
+              "fill": {"value": "white"},
+              "text": {"signal": "'Overall Time Frame: ' + totalSpanLabel"}
+            }
+          }
+        },
+        // Time frame currently visible on the graph (after zooming / panning)
+        {
+          "type": "rect",
+          "name": "visibleSpanRect",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {"signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 210"},
+              "y": {"value": 0},
+              "height": {"value": 24},
+              "width": {"value": 190},
+              "cornerRadius": {"value": 4},
+              "fill": {"value": "#2b3a4a"},
+              "stroke": {"value": "#e6a23c"}
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "visibleSpanText",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {"signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 305"},
+              "y": {"value": 16},
+              "align": {"value": "center"},
+              "fontSize": {"value": 11},
+              "fill": {"value": "white"},
+              "text": {"signal": "'Visible Time Frame: ' + visibleSpanLabel"}
+            }
+          }
+        }
+      ]
+    }
   ]
 }
