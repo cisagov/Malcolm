@@ -74,11 +74,20 @@ local path_role_envs = {
         "ROLE_UPLOAD"
     }},
 
-    -- NetBox
-    { pattern = "^/netbox", roles = {
+    -- NetBox (UI and API under /netbox, and the API passthrough at /mapi/netbox,
+    --   which nginx proxies straight to NetBox without going through the Malcolm API)
+    { pattern = "^/(mapi/)?netbox", roles = {
         "ROLE_ADMIN",
         "ROLE_NETBOX_READ_ACCESS",
         "ROLE_NETBOX_READ_WRITE_ACCESS",
+        "ROLE_READ_ACCESS",
+        "ROLE_READ_WRITE_ACCESS"
+    }},
+
+    -- Logstash statistics passthrough (nginx proxies /mapi/logstash/ straight to the
+    --   Logstash monitoring API without going through the Malcolm API)
+    { pattern = "^/mapi/logstash", roles = {
+        "ROLE_ADMIN",
         "ROLE_READ_ACCESS",
         "ROLE_READ_WRITE_ACCESS"
     }},
@@ -157,7 +166,7 @@ local uri_role_mappings = {
         { from = "ROLE_READ_ACCESS", to = "ROLE_EXTRACTED_FILES" },
         { from = "ROLE_READ_WRITE_ACCESS", to = "ROLE_EXTRACTED_FILES" }
     },
-    ["^/netbox"] = {
+    ["^/(mapi/)?netbox"] = {
         { from = "ROLE_READ_ACCESS", to = "ROLE_NETBOX_READ_ACCESS" },
         { from = "ROLE_READ_WRITE_ACCESS", to = "ROLE_NETBOX_READ_WRITE_ACCESS" }
     }
@@ -172,14 +181,22 @@ end
 
 -- Normalize a raw request URI for RBAC matching.
 -- Uses request_uri (pre-rewrite) rather than ngx.var.uri (post-rewrite), but
--- decodes percent-encoding and resolves path segments (dropping empty segments,
--- . and ..) to match how nginx's ngx_http_parse_complex_uri normalizes the URI
--- before location selection. Without this, an authenticated low-privilege user
--- could reach a role-restricted location by percent-encoding, slash-doubling,
--- case-varying, or inserting dot segments into the path, since nginx's location
--- dispatch normalizes before matching but this function previously did not.
+-- strips the query and fragment, decodes percent-encoding, and resolves path
+-- segments (dropping empty segments, . and ..) to match how nginx's
+-- ngx_http_parse_complex_uri normalizes the URI before location selection.
+-- Without this, an authenticated low-privilege user could reach a
+-- role-restricted location by percent-encoding, slash-doubling, case-varying,
+-- or inserting dot segments into the path, since nginx's location dispatch
+-- normalizes before matching but this function previously did not.
+--
+-- The path is cut at the first '?' or '#'. nginx ends the URI at a raw '#'
+-- (fragment) during request-line parsing and routes on the stripped path, so
+-- a '#' left in the string here would make RBAC evaluate a path nginx does not
+-- route on. A percent-encoded %23 is decoded only after this cut, so it stays
+-- a literal character in the path for both nginx and this function, which is
+-- the intended behavior.
 local function normalize_uri_for_rbac(raw_uri)
-    local path = raw_uri:match("^[^?]+") or ""
+    local path = raw_uri:match("^[^?#]+") or ""
 
     -- Percent-decode BEFORE segment resolution, so encoded traversal sequences
     -- (e.g. %2e%2e%2f, %2e) can't sneak past undetected.
