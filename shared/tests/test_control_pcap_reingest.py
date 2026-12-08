@@ -245,3 +245,13 @@ def test_reingest_staging_cleanup_when_publishing_link_fails(paths, monkeypatch)
     assert source.exists()
     assert not list(upload.iterdir())
     assert not list(processed.parent.glob('.malcolm-reingest-*'))
+
+
+def test_control_rejects_plugin_fetch_and_reingest_combination(paths, tmp_path):
+    result = control(
+        "--file", str(compose_fixture(tmp_path)), "--netbox-fetch-plugin-requirements",
+        "--reingest-pcaps", "--reingest-apply",
+    )
+    assert result.returncode != 0
+    assert not list(paths[1].iterdir())
+    assert "cannot be combined" in result.stderr.lower()
