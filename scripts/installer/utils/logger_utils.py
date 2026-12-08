@@ -13,7 +13,6 @@ from scripts.installer.configs.constants.enums import InstallerResult
 class SkipReasons:
     """Centralized skip reason strings for consistent observability."""
 
-    KUBERNETES = "Skipped for Kubernetes orchestration"
     DRY_RUN = "Skipped in dry-run mode"
     CONFIG_ONLY = "Skipped in configuration-only mode"
 

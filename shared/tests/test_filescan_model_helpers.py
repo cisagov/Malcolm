@@ -191,7 +191,9 @@ def test_group_items_without_groups():
 
 def test_group_items_with_wildcard_groups():
     items = [('strelka', 'begin'), ('strelka', 'end'), ('yara', 'begin'), ('yara', 'result')]
-    grouped = dict(utils.group_items(items, key=lambda item: item, groups=[('strelka', ...), (..., 'begin'), ('x', ...)]))
+    grouped = dict(
+        utils.group_items(items, key=lambda item: item, groups=[('strelka', ...), (..., 'begin'), ('x', ...)])
+    )
     assert grouped == {
         ('strelka', ...): [('strelka', 'begin'), ('strelka', 'end')],
         (..., 'begin'): [('strelka', 'begin'), ('yara', 'begin')],
