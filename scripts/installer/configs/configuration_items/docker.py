@@ -12,17 +12,12 @@ including restart policies, reverse proxy settings, and network configuration.
 """
 
 from scripts.malcolm_common import SYSTEM_INFO
-from scripts.malcolm_constants import (
-    OrchestrationFramework,
-    WidgetType,
-)
+from scripts.malcolm_constants import WidgetType
 
 from scripts.installer.core.config_item import ConfigItem
-from scripts.installer.configs.constants.constants import ORCHESTRATION_MODE_CHOICES
 from scripts.installer.configs.constants.enums import DockerRestartPolicy
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
     KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
     KEY_CONFIG_ITEM_PROCESS_GROUP_ID,
     KEY_CONFIG_ITEM_PROCESS_USER_ID,
@@ -49,18 +44,6 @@ CONFIG_ITEM_PROCESS_USER_ID = ConfigItem(
     validator=lambda x: isinstance(x, int) and x >= 0,
     question="User ID (UID) for running non-root Malcolm processes",
     widget_type=WidgetType.NUMBER,
-)
-
-
-CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE = ConfigItem(
-    key=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-    label="Container Orchestration Mode",
-    default_value=OrchestrationFramework.DOCKER_COMPOSE,
-    # Present clear names to users; tags are normalized by MalcolmConfig
-    choices=ORCHESTRATION_MODE_CHOICES,
-    validator=lambda x: isinstance(x, OrchestrationFramework),
-    question="Select container orchestration mode",
-    widget_type=WidgetType.SELECT,
 )
 
 CONFIG_ITEM_MALCOLM_RESTART_POLICY = ConfigItem(

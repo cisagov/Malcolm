@@ -41,7 +41,10 @@ def test_composite_filename_hash_emits_only_the_hash(hash_type, hash_value):
         attribute(f'filename|{hash_type}', f'update.exe|{hash_value}'), description='Event info'
     )
     assert [(row['indicator'], row['indicator_type']) for row in rows] == [(hash_value, 'Intel::FILE_HASH')]
-    assert rows[0]['meta.desc'] == f'Event info. {feeds.MISP_REDUCED_COMPOSITE_NOTE} filename|{hash_type} (filename: update.exe)'
+    assert (
+        rows[0]['meta.desc']
+        == f'Event info. {feeds.MISP_REDUCED_COMPOSITE_NOTE} filename|{hash_type} (filename: update.exe)'
+    )
 
 
 def test_composite_file_name_containing_a_pipe_keeps_the_hash_intact():
@@ -89,7 +92,9 @@ def test_file_object_without_a_hash_keeps_its_file_name():
 def context_event():
     event = MISPEvent()
     event.info = 'Event info'
-    event.add_attribute(type='url', value='evil.example/payload', category='Network activity', timestamp=TS, to_ids=True)
+    event.add_attribute(
+        type='url', value='evil.example/payload', category='Network activity', timestamp=TS, to_ids=True
+    )
     event.add_attribute(type='ip-dst', value='93.184.216.34', category='Network activity', timestamp=TS, to_ids=False)
     event.add_attribute(type='filename', value='update.exe', category='Payload delivery', timestamp=TS, to_ids=False)
     return event

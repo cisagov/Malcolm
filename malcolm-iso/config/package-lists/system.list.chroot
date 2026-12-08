@@ -80,6 +80,7 @@ jc
 jo
 jq
 less
+libarchive13
 libffi-dev
 libgtk2.0-bin
 libmagic1
