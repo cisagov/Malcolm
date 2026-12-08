@@ -5,7 +5,6 @@
 
 """Platform-specific installer implementations for Malcolm."""
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.malcolm_common import get_platform_name
 
 from .base import BaseInstaller
@@ -14,7 +13,6 @@ from .macos import MacInstaller
 
 
 def get_platform_installer(
-    orchestration_mode: OrchestrationFramework,
     ui,
     debug: bool = False,
     control_flow=None,
@@ -24,9 +22,9 @@ def get_platform_installer(
     platform_name = get_platform_name()
 
     if platform_name == "linux":
-        return LinuxInstaller(orchestration_mode, ui, debug, control_flow=control_flow)
+        return LinuxInstaller(ui, debug, control_flow=control_flow)
     elif platform_name == "macos":
-        return MacInstaller(orchestration_mode, ui, debug, control_flow=control_flow)
+        return MacInstaller(ui, debug, control_flow=control_flow)
     elif platform_name == "windows":
         raise NotImplementedError("Windows installation is not yet supported. Please use Linux or macOS.")
     else:
