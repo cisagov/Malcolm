@@ -1,4 +1,4 @@
-FROM ghcr.io/mmguero/qemu-live-iso:latest@sha256:5b59c90d26b4727f754ad15493043f6b10849a9ba73f446839e68ab56e9a5c39
+FROM ghcr.io/mmguero/qemu-live-iso:latest@sha256:bd12c49a35f7101e3ed62eba9aa77ffcb6ff5c6c341069a1f655d89404e9495c
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 

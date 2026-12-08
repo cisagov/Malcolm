@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 
 from scripts.installer.configs.constants.enums import InstallerResult
 from scripts.installer.platforms.utils import linux_tweaks
-from scripts.malcolm_constants import OrchestrationFramework
 
 KEYSTORE_TARGET = "/usr/share/opensearch/config/persist/opensearch.keystore"
 
@@ -27,7 +26,6 @@ class TestSelinuxKeystoreTweaks(unittest.TestCase):
         self.keystore = self.root / "opensearch/opensearch.keystore"
         self.platform = SimpleNamespace(
             is_dry_run=Mock(return_value=False),
-            orchestration_mode=OrchestrationFramework.DOCKER_COMPOSE,
             run_process=Mock(return_value=(0, [])),
         )
         self.ctx = SimpleNamespace(auto_tweaks=True)

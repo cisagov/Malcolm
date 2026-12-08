@@ -491,12 +491,8 @@ def apply_selinux_volume_contexts(malcolm_config, config_dir: str, platform, ctx
     """
     import os
 
-    from scripts.malcolm_constants import OrchestrationFramework
-
     if not should_apply_tweak(ctx, "selinux_volume_contexts"):
         return InstallerResult.SKIPPED, "SELinux context tweak not selected"
-    if platform.orchestration_mode != OrchestrationFramework.DOCKER_COMPOSE:
-        return InstallerResult.SKIPPED, "Not a Compose installation"
     if not which("selinuxenabled") or not which("chcon"):
         return InstallerResult.SKIPPED, "SELinux tools not available"
     rc, _ = platform.run_process(["selinuxenabled"], stderr=False)

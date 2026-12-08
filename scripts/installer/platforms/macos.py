@@ -8,7 +8,7 @@
 import os
 from typing import List, Optional
 
-from scripts.malcolm_constants import OrchestrationFramework, ImageArchitecture
+from scripts.malcolm_constants import ImageArchitecture
 from scripts.malcolm_common import DownloadToFile, SYSTEM_INFO, get_main_script_path
 from scripts.installer.actions.shared import discover_compose_command
 
@@ -26,13 +26,12 @@ class MacInstaller(BaseInstaller):
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework,
         ui,
         debug: bool = False,
         control_flow=None,
     ):
         """Initialize the macOS installer."""
-        super().__init__(orchestration_mode, ui, debug, control_flow)
+        super().__init__(ui, debug, control_flow)
 
         self.use_brew = False
 
@@ -136,96 +135,95 @@ class MacInstaller(BaseInstaller):
         result = False
         script_user = os.environ.get("USER", os.environ.get("LOGNAME", ""))
 
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if self.config_only:
-                InstallerLogger.info(
-                    f"Dry run: would install/start {runtime_bin} if missing and configure resources if enabled"
-                )
-                return True
+        if self.config_only:
+            InstallerLogger.info(
+                f"Dry run: would install/start {runtime_bin} if missing and configure resources if enabled"
+            )
+            return True
 
-            # see if docker is running
-            result = self.is_docker_installed(runtime_bin=runtime_bin)
+        # see if docker is running
+        result = self.is_docker_installed(runtime_bin=runtime_bin)
 
-            # Check if Docker is installed via brew but not running
-            if self.is_docker_package_installed(runtime_bin):
-                if not result:
-                    msg = f"{runtime_bin} is installed but not running. Please start {runtime_bin}... "
-                    InstallerLogger.warning(msg)
+        # Check if Docker is installed via brew but not running
+        if self.is_docker_package_installed(runtime_bin):
+            if not result:
+                msg = f"{runtime_bin} is installed but not running. Please start {runtime_bin}... "
+                InstallerLogger.warning(msg)
+                try:
+                    if self.ui is not None:
+                        self.ui.display_message(msg)
+                except Exception:
+                    pass
+
+        elif install_context.install_docker_if_missing:
+            if self.use_brew:
+                # Install docker via brew
+                docker_packages = [MAC_BREW_DOCKER_PACKAGE]
+                InstallerLogger.info(f"Installing {runtime_bin} packages: {docker_packages}")
+                if self.install_package(docker_packages):
+                    # attempt to start Docker desktop
                     try:
-                        if self.ui is not None:
-                            self.ui.display_message(msg)
+                        err, out = self.run_process(["open", "--background", "-a", "Docker"])
                     except Exception:
-                        pass
+                        err = 1
+                    msg = f"Installation of {runtime_bin} apparently succeeded. Please start {runtime_bin}{' if it does not start automatically' if err == 0 else ''}..."
+                else:
+                    msg = f"Installation of {runtime_bin} packages failed"
+                InstallerLogger.info(msg)
+                try:
+                    if self.ui is not None:
+                        self.ui.display_message(msg)
+                except Exception:
+                    pass
 
-            elif install_context.install_docker_if_missing:
-                if self.use_brew:
-                    # Install docker via brew
-                    docker_packages = [MAC_BREW_DOCKER_PACKAGE]
-                    InstallerLogger.info(f"Installing {runtime_bin} packages: {docker_packages}")
-                    if self.install_package(docker_packages):
-                        # attempt to start Docker desktop
-                        try:
-                            err, out = self.run_process(["open", "--background", "-a", "Docker"])
-                        except Exception:
-                            err = 1
-                        msg = f"Installation of {runtime_bin} apparently succeeded. Please start {runtime_bin}{' if it does not start automatically' if err == 0 else ''}..."
-                    else:
-                        msg = f"Installation of {runtime_bin} packages failed"
+            elif runtime_bin == "docker":
+                # Install docker via downloaded dmg file
+                dl_dir_name = f"/Users/{script_user}/Downloads"
+                if os.path.isdir(dl_dir_name):
+                    temp_filename = os.path.join(dl_dir_name, "Docker.dmg")
+                else:
+                    with tempfile.NamedTemporaryFile(suffix=".dmg", delete=False) as temp_file:
+                        temp_filename = temp_file.name
+
+                docker_dmg_url = f"https://desktop.docker.com/mac/main/{SYSTEM_INFO.get('image_architecture', ImageArchitecture.ARM64).value}/Docker.dmg"
+                if (
+                    DownloadToFile(docker_dmg_url, temp_filename)
+                    and os.path.isfile(temp_filename)
+                    and os.path.getsize(temp_filename) > 0
+                ):
+                    msg = f"Install {temp_filename} and start {runtime_bin}..."
                     InstallerLogger.info(msg)
                     try:
                         if self.ui is not None:
                             self.ui.display_message(msg)
                     except Exception:
                         pass
-
-                elif runtime_bin == "docker":
-                    # Install docker via downloaded dmg file
-                    dl_dir_name = f"/Users/{script_user}/Downloads"
-                    if os.path.isdir(dl_dir_name):
-                        temp_filename = os.path.join(dl_dir_name, "Docker.dmg")
-                    else:
-                        with tempfile.NamedTemporaryFile(suffix=".dmg", delete=False) as temp_file:
-                            temp_filename = temp_file.name
-
-                    docker_dmg_url = f"https://desktop.docker.com/mac/main/{SYSTEM_INFO.get('image_architecture', ImageArchitecture.ARM64).value}/Docker.dmg"
-                    if (
-                        DownloadToFile(docker_dmg_url, temp_filename)
-                        and os.path.isfile(temp_filename)
-                        and os.path.getsize(temp_filename) > 0
-                    ):
-                        msg = f"Install {temp_filename} and start {runtime_bin}..."
-                        InstallerLogger.info(msg)
-                        try:
-                            if self.ui is not None:
-                                self.ui.display_message(msg)
-                        except Exception:
-                            pass
-                    else:
-                        InstallerLogger.error(f"Failed to download {docker_dmg_url} to {temp_filename}")
-
-            else:
-                # No Docker found and user chose not to install
-                if runtime_bin.startswith("docker"):
-                    InstallerLogger.error(
-                        f"{os.path.basename(get_main_script_path())} requires {runtime_bin}, please see https://docs.docker.com/desktop/install/mac/"
-                    )
                 else:
-                    InstallerLogger.error(
-                        f"{os.path.basename(get_main_script_path())} requires {runtime_bin}, please consult your platform's documentation"
-                    )
-                return False
+                    InstallerLogger.error(f"Failed to download {docker_dmg_url} to {temp_filename}")
 
-            # At this point we either have installed docker successfully or we have to give up
-            if (
-                result := result or self.is_docker_installed(retry=12, retry_sleep_sec=5, runtime_bin=runtime_bin)
-            ) and install_context.configure_docker_resources:
-                # Tweak CPU/RAM usage for Docker in Mac based on InstallContext decision
-                for settings_file in [
-                    x.format(script_user)
-                    for x in MAC_BREW_DOCKER_SETTINGS_FILE_CANDIDATES
-                    if x and os.path.isfile(x.format(script_user))
-                ]:
-                    self._configure_docker_resources(settings_file)
+        else:
+            # No Docker found and user chose not to install
+            if runtime_bin.startswith("docker"):
+                InstallerLogger.error(
+                    f"{os.path.basename(get_main_script_path())} requires {runtime_bin}, please see https://docs.docker.com/desktop/install/mac/"
+                )
+            else:
+                InstallerLogger.error(
+                    f"{os.path.basename(get_main_script_path())} requires {runtime_bin}, please consult your platform's documentation"
+                )
+            return False
+
+        # At this point we either have installed docker successfully or we have to give up
+        if (
+            result := result or self.is_docker_installed(retry=12, retry_sleep_sec=5, runtime_bin=runtime_bin)
+        ) and install_context.configure_docker_resources:
+            # Tweak CPU/RAM usage for Docker in Mac based on InstallContext decision
+            for settings_file in [
+                x.format(script_user)
+                for x in MAC_BREW_DOCKER_SETTINGS_FILE_CANDIDATES
+                if x and os.path.isfile(x.format(script_user))
+            ]:
+                self._configure_docker_resources(settings_file)
 
         return result
 
@@ -307,17 +305,16 @@ class MacInstaller(BaseInstaller):
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Execute full macOS installation flow honoring ControlFlow.
 
         Order:
           1) Filesystem (shared)
-          2) Docker + Compose (platform) [compose orchestration only]
-          3) Orchestration files (shared) [compose only]
-          4) Docker operations (shared) [compose only, install mode]
+          2) Docker + Compose (platform)
+          3) Compose files (shared)
+          4) Docker operations (shared) [install mode only]
         """
-        from scripts.malcolm_constants import OrchestrationFramework
         from scripts.installer.configs.constants.enums import InstallerResult
         from scripts.installer.actions import shared as shared_actions
 
@@ -336,24 +333,22 @@ class MacInstaller(BaseInstaller):
         if not _ok(shared_actions.filesystem_prepare(malcolm_config, config_dir, self, ctx)):
             return False
 
-        # 2) Docker + Compose (platform) for docker-compose orchestration
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if self.should_run_install_steps():
-                self.setup_homebrew(ctx)
-                if not self.is_docker_installed(runtime_bin=runtime_bin):
-                    if not self.install_docker(ctx):
-                        return False
-                self.install_docker_compose(runtime_bin)  # best effort; verify later
-            else:
-                InstallerLogger.info(f"Dry run/config-only: would install {runtime_bin} and Compose")
+        # 2) Docker + Compose (platform)
+        if self.should_run_install_steps():
+            self.setup_homebrew(ctx)
+            if not self.is_docker_installed(runtime_bin=runtime_bin):
+                if not self.install_docker(ctx):
+                    return False
+            self.install_docker_compose(runtime_bin)  # best effort; verify later
+        else:
+            InstallerLogger.info(f"Dry run/config-only: would install {runtime_bin} and Compose")
 
-        # 3) Orchestration files (shared) [compose only]
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, orchestration_file, self, ctx)):
-                return False
+        # 3) Compose files (shared)
+        if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
+            return False
 
-        # 4) Docker operations (shared) [compose only and install mode]
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE and self.should_run_install_steps():
+        # 4) Docker operations (shared) [install mode only]
+        if self.should_run_install_steps():
             if not _ok(shared_actions.perform_docker_operations(malcolm_config, config_dir, self, ctx)):
                 return False
 
