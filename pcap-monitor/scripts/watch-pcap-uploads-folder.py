@@ -140,9 +140,7 @@ def move_uploaded_file(pathname, destination, file_mime, file_type, logger):
 
 ###################################################################################################
 def delete_uploaded_file(pathname, file_size, file_mime, file_type, reason, logger):
-    logger.error(
-        f"{scriptName}:\t🗑\t{pathname} ({sizeof_fmt(file_size)}, {file_mime}, {file_type}) {reason}, deleting"
-    )
+    logger.error(f"{scriptName}:\t🗑\t{pathname} ({sizeof_fmt(file_size)}, {file_mime}, {file_type}) {reason}, deleting")
     os.unlink(pathname)
 
 

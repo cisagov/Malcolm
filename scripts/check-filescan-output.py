@@ -67,24 +67,21 @@ from collections import defaultdict
 # ----------------------------------------------------------------------
 SCANNER_RULES = {
     # Category A: success is emit_file only, self.event untouched on success
-    "antiword":  {"child": ["antiword"]},
-    "bzip2":     {"child": ["bzip2"]},
-    "gzip":      {"child": ["gzip"]},
-    "lzma":      {"child": ["lzma"]},
-    "zstd":      {"child": ["zstd"]},
-    "cart":      {"child": ["cart"]},
-
+    "antiword": {"child": ["antiword"]},
+    "bzip2": {"child": ["bzip2"]},
+    "gzip": {"child": ["gzip"]},
+    "lzma": {"child": ["lzma"]},
+    "zstd": {"child": ["zstd"]},
+    "cart": {"child": ["cart"]},
     # Category B: success only visible via flags, never in scan.<name>
-    "ccn":       {"flags": ["ccn:luhn_match"]},
-    "clamav":    {"flags": ["clamav:signature_match"]},
-    "upx":       {"flags": ["upx_packed"], "child": ["upx"]},
-
+    "ccn": {"flags": ["ccn:luhn_match"]},
+    "clamav": {"flags": ["clamav:signature_match"]},
+    "upx": {"flags": ["upx_packed"], "child": ["upx"]},
     # Mixed: has a real success flag AND/OR emits a child
     "transcode": {"flags": ["transcoded"], "child": ["transcode"]},
-    "zlib":      {"fields": True, "child": ["zlib"]},   # sets event["size"] AND emits
-    "rpm":       {"fields": True, "child": ["rpm"]},    # sets metadata fields AND emits
-    "encrypted_doc": {"child": ["encrypted_doc"]},      # only emits on a successful crack+decrypt
-
+    "zlib": {"fields": True, "child": ["zlib"]},  # sets event["size"] AND emits
+    "rpm": {"fields": True, "child": ["rpm"]},  # sets metadata fields AND emits
+    "encrypted_doc": {"child": ["encrypted_doc"]},  # only emits on a successful crack+decrypt
     # Everything else defaults to fields=True (uncomment / add overrides
     # here as you learn more about a given scanner):
     # "base64":    {"fields": True},   # decoded_header always set on success
@@ -105,17 +102,82 @@ SCANNER_RULES = {
 # different YARA flavor tag only), so it can never appear under its own
 # name in the data. Its success is covered entirely by "base64".
 EXPECTED_SCANNERS = {
-    "antiword", "base64", "batch", "bmp_eof", "bzip2", "capa", "cart",
-    "ccn", "clamav", "dmg", "docx", "donut", "elf", "email",
-    "encrypted_doc", "encrypted_zip", "entropy", "exiftool", "footer",
-    "gif_eof", "gzip", "header", "html", "ini", "iqy", "iso",
-    "jar_manifest", "javascript", "jnlp", "jpeg_eof", "json", "libarchive",
-    "lnk", "lsb", "lzma", "macho", "manifest", "msi", "nf", "ocr", "ole",
-    "onenote", "pdf", "pe", "pgp", "php", "pkcs7", "plist", "png_eof",
-    "pyinstaller", "qr", "rar", "rpm", "rtf", "seven_zip", "strings",
-    "swf", "tar", "tlsh", "tnef", "transcode", "udf", "upx", "url", "vb",
-    "vba", "vhd", "vsto", "x509", "xar", "xl4ma", "xml", "yara", "zip",
-    "zlib", "zstd",
+    "antiword",
+    "base64",
+    "batch",
+    "bmp_eof",
+    "bzip2",
+    "capa",
+    "cart",
+    "ccn",
+    "clamav",
+    "dmg",
+    "docx",
+    "donut",
+    "elf",
+    "email",
+    "encrypted_doc",
+    "encrypted_zip",
+    "entropy",
+    "exiftool",
+    "footer",
+    "gif_eof",
+    "gzip",
+    "header",
+    "html",
+    "ini",
+    "iqy",
+    "iso",
+    "jar_manifest",
+    "javascript",
+    "jnlp",
+    "jpeg_eof",
+    "json",
+    "libarchive",
+    "lnk",
+    "lsb",
+    "lzma",
+    "macho",
+    "manifest",
+    "msi",
+    "nf",
+    "ocr",
+    "ole",
+    "onenote",
+    "pdf",
+    "pe",
+    "pgp",
+    "php",
+    "pkcs7",
+    "plist",
+    "png_eof",
+    "pyinstaller",
+    "qr",
+    "rar",
+    "rpm",
+    "rtf",
+    "seven_zip",
+    "strings",
+    "swf",
+    "tar",
+    "tlsh",
+    "tnef",
+    "transcode",
+    "udf",
+    "upx",
+    "url",
+    "vb",
+    "vba",
+    "vhd",
+    "vsto",
+    "x509",
+    "xar",
+    "xl4ma",
+    "xml",
+    "yara",
+    "zip",
+    "zlib",
+    "zstd",
 }
 
 BASELINE_KEYS = {"elapsed", "scanner"}
@@ -138,11 +200,7 @@ def load_jsonl(path):
 def iter_results(docs):
     """Yield every result dict across every document's results.strelka.results[]."""
     for doc in docs:
-        results = (
-            doc.get("results", {})
-            .get("strelka", {})
-            .get("results", [])
-        )
+        results = doc.get("results", {}).get("strelka", {}).get("results", [])
         for r in results or []:
             yield r
 
@@ -214,11 +272,7 @@ def analyze(docs, only_scanners=None):
     for scanner in sorted(all_scanners):
         clean = ran_clean.get(scanner, 0)
         exc = ran_exception.get(scanner, 0)
-        success = (
-            has_fields.get(scanner, 0)
-            + has_success_flag.get(scanner, 0)
-            + has_success_child.get(scanner, 0)
-        )
+        success = has_fields.get(scanner, 0) + has_success_flag.get(scanner, 0) + has_success_child.get(scanner, 0)
 
         if clean == 0 and exc == 0:
             status = "NEVER_RAN"

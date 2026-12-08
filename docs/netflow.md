@@ -48,11 +48,7 @@ after upgrades if required.
 
 ### Kubernetes
 
-Set `LOGSTASH_NETFLOW_LISTEN=true` in Logstash's environment ConfigMap
-and copy [`99-netflow.yml.example`](../kubernetes/99-netflow.yml.example)
-to `kubernetes/99-netflow.yml`. The example creates only an internal
-`ClusterIP` service, not a public load balancer. A trusted router
-outside the cluster requires a separately secured, private UDP path.
+Kubernetes deployments use the separate [Malcolm Helm chart](https://github.com/idaholab/Malcolm-Helm). This change provides a Compose listener only; chart integration and secured UDP exposure require separate configuration and validation.
 
 ## Network flow fields
 
