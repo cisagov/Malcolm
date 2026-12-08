@@ -1,0 +1,2091 @@
+{
+  "$schema": "https://vega.github.io/schema/vega/v5.json",
+  "autosize": {
+    "contains": "padding"
+  },
+  "padding": {
+    "left": 10,
+    "bottom": -50
+  },
+  "config": {
+    "signals": [
+      {
+        "name": "fontScale",
+        "update": "clamp(min(width / 1920, height / 1080), 0.7, 1.2)"
+      },
+      {
+        "name": "paddingScale",
+        "update": "clamp(min(width / 1920, height / 1080), 0.5, 2)"
+      },
+      {
+        "name": "labelFontSize",
+        "init": "16 * fontScale"
+      },
+      {
+        "name": "titleFontSize",
+        "init": "18 * fontScale"
+      },
+      {
+        "name": "upperHeight",
+        "update": "height * 0.6"
+      },
+      {
+        "name": "lowerHeight",
+        "update": "height * 0.1"
+      },
+      {
+        "name": "graphWidth",
+        "update": "width * 0.80"
+      },
+      {
+        "name": "ipSelectX",
+        "init": "graphWidth + (40 * paddingScale)"
+      },
+      {
+        "name": "unitSelectY",
+        "update": "ipsScrollAreaHeight + 30"
+      }
+    ],
+    "axis": {
+      "titleFontSize": {
+        "signal": "titleFontSize"
+      },
+      "titlePadding": {
+        "signal": "25 * paddingScale"
+      },
+      "labelFontSize": {
+        "signal": "labelFontSize"
+      },
+      "labelFontWeight": "bold",
+      "tickWidth": 3
+    },
+    "title": {
+      "fontSize": {
+        "signal": "titleFontSize"
+      }
+    },
+    "legend": {
+      "orient": "top-left",
+      "titleFontSize": {
+        "signal": "titleFontSize * 0.9"
+      },
+      "labelFontSize": {
+        "signal": "labelFontSize"
+      },
+      "symbolSize": 128,
+      "symbolStrokeWidth": 2,
+      "padding": {
+        "signal": "10 * paddingScale"
+      }
+    },
+    "text": {
+      "fontSize": {
+        "signal": "labelFontSize * 0.9"
+      },
+      "baseline": "middle"
+    },
+    "rule": {
+      "strokeWidth": 0.2,
+      "stroke": "firebrick"
+    },
+    "rect": {
+      "fill": "darkgrey"
+    }
+  },
+  "signals": [
+    {
+      "name": "xDetailZoom"
+    },
+    {
+      "name": "yDetailZoom"
+    },
+    {
+      "name": "lowerviewGraphY",
+      "update": "upperHeight + (200 * paddingScale)"
+    },
+    {
+      "name": "hoveredTimestamp",
+      "value": [
+        null
+      ],
+      "on": [
+        {
+          "events": "@infoDot:mouseover",
+          "update": "[datum.addr, datum.timestamp]"
+        },
+        {
+          "events": "@infoDot:mouseout",
+          "update": "[null, null]"
+        }
+      ]
+    },
+    {
+      "name": "dataExtent",
+      "update": "extent(pluck(data('modbusData'), 'timestamp'))"
+    },
+    {
+      "name": "totalSpanLabel",
+      "update": "(dataExtent[1] - dataExtent[0]) < 60000 ? floor((dataExtent[1] - dataExtent[0]) / 1000) + ' Sec' : (dataExtent[1] - dataExtent[0]) < 3600000 ? floor((dataExtent[1] - dataExtent[0]) / 60000) + ' Min' : (dataExtent[1] - dataExtent[0]) < 86400000 ? floor((dataExtent[1] - dataExtent[0]) / 3600000) + ' Hr ' + floor(((dataExtent[1] - dataExtent[0]) % 3600000) / 60000) + ' Min' : floor((dataExtent[1] - dataExtent[0]) / 86400000) + ' Day ' + floor(((dataExtent[1] - dataExtent[0]) % 86400000) / 3600000) + ' Hr'"
+    },
+    // Length of the time window currently shown on the graph (changes as you zoom / click a range button)
+    {
+      "name": "visibleSpanLabel",
+      "update": "(xdom[1] - xdom[0]) < 1000 ? round((xdom[1] - xdom[0])) + ' ms' : (xdom[1] - xdom[0]) < 10000 ? format((xdom[1] - xdom[0]) / 1000, '.1f') + ' Sec' : (xdom[1] - xdom[0]) < 60000 ? floor((xdom[1] - xdom[0]) / 1000) + ' Sec' : (xdom[1] - xdom[0]) < 3600000 ? floor((xdom[1] - xdom[0]) / 60000) + ' Min ' + floor(((xdom[1] - xdom[0]) % 60000) / 1000) + ' Sec' : (xdom[1] - xdom[0]) < 86400000 ? floor((xdom[1] - xdom[0]) / 3600000) + ' Hr ' + floor(((xdom[1] - xdom[0]) % 3600000) / 60000) + ' Min' : floor((xdom[1] - xdom[0]) / 86400000) + ' Day ' + floor(((xdom[1] - xdom[0]) % 86400000) / 3600000) + ' Hr'"
+    },
+    // quickRange: the window length (ms) picked by the last preset button; the starting window is 1 minute
+    {
+      "name": "quickRange",
+      "value": 60000
+    },
+    {
+      "name": "visibleSpan",
+      "update": "min(quickRange, dataExtent[1] - dataExtent[0])"
+    },
+    // panAnchor: remembers where the mouse went down and what the window was, so a drag can move the graph relative to that point. Works on empty space AND on lines/dots
+    {
+      "name": "panAnchor",
+      "value": null,
+      "on": [
+        {
+          "events": [
+            {
+              "type": "mousedown",
+              "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'addressLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'infoDot1'"
+            }
+          ],
+          "update": "[x('plotBackground'), xdom]"
+        },
+        {
+          "events": "window:mouseup",
+          "update": "null"
+        }
+      ]
+    },
+    // xdom: THE time window [start, end] shown on the graph. Buttons, drag, wheel and the Time Plot bar all just write a new [start, end] here
+    {
+      "name": "xdom",
+      "init": "[dataExtent[0], dataExtent[0] + visibleSpan]",
+      "on": [
+        // When the data changes (for example a different IP is picked) reset the window to the start of the data
+        {
+          "events": {
+            "signal": "dataExtent"
+          },
+          "update": "[dataExtent[0], dataExtent[0] + min(quickRange, dataExtent[1] - dataExtent[0])]"
+        },
+        // Preset buttons: set the window length, keeping the centre of what you are looking at
+        {
+          "events": "@rangeButtonRect:click",
+          "update": "[clamp(((xdom[0] + xdom[1]) / 2) - min(datum.ms, dataExtent[1] - dataExtent[0]) / 2, dataExtent[0], max(dataExtent[0], dataExtent[1] - min(datum.ms, dataExtent[1] - dataExtent[0]))), clamp(((xdom[0] + xdom[1]) / 2) - min(datum.ms, dataExtent[1] - dataExtent[0]) / 2, dataExtent[0], max(dataExtent[0], dataExtent[1] - min(datum.ms, dataExtent[1] - dataExtent[0]))) + min(datum.ms, dataExtent[1] - dataExtent[0])]"
+        },
+        // Nav buttons: left / right (one window), zoom out / in (x2), show all
+        {
+          "events": "@navButtonRect:click",
+          "update": "[clamp((datum.id === 'left' ? xdom[0] - (xdom[1] - xdom[0]) : datum.id === 'right' ? xdom[0] + (xdom[1] - xdom[0]) : ((xdom[0] + xdom[1]) / 2) - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])) / 2), dataExtent[0], max(dataExtent[0], dataExtent[1] - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])))), clamp((datum.id === 'left' ? xdom[0] - (xdom[1] - xdom[0]) : datum.id === 'right' ? xdom[0] + (xdom[1] - xdom[0]) : ((xdom[0] + xdom[1]) / 2) - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])) / 2), dataExtent[0], max(dataExtent[0], dataExtent[1] - (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0])))) + (datum.id === 'all' ? (dataExtent[1] - dataExtent[0]) : datum.id === 'out' ? clamp((xdom[1] - xdom[0]) * 2, 100, max(dataExtent[1] - dataExtent[0], 100)) : datum.id === 'in' ? clamp((xdom[1] - xdom[0]) * 0.5, 100, max(dataExtent[1] - dataExtent[0], 100)) : (xdom[1] - xdom[0]))]"
+        },
+        {
+          "events": [
+            // Mouse wheel: zoom in/out around the cursor so the time under the mouse stays put
+            {
+              "type": "wheel",
+              "consume": true,
+              "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'addressLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'infoDot1'"
+            }
+          ],
+          "update": "[clamp(xdom[0] + clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * (xdom[1] - xdom[0]) - clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)), dataExtent[0], max(dataExtent[0], dataExtent[1] - clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)))), clamp(xdom[0] + clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * (xdom[1] - xdom[0]) - clamp((x('plotBackground') - 30) / (graphWidth - 60), 0, 1) * clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)), dataExtent[0], max(dataExtent[0], dataExtent[1] - clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100)))) + clamp((xdom[1] - xdom[0]) * pow(1.002, event.deltaY), 100, max(dataExtent[1] - dataExtent[0], 100))]"
+        },
+        {
+          "events": [
+            {
+              "source": "window",
+              "type": "mousemove",
+              "consume": true,
+              "between": [
+                {
+                  "type": "mousedown",
+                  "filter": "!event.item || event.item.mark.name === 'plotBackground' || event.item.mark.name === 'addressLine' || event.item.mark.name === 'infoDot' || event.item.mark.name === 'infoDot1'"
+                },
+                {
+                  "source": "window",
+                  "type": "mouseup"
+                }
+              ]
+            }
+          ],
+          "update": "panAnchor ? [clamp(panAnchor[1][0] - (x('plotBackground') - panAnchor[0]) * ((panAnchor[1][1] - panAnchor[1][0]) / (graphWidth - 60)), dataExtent[0], dataExtent[1] - (panAnchor[1][1] - panAnchor[1][0])), clamp(panAnchor[1][0] - (x('plotBackground') - panAnchor[0]) * ((panAnchor[1][1] - panAnchor[1][0]) / (graphWidth - 60)), dataExtent[0], dataExtent[1] - (panAnchor[1][1] - panAnchor[1][0])) + (panAnchor[1][1] - panAnchor[1][0])] : xdom"
+        }
+      ]
+    },
+    // symbolKeyY: where the symbol key starts, just under the Device Server ID table (the PLC Address legend sits below the key)
+    {
+      "name": "symbolKeyY",
+      "update": "unitSelectY + unitsScrollAreaHeight + 30"
+    },
+    {
+      "name": "clear",
+      "value": true,
+      "on": [
+        {
+          "events": "pointerup[!event.item || event.item.mark.name === 'plotBackground']",
+          "update": "true",
+          "force": true
+        }
+      ]
+    },
+    {
+      "name": "shift",
+      "value": false,
+      "on": [
+        {
+          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup || @legendLabel:pointerdown, @legendLabel:pointerup",
+          "update": "event.shiftKey",
+          "force": true
+        }
+      ]
+    },
+    {
+      "name": "clicked",
+      "value": null,
+      "on": [
+        {
+          "events": "@legendSymbol:pointerdown, @legendSymbol:pointerup || @legendLabel:pointerdown, @legendLabel:pointerup",
+          "update": "{value: datum.value}",
+          "force": true
+        },
+        {
+          "events": "@detailLine:pointerdown, @detailLine.pointerup",
+          "update": "{value: datum.addr}",
+          "force": true
+        }
+      ]
+    },
+    {
+      "name": "ips",
+      "update": "length(data('destIps')) ? pluck(data('destIps'), 'destIp') : warn('No IP addresses found.')"
+    },
+    {
+      "name": "units",
+      "update": "length(data('destIps')) ? pluck(data('units'), 'unitId') : []"
+    },
+    {
+      "name": "rowHeight",
+      "value": 30
+    },
+    {
+      "name": "minIps",
+      "value": 10
+    },
+    {
+      "name": "minUnits",
+      "value": 5
+    },
+    {
+      "name": "ipsToDisplay",
+      "update": "min(minIps, length(data('destIps')))"
+    },
+    {
+      "name": "ipsScrollAreaHeight",
+      "update": "rowHeight * ipsToDisplay"
+    },
+    {
+      "name": "ipsScrollPositionMax",
+      "update": "length(data('destIps')) - ipsToDisplay + 1"
+    },
+    {
+      "name": "ipsScrollBarHeight",
+      "init": "clamp((rowHeight * ipsToDisplay) * ipsToDisplay / length(data('destIps')), 30, 600)"
+    },
+    {
+      "name": "selectedIp",
+      "init": "ips[0]",
+      "on": [
+        {
+          "events": "@destIps-rect-cell:pointerdown, @destIps-rect-cell:pointerup || @destIps-text-content:pointerdown, @destIps-text-content:pointerup",
+          "update": "datum.destIp"
+        }
+      ]
+    },
+    {
+      "name": "ipsScrollbarMouseDragY",
+      "init": "0",
+      "on": [
+        {
+          "events": "[@rect-scrollbar:pointerdown, window:pointerup] > window:pointermove",
+          "update": "clamp(y(), 1, ipsScrollAreaHeight)"
+        }
+      ]
+    },
+    {
+      "name": "ipsScrollPosition",
+      "value": 1,
+      "on": [
+        {
+          "events": [
+            {
+              "markname": "destIps-rect-cell",
+              "type": "wheel",
+              "consume": true
+            },
+            {
+              "markname": "destIps-text-content",
+              "type": "wheel",
+              "consume": true
+            }
+          ],
+          "update": "clamp(round(ipsScrollPosition + event.deltaY / abs(event.deltaY) * pow(1.0001, event.deltaY * pow(16, event.deltaMode)), 0), 1, ipsScrollPositionMax)"
+        },
+        {
+          "events": "[@rect-scrollbar:pointerdown, window:pointerup] > window:pointermove",
+          "update": "clamp(round(invert('ipsScaleScrollBarY', ipsScrollbarMouseDragY), 0), 1, ipsScrollPositionMax)"
+        }
+      ]
+    },
+    {
+      "name": "unitsToDisplay",
+      "update": "min(minUnits, length(data('units')))"
+    },
+    {
+      "name": "unitsScrollAreaHeight",
+      "update": "rowHeight * unitsToDisplay"
+    },
+    {
+      "name": "unitsScrollPositionMax",
+      "update": "length(data('units')) - unitsToDisplay + 1"
+    },
+    {
+      "name": "unitsScrollBarHeight",
+      "init": "clamp((rowHeight * unitsToDisplay) * unitsToDisplay / length(data('units')), 30, 600)"
+    },
+    {
+      "name": "selectedUnit",
+      "init": "units ? units[0] : ''",
+      "on": [
+        {
+          "events": {
+            "signal": "units"
+          },
+          "update": "units[0]"
+        },
+        {
+          "events": "@units-rect-cell:pointerdown, @units-rect-cell:pointerup || @units-text-content:pointerdown, @units-text-content:pointerup",
+          "update": "datum.unitId"
+        }
+      ]
+    },
+    {
+      "name": "unitsScrollbarMouseDragY",
+      "init": "0",
+      "on": [
+        {
+          "events": "[@rect-scrollbar:pointerdown, window:pointerup] > window:pointermove",
+          "update": "clamp(y(), 1, unitsScrollAreaHeight)"
+        }
+      ]
+    },
+    {
+      "name": "unitsScrollPosition",
+      "value": 1,
+      "on": [
+        {
+          "events": [
+            {
+              "type": "wheel",
+              "consume": true,
+              "markname": "units-rect-cell"
+            },
+            {
+              "type": "wheel",
+              "consume": true,
+              "markname": "units-text-content"
+            }
+          ],
+          "update": "clamp(round(unitsScrollPosition + event.deltaY / abs(event.deltaY) * pow(1.0001, event.deltaY * pow(16, event.deltaMode)), 0), 1, unitsScrollPositionMax)"
+        },
+        {
+          "events": "[@rect-scrollbar:pointerdown, window:pointerup] > window:pointermove",
+          "update": "clamp(round(invert('unitsScaleScrollBarY', unitsScrollbarMouseDragY), 0), 1, unitsScrollPositionMax)"
+        }
+      ]
+    },
+    {
+      "name": "potentialDate",
+      "value": null,
+      "update": "timeParse(pluck(data('ipData'), 'value')[0], '%-m/%-d/%Y')"
+    },
+    {
+      "name": "isDate",
+      "value": false,
+      "update": "potentialDate == null ? false : true"
+    },
+    {
+      "name": "markDataset",
+      "update": "length(data('markDataset')) > 0 ? pluck(data('markDataset'), 'dataset') : ['']"
+    },
+    {
+      "name": "markDatasetName",
+      "update": "length(markDataset) > 1 ? markDataset : (markDataset[0] == 'modbus_detailed' ? 'Modbus Reads' : markDataset)"
+    }
+  ],
+  "data": [
+    {
+      "name": "modbusRaw",
+      "url": {
+        "index": "arkime_sessions3-*",
+        "body": {
+          "query": {
+            "bool": {
+              "must": [
+                "%dashboard_context-must_clause%",
+                {
+                  "match": {
+                    "event.provider": "zeek"
+                  }
+                },
+                {
+                  "match": {
+                    "event.dataset": "modbus_detailed"
+                  }
+                }
+              ],
+              "must_not": [
+                "%dashboard_context-must_not_clause%",
+                {
+                  "match": {
+                    "zeek.modbus.func": "*EXCEPTION"
+                  }
+                }
+              ],
+              "filter": [
+                "%dashboard_context-filter_clause%",
+                {
+                  "range": {
+                    "@timestamp": {
+                      "%timefilter%": true
+                    }
+                  }
+                },
+                {
+                  "exists": {
+                    "field": "event.id"
+                  }
+                },
+                {
+                  "exists": {
+                    "field": "timestamp"
+                  }
+                },
+                {
+                  "wildcard": {
+                    "zeek.modbus.func": {
+                      "value": "*READ*"
+                    }
+                  }
+                },
+                {
+                  "term": {
+                    "zeek.modbus_detailed.matched": "T"
+                  }
+                },
+                {
+                  "exists": {
+                    "field": "zeek.modbus_detailed.response_values"
+                  }
+                }
+              ]
+            }
+          },
+          "size": 10000,
+          "sort": [
+            {
+              "timestamp": {
+                "order": "asc"
+              }
+            }
+          ],
+          "_source": [
+            "event.dataset",
+            "event.id",
+            "timestamp",
+            "destination.ip",
+            "destination.port",
+            "zeek.modbus_detailed.response_values",
+            "zeek.modbus_detailed.address",
+            "zeek.modbus.func",
+            "zeek.modbus.unit_id",
+            "zeek.modbus_detailed.quantity"
+          ]
+        }
+      },
+      "format": {
+        "property": "hits.hits"
+      },
+      "transform": [
+        {
+          "type": "project",
+          "fields": [
+            "_source.event.dataset",
+            "_source.event.id",
+            "_source.timestamp",
+            "_source.destination.ip",
+            "_source.destination.port",
+            "_source.zeek.modbus_detailed.response_values",
+            "_source.zeek.modbus_detailed.address",
+            "_source.zeek.modbus.func",
+            "_source.zeek.modbus.unit_id",
+            "_source.zeek.modbus_detailed.quantity"
+          ],
+          "as": [
+            "dataset",
+            "id",
+            "timestamp",
+            "destIp",
+            "destPort",
+            "values",
+            "addr",
+            "func",
+            "unitId",
+            "quantity"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "modbusData",
+      "source": "modbusRaw",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.dataset === 'modbus_detailed'"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.destIp === selectedIp && datum.unitId === selectedUnit"
+        },
+        {
+          "type": "flatten",
+          "fields": [
+            "values"
+          ],
+          "as": [
+            "value"
+          ],
+          "index": "column"
+        },
+        {
+          "type": "formula",
+          "as": "dataType",
+          "expr": "datum.func === 'READ_INPUT_REGISTERS' ? 'READ_INPUT_REGISTERS': datum.func === 'READ_HOLDING_REGISTERS' ?  'READ_HOLDING_REGISTERS': datum.func === 'READ_DISCRETE_INPUTS' ?  'READ_DISCRETE_INPUTS': datum.func === 'READ_COILS' && datum.quantity >= 2 ? 'MULTIPLE_READ_COILS': datum.func === 'READ_COILS' ? 'READ_COILS': 'unknown'"
+        },
+        {
+          "type": "formula",
+          "as": "quantityPlot",
+          "expr": "datum.quantity > 0 ? toNumber(datum.addr) + toNumber(datum.quantity) - 1: datum.quantity"
+        },
+        {
+          "type": "formula",
+          "expr": "datum.func == datum.dataType ? datum.func : datum.dataType",
+          "as": "func"
+        }
+      ]
+    },
+    {
+      "name": "modbusVisible",
+      "source": "modbusData",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.timestamp >= xdom[0] && datum.timestamp <= xdom[1]"
+        }
+      ]
+    },
+    {
+      "name": "destIps",
+      "source": [
+        "modbusRaw"
+      ],
+      "transform": [
+        {
+          "type": "aggregate",
+          "groupby": [
+            "destIp"
+          ]
+        },
+        {
+          "type": "collect",
+          "sort": {
+            "field": "destIp"
+          }
+        }
+      ]
+    },
+    {
+      "name": "units",
+      "source": "modbusRaw",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.destIp === selectedIp"
+        },
+        {
+          "type": "aggregate",
+          "groupby": [
+            "unitId"
+          ]
+        },
+        {
+          "type": "collect",
+          "sort": {
+            "field": "unitId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unitSlice",
+      "source": "units",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "(indexof(units, datum.unitId) + 1 >= unitsScrollPosition) && (indexof(units, datum.unitId) + 1 < (unitsScrollPosition + unitsToDisplay))"
+        }
+      ]
+    },
+    {
+      "name": "ipSlice",
+      "source": "destIps",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "(indexof(ips, datum.destIp) + 1 >= ipsScrollPosition) && (indexof(ips, datum.destIp) + 1 < (ipsScrollPosition + ipsToDisplay))"
+        }
+      ]
+    },
+    {
+      "name": "selected",
+      "on": [
+        {
+          "trigger": "clear",
+          "remove": true
+        },
+        {
+          "trigger": "!shift",
+          "remove": true
+        },
+        {
+          "trigger": "!shift && clicked",
+          "insert": "clicked"
+        },
+        {
+          "trigger": "shift && clicked",
+          "toggle": "clicked"
+        }
+      ]
+    },
+    {
+      "name": "markData",
+      "source": [
+        "modbusData"
+      ],
+      "transform": [
+        {
+          "type": "formula",
+          "expr": " {}",
+          "as": "hoverData"
+        },
+        {
+          "type": "project",
+          "fields": [
+            "dataset",
+            "id",
+            "timestamp",
+            "destIp",
+            "destPort",
+            "func",
+            "addr",
+            "quantity",
+            "quantityPlot",
+            "value",
+            "unitId",
+            "hoverData",
+            "dataType"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "markDataset",
+      "source": "markData",
+      "transform": [
+        {
+          "type": "aggregate",
+          "groupby": [
+            "dataset"
+          ]
+        }
+      ]
+    },
+    // rangeOptions: the preset window lengths. Only 1 min / 30 min / 1 hour are always shown; the rest only when they fit the data
+    {
+      "name": "rangeOptions",
+      "values": [
+        {
+          "label": "1 sec",
+          "ms": 1000
+        },
+        {
+          "label": "5 sec",
+          "ms": 5000
+        },
+        {
+          "label": "10 sec",
+          "ms": 10000
+        },
+        {
+          "label": "30 sec",
+          "ms": 30000
+        },
+        {
+          "label": "1 min",
+          "ms": 60000
+        },
+        {
+          "label": "5 min",
+          "ms": 300000
+        },
+        {
+          "label": "10 min",
+          "ms": 600000
+        },
+        {
+          "label": "30 min",
+          "ms": 1800000
+        },
+        {
+          "label": "1 hour",
+          "ms": 3600000
+        },
+        {
+          "label": "4 hour",
+          "ms": 14400000
+        },
+        {
+          "label": "8 hour",
+          "ms": 28800000
+        }
+      ]
+    },
+    // symbolKey: one row per symbol shape used on the graph (matches the nodeShape scale)
+    {
+      "name": "symbolKey",
+      "values": [
+        {
+          "row": 0,
+          "sym": "\u25a1",
+          "label": "READ INPUT REGISTERS"
+        },
+        {
+          "row": 1,
+          "sym": "\u25cb",
+          "label": "READ COILS"
+        },
+        {
+          "row": 2,
+          "sym": "\u25c7",
+          "label": "READ HOLDING REGISTERS"
+        },
+        {
+          "row": 3,
+          "sym": "\u25b3",
+          "label": "READ DISCRETE INPUTS"
+        },
+        {
+          "row": 4,
+          "sym": "+",
+          "label": "MULTIPLE READ COILS"
+        }
+      ]
+    }
+  ],
+  "scales": [
+    {
+      "name": "color",
+      "type": "ordinal",
+      "domain": {
+        "data": "modbusData",
+        "field": "addr",
+        "sort": true
+      },
+      "range": {
+        "scheme": "category20"
+      }
+    },
+    {
+      "name": "nodeShape",
+      "type": "ordinal",
+      "domain": [
+        "READ_INPUT_REGISTERS",
+        "READ_COILS",
+        "READ_HOLDING_REGISTERS",
+        "READ_DISCRETE_INPUTS",
+        "MULTIPLE_READ_COILS"
+      ],
+      "range": [
+        "square",
+        "circle",
+        "diamond",
+        "triangle",
+        "cross"
+      ]
+    },
+    {
+      "name": "ipsScaleScrollBarY",
+      "type": "linear",
+      "domain": [
+        1,
+        {
+          "signal": "ipsScrollPositionMax"
+        }
+      ],
+      "range": [
+        0,
+        {
+          "signal": "rowHeight * ipsToDisplay - ipsScrollBarHeight - 1"
+        }
+      ]
+    },
+    {
+      "name": "unitsScaleScrollBarY",
+      "type": "linear",
+      "domain": [
+        1,
+        {
+          "signal": "unitsScrollPositionMax"
+        }
+      ],
+      "range": [
+        0,
+        {
+          "signal": "rowHeight * unitsToDisplay - unitsScrollBarHeight - 1"
+        }
+      ]
+    },
+    {
+      "name": "minimapScale",
+      "type": "time",
+      "domain": {
+        "signal": "dataExtent"
+      },
+      "range": [
+        0,
+        {
+          "signal": "graphWidth"
+        }
+      ]
+    }
+  ],
+  "marks": [
+    {
+      // Transparent layer UNDER the chart that catches wheel and drag on empty plot space
+      "type": "rect",
+      "name": "plotBackground",
+      "encode": {
+        "enter": {
+          "x": {
+            "value": 0
+          },
+          "y": {
+            "value": 0
+          },
+          "fill": {
+            "value": "#000000"
+          },
+          "fillOpacity": {
+            "value": 0.01
+          }
+        },
+        "update": {
+          "width": {
+            "signal": "graphWidth"
+          },
+          "height": {
+            "signal": "upperHeight"
+          }
+        }
+      }
+    },
+    {
+      "type": "group",
+      "name": "detail",
+      "encode": {
+        "enter": {
+          "height": {
+            "signal": "upperHeight"
+          },
+          "width": {
+            "signal": "graphWidth"
+          }
+        }
+      },
+      "title": {
+        "text": {
+          "signal": "'Detailed Graph: '+ markDatasetName"
+        },
+        "orient": "top",
+        "align": "center"
+      },
+      "scales": [
+        {
+          "name": "xScale",
+          "type": "time",
+          "domainRaw": {
+            "signal": "xdom"
+          },
+          "range": [
+            30,
+            {
+              "signal": "graphWidth - 30"
+            }
+          ],
+          "nice": false
+        },
+        {
+          "name": "yScale",
+          "type": "linear",
+          "domain": {
+            "fields": [
+              {
+                "data": "modbusData",
+                "field": "addr"
+              },
+              {
+                "data": "modbusData",
+                "field": "quantityPlot"
+              }
+            ]
+          },
+          "domainRaw": {
+            "signal": "yDetailZoom"
+          },
+          "zero": false,
+          "range": [
+            {
+              "signal": "upperHeight - 10"
+            },
+            10
+          ],
+          "nice": true
+        }
+      ],
+      "axes": [
+        {
+          "scale": "xScale",
+          "title": "Date & Time",
+          "orient": "bottom",
+          "format": "%m-%d-%Y %H:%M:%S:%L",
+          "formatType": "time",
+          "labelAngle": -30,
+          "labelPadding": {
+            "signal": "50 * paddingScale"
+          },
+          "labelFontSize": {
+            "signal": "labelFontSize * 0.95"
+          },
+          "grid": true
+        },
+        {
+          "scale": "yScale",
+          "title": "Device Address",
+          "orient": "left",
+          "labelOverlap": true
+        }
+      ],
+      "legends": [
+        {
+          "title": "PLC Address",
+          "stroke": "color",
+          "fill": "color",
+          "orient": "none",
+          "encode": {
+            "legend": {
+              "update": {
+                "x": {
+                  "signal": "graphWidth + 75"
+                },
+                "y": {
+                  "signal": "symbolKeyY + 90"
+                }
+              }
+            },
+            "symbols": {
+              "name": "legendSymbol",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {
+                    "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                    "value": 1
+                  },
+                  {
+                    "value": 0.15
+                  }
+                ],
+                "cursor": {
+                  "value": "pointer"
+                }
+              }
+            },
+            "labels": {
+              "name": "legendLabel",
+              "interactive": true,
+              "update": {
+                "opacity": [
+                  {
+                    "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                    "value": 1
+                  },
+                  {
+                    "value": 0.25
+                  }
+                ],
+                "text": {
+                  "signal": "'Address ' + datum.label"
+                },
+                "cursor": {
+                  "value": "pointer"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "marks": [
+        {
+          // Symbol key: one entry per line, all caps, placed right of the graph
+          "type": "text",
+          "name": "symbolKeyText",
+          "from": {
+            "data": "symbolKey"
+          },
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "graphWidth + 75"
+              },
+              "y": {
+                "signal": "symbolKeyY + datum.row * 13"
+              },
+              "fontSize": {
+                "value": 10
+              },
+              "fill": {
+                "value": "#9fb0c0"
+              },
+              "text": {
+                "signal": "datum.sym + '  ' + datum.label"
+              }
+            }
+          }
+        },
+        {
+          "type": "group",
+          "clip": true,
+          "encode": {
+            "enter": {
+              "height": {
+                "field": {
+                  "group": "height"
+                }
+              },
+              "width": {
+                "field": {
+                  "group": "width"
+                }
+              }
+            }
+          },
+          "from": {
+            "facet": {
+              "name": "series",
+              "data": "modbusVisible",
+              "groupby": "addr"
+            }
+          },
+          "marks": [
+            {
+              "type": "rule",
+              "name": "addressLine",
+              "from": {
+                "data": "series"
+              },
+              "encode": {
+                "update": {
+                  "x": {
+                    "scale": "xScale",
+                    "field": "timestamp"
+                  },
+                  "y": {
+                    "scale": "yScale",
+                    "field": "addr"
+                  },
+                  "y2": {
+                    "scale": "yScale",
+                    "field": "quantityPlot"
+                  },
+                  "stroke": [
+                    {
+                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                      "scale": "color",
+                      "field": "addr"
+                    }
+                  ],
+                  "strokeWidth": {
+                    "value": 1.25
+                  }
+                }
+              }
+            },
+            {
+              "type": "symbol",
+              "name": "infoDot",
+              "from": {
+                "data": "series"
+              },
+              "encode": {
+                "update": {
+                  "x": {
+                    "scale": "xScale",
+                    "field": "timestamp"
+                  },
+                  "y": {
+                    "scale": "yScale",
+                    "field": "addr"
+                  },
+                  "tooltip": {
+                    "signal": "{ 'Dataset': datum.dataset, 'PLC IP:Port': datum.destIp + ':' + datum.destPort, 'Device Server ID': datum.unitId, 'Address': datum.addr, 'Quantity': datum.quantity, 'Function': datum.func, 'Values' : join(datum.values, ','), 'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }"
+                  },
+                  "opacity": [
+                    {
+                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                      "value": 1
+                    },
+                    {
+                      "value": 0.25
+                    }
+                  ],
+                  "size": {
+                    "value": 100
+                  },
+                  "fill": [
+                    {
+                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                      "signal": "(datum.addr === hoveredTimestamp[0] && datum.timestamp === hoveredTimestamp[1]) ? 'orange' : scale('color', datum.addr)"
+                    }
+                  ],
+                  "shape": [
+                    {
+                      "scale": "nodeShape",
+                      "field": "dataType"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "symbol",
+              "name": "infoDot1",
+              "from": {
+                "data": "series"
+              },
+              "encode": {
+                "update": {
+                  "x": {
+                    "scale": "xScale",
+                    "field": "timestamp"
+                  },
+                  "y": {
+                    "scale": "yScale",
+                    "field": "quantityPlot"
+                  },
+                  "tooltip": {
+                    "signal": "{ 'Dataset': datum.dataset, 'PLC IP:Port': datum.destIp + ':' + datum.destPort, 'Device Server ID': datum.unitId, 'Address': datum.addr, 'Quantity': datum.quantity, 'Function': datum.func, 'Values' : join(datum.values, ','),  'Date/Time': timeFormat(datum.timestamp, '%b %d, %Y') + ' ' + timeFormat(datum.timestamp, '%H:%M:%S:%L %Z'), 'Event ID': join(datum.id) }"
+                  },
+                  "opacity": [
+                    {
+                      "test": "!length(data('selected')) || indata('selected', 'value',  datum.addr)",
+                      "value": 1
+                    },
+                    {
+                      "value": 0.25
+                    }
+                  ],
+                  "size": {
+                    "value": 100
+                  },
+                  "fill": [
+                    {
+                      "test": "!length(data('selected')) || indata('selected', 'value', datum.addr)",
+                      "signal": "(datum.addr === hoveredTimestamp[0] && datum.timestamp === hoveredTimestamp[1]) ? 'orange' : scale('color', datum.addr)"
+                    }
+                  ],
+                  "shape": [
+                    {
+                      "scale": "nodeShape",
+                      "field": "dataType"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "name": "timeline",
+      "signals": [
+        // timelineAnchor: where the Time Plot bar was grabbed (dragging it moves xdom)
+        {
+          "name": "timelineAnchor",
+          "value": null,
+          "on": [
+            {
+              "events": "@timelineWindow:pointerdown",
+              "update": "[x(), xdom]"
+            },
+            {
+              "events": "window:pointerup",
+              "update": "null"
+            }
+          ]
+        },
+        {
+          "name": "timelineDelta",
+          "value": 0,
+          "on": [
+            {
+              "events": "[@timelineWindow:pointerdown, window:pointerup] > window:pointermove!",
+              "update": "x() - timelineAnchor[0]"
+            }
+          ]
+        },
+        {
+          "name": "xdom",
+          "push": "outer",
+          "on": [
+            {
+              "events": {
+                "signal": "timelineDelta"
+              },
+              "update": "timelineAnchor ? [clamp(timelineAnchor[1][0] + timelineDelta * ((dataExtent[1] - dataExtent[0]) / graphWidth), dataExtent[0], dataExtent[1] - (timelineAnchor[1][1] - timelineAnchor[1][0])), clamp(timelineAnchor[1][0] + timelineDelta * ((dataExtent[1] - dataExtent[0]) / graphWidth), dataExtent[0], dataExtent[1] - (timelineAnchor[1][1] - timelineAnchor[1][0])) + (timelineAnchor[1][1] - timelineAnchor[1][0])] : xdom"
+            }
+          ]
+        }
+      ],
+      "encode": {
+        "enter": {
+          "y": {
+            "signal": "lowerviewGraphY + 20"
+          },
+          "height": {
+            "signal": "lowerHeight - 20"
+          },
+          "width": {
+            "signal": "graphWidth"
+          },
+          "fill": {
+            "value": "transparent"
+          }
+        }
+      },
+      "title": {
+        "text": "Time Plot",
+        "orient": "top",
+        "align": "center"
+      },
+      "marks": [
+        {
+          "type": "rect",
+          "name": "minilinetracker",
+          "encode": {
+            "enter": {
+              "x": {
+                "value": 0
+              },
+              "y": {
+                "value": 15
+              },
+              "width": {
+                "signal": "graphWidth"
+              },
+              "height": {
+                "value": 6
+              },
+              "fill": {
+                "value": "#ddd"
+              },
+              "stroke": {
+                "value": "white"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "minLabel",
+          "encode": {
+            "enter": {
+              "x": {
+                "value": 0
+              },
+              "y": {
+                "value": 35
+              },
+              "align": {
+                "value": "left"
+              },
+              "fontSize": {
+                "value": 11
+              },
+              "fill": {
+                "value": "#555"
+              }
+            },
+            "update": {
+              "text": {
+                "signal": "timeFormat(dataExtent[0], '%m-%d-%Y %H:%M:%S:%L')"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "maxLabel",
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 35
+              },
+              "align": {
+                "value": "right"
+              },
+              "fontSize": {
+                "value": 11
+              },
+              "fill": {
+                "value": "#555"
+              }
+            },
+            "update": {
+              "x": {
+                "signal": "graphWidth"
+              },
+              "text": {
+                "signal": "timeFormat(dataExtent[1], '%m-%d-%Y %H:%M:%S:%L')"
+              }
+            }
+          }
+        },
+        {
+          "type": "rect",
+          "name": "timelineWindow",
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 8
+              },
+              "height": {
+                "value": 20
+              },
+              "fill": {
+                "value": "#4c78a8"
+              },
+              "cursor": {
+                "value": "grab"
+              },
+              "cornerRadius": {
+                "value": 10
+              }
+            },
+            "update": {
+              "x": {
+                "signal": "scale('minimapScale', xdom[0])"
+              },
+              "width": {
+                "signal": "max(2, scale('minimapScale', xdom[1]) - scale('minimapScale', xdom[0]))"
+              },
+              "cursor": {
+                "signal": "timelineAnchor ? 'grabbing' : 'grab'"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "name": "ipSelect",
+      "signals": [
+        {
+          "name": "scrollBarWidth",
+          "update": "ipsToDisplay < minIps ? 0 : 12"
+        },
+        {
+          "name": "scrollbarFillOpacity",
+          "value": 0.2,
+          "on": [
+            {
+              "events": "@rect-scrollbar:mouseover",
+              "update": "0.4"
+            },
+            {
+              "events": "@rect-scrollbar:mouseout",
+              "update": "0.2"
+            }
+          ]
+        }
+      ],
+      "scales": [
+        {
+          "name": "yScale",
+          "type": "band",
+          "domain": {
+            "data": "ipSlice",
+            "field": "destIp",
+            "sort": true
+          },
+          "range": [
+            0,
+            {
+              "signal": "rowHeight * length(data('ipSlice'))"
+            }
+          ]
+        }
+      ],
+      "marks": [
+        {
+          "type": "text",
+          "encode": {
+            "enter": {
+              "text": {
+                "value": "PLC IP Selection"
+              },
+              "width": {
+                "signal": "width - ipSelectX - 20"
+              },
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "dy": {
+                "value": -5
+              }
+            }
+          }
+        },
+        {
+          "name": "rule-scrolltrack-1",
+          "type": "rule",
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "width - scrollBarWidth - 2"
+              },
+              "x2": {
+                "signal": "width - scrollBarWidth - 2"
+              },
+              "y2": {
+                "signal": "ipsScrollAreaHeight"
+              },
+              "stroke": {
+                "value": "black"
+              },
+              "strokeWidth": {
+                "signal": "!scrollBarWidth ? 0 : 0.2"
+              }
+            }
+          }
+        },
+        {
+          "name": "rule-scrolltrack-2",
+          "type": "rule",
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "width"
+              },
+              "x2": {
+                "signal": "width"
+              },
+              "y2": {
+                "signal": "ipsScrollAreaHeight"
+              },
+              "stroke": {
+                "value": "black"
+              },
+              "strokeWidth": {
+                "signal": "!scrollBarWidth ? 0 : 0.2"
+              }
+            }
+          }
+        },
+        {
+          "name": "rect-scrollbar",
+          "type": "rect",
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "width - scrollBarWidth - 1"
+              },
+              "y": {
+                "scale": "ipsScaleScrollBarY",
+                "signal": "ipsScrollPosition"
+              },
+              "width": {
+                "signal": "scrollBarWidth"
+              },
+              "height": {
+                "signal": "ipsScrollBarHeight"
+              },
+              "fill": {
+                "value": "#666666"
+              },
+              "fillOpacity": {
+                "signal": "scrollbarFillOpacity"
+              }
+            }
+          }
+        },
+        {
+          "name": "destIps-rect-cell",
+          "type": "rect",
+          "from": {
+            "data": "ipSlice"
+          },
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "x2": {
+                "signal": "width - scrollBarWidth - 3"
+              },
+              "y": {
+                "scale": "yScale",
+                "field": "destIp",
+                "band": 0
+              },
+              "cursor": {
+                "value": "pointer"
+              },
+              "height": {
+                "signal": "rowHeight"
+              },
+              "opacity": [
+                {
+                  "test": "datum.destIp === selectedIp",
+                  "value": 0.4
+                },
+                {
+                  "value": 0.2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "destIps-text-content",
+          "type": "text",
+          "from": {
+            "data": "ipSlice"
+          },
+          "encode": {
+            "update": {
+              "text": {
+                "signal": "datum.destIp"
+              },
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "dx": {
+                "value": 5
+              },
+              "y": {
+                "scale": "yScale",
+                "field": "destIp",
+                "band": 0.5
+              },
+              "cursor": {
+                "value": "pointer"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "name": "unitSelect",
+      "encode": {
+        "update": {
+          "y": {
+            "signal": "unitSelectY"
+          }
+        }
+      },
+      "signals": [
+        {
+          "name": "scrollBarWidth",
+          "update": "unitsToDisplay < minUnits ? 0 : 12"
+        },
+        {
+          "name": "scrollbarFillOpacity",
+          "value": 0.2,
+          "on": [
+            {
+              "events": "@units-rect-scrollbar:mouseover",
+              "update": "0.4"
+            },
+            {
+              "events": "@units-rect-scrollbar:mouseout",
+              "update": "0.2"
+            }
+          ]
+        }
+      ],
+      "scales": [
+        {
+          "name": "yScale",
+          "type": "band",
+          "domain": {
+            "data": "unitSlice",
+            "field": "unitId",
+            "sort": true
+          },
+          "range": [
+            0,
+            {
+              "signal": "rowHeight * length(data('unitSlice'))"
+            }
+          ]
+        }
+      ],
+      "marks": [
+        {
+          "type": "text",
+          "encode": {
+            "enter": {
+              "text": {
+                "value": "Device Server ID "
+              },
+              "width": {
+                "signal": "width - ipSelectX - 20"
+              },
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "dy": {
+                "value": -5
+              }
+            }
+          }
+        },
+        {
+          "name": "units-rect-cell",
+          "type": "rect",
+          "from": {
+            "data": "unitSlice"
+          },
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "x2": {
+                "signal": "width - scrollBarWidth - 3"
+              },
+              "y": {
+                "scale": "yScale",
+                "field": "unitId",
+                "band": 0
+              },
+              "cursor": {
+                "value": "pointer"
+              },
+              "height": {
+                "signal": "rowHeight"
+              },
+              "opacity": [
+                {
+                  "test": "datum.unitId === selectedUnit",
+                  "value": 0.4
+                },
+                {
+                  "value": 0.2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "units-text-content",
+          "type": "text",
+          "from": {
+            "data": "unitSlice"
+          },
+          "encode": {
+            "update": {
+              "text": {
+                "signal": "datum.unitId"
+              },
+              "x": {
+                "signal": "ipSelectX"
+              },
+              "dx": {
+                "value": 5
+              },
+              "y": {
+                "scale": "yScale",
+                "field": "unitId",
+                "band": 0.5
+              },
+              "cursor": {
+                "value": "pointer"
+              }
+            }
+          }
+        }
+      ]
+    },
+    // rangeButtons: the button strip under the graph. Left to right: nav buttons, presets, Overall box, Visible box
+    {
+      "type": "group",
+      "name": "rangeButtons",
+      "encode": {
+        "enter": {
+          "y": {
+            "signal": "lowerviewGraphY + 80"
+          }
+        }
+      },
+      "data": [
+        // Navigation buttons: left / right (one window), zoom out / in (x2), show all
+        {
+          "name": "navButtons",
+          "values": [
+            {
+              "id": "left",
+              "label": "<",
+              "x": 0,
+              "w": 30
+            },
+            {
+              "id": "right",
+              "label": ">",
+              "x": 34,
+              "w": 30
+            },
+            {
+              "id": "out",
+              "label": "\u2212",
+              "x": 68,
+              "w": 30
+            },
+            {
+              "id": "in",
+              "label": "+",
+              "x": 102,
+              "w": 30
+            },
+            {
+              "id": "all",
+              "label": "Show All",
+              "x": 140,
+              "w": 70
+            }
+          ]
+        },
+        // Presets: 1 min / 30 min / 1 hour always, plus any others shorter than the data (and not tiny compared to it)
+        {
+          "name": "rangeOptionsLaidOut",
+          "source": "rangeOptions",
+          "transform": [
+            {
+              "type": "filter",
+              "expr": "datum.ms === 60000 || datum.ms === 1800000 || datum.ms === 3600000 || (datum.ms < (dataExtent[1] - dataExtent[0]) && datum.ms >= (dataExtent[1] - dataExtent[0]) / 400)"
+            },
+            {
+              "type": "window",
+              "ops": [
+                "row_number"
+              ],
+              "as": [
+                "idx"
+              ]
+            },
+            {
+              "type": "formula",
+              "as": "xpos",
+              "expr": "226 + (datum.idx - 1) * 65"
+            }
+          ]
+        }
+      ],
+      "marks": [
+        // Nav button backgrounds (click handled in the xdom signal)
+        {
+          "type": "rect",
+          "name": "navButtonRect",
+          "from": {
+            "data": "navButtons"
+          },
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 0
+              },
+              "height": {
+                "value": 24
+              },
+              "cornerRadius": {
+                "value": 4
+              },
+              "cursor": {
+                "value": "pointer"
+              }
+            },
+            "update": {
+              "x": {
+                "field": "x"
+              },
+              "width": {
+                "field": "w"
+              },
+              "fill": {
+                "signal": "datum.id === 'all' ? '#e6a23c' : '#ddd'"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "navButtonLabel",
+          "from": {
+            "data": "navButtons"
+          },
+          "interactive": false,
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 16
+              },
+              "align": {
+                "value": "center"
+              },
+              "fontSize": {
+                "value": 11
+              }
+            },
+            "update": {
+              "x": {
+                "signal": "datum.x + datum.w / 2"
+              },
+              "text": {
+                "field": "label"
+              },
+              "fontWeight": {
+                "signal": "datum.id === 'all' ? 'bold' : 'normal'"
+              },
+              "fill": {
+                "value": "#222"
+              }
+            }
+          }
+        },
+        // Preset button backgrounds; blue when the visible window matches that preset (within 2%)
+        {
+          "type": "rect",
+          "name": "rangeButtonRect",
+          "from": {
+            "data": "rangeOptionsLaidOut"
+          },
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 0
+              },
+              "height": {
+                "value": 24
+              },
+              "width": {
+                "value": 58
+              },
+              "cornerRadius": {
+                "value": 4
+              },
+              "cursor": {
+                "value": "pointer"
+              }
+            },
+            "update": {
+              "x": {
+                "field": "xpos"
+              },
+              "fill": {
+                "signal": "abs((xdom[1] - xdom[0]) - datum.ms) <= max(50, datum.ms * 0.02) ? '#4c78a8' : '#ddd'"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "rangeButtonLabel",
+          "from": {
+            "data": "rangeOptionsLaidOut"
+          },
+          "interactive": false,
+          "encode": {
+            "enter": {
+              "y": {
+                "value": 16
+              },
+              "align": {
+                "value": "center"
+              },
+              "fontSize": {
+                "value": 11
+              },
+              "text": {
+                "field": "label"
+              }
+            },
+            "update": {
+              "x": {
+                "signal": "datum.xpos + 29"
+              },
+              "fill": {
+                "signal": "abs((xdom[1] - xdom[0]) - datum.ms) <= max(50, datum.ms * 0.02) ? 'white' : '#333'"
+              }
+            }
+          }
+        },
+        // Overall Time Frame box: total length of the data
+        {
+          "type": "rect",
+          "name": "totalSpanRect",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 10"
+              },
+              "y": {
+                "value": 0
+              },
+              "height": {
+                "value": 24
+              },
+              "width": {
+                "value": 190
+              },
+              "cornerRadius": {
+                "value": 4
+              },
+              "fill": {
+                "value": "#2b3a4a"
+              },
+              "stroke": {
+                "value": "#4c78a8"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "totalSpanText",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 105"
+              },
+              "y": {
+                "value": 16
+              },
+              "align": {
+                "value": "center"
+              },
+              "fontSize": {
+                "value": 11
+              },
+              "fill": {
+                "value": "white"
+              },
+              "text": {
+                "signal": "'Overall Time Frame: ' + totalSpanLabel"
+              }
+            }
+          }
+        },
+        // Visible Time Frame box: length of what is on the graph right now
+        {
+          "type": "rect",
+          "name": "visibleSpanRect",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 210"
+              },
+              "y": {
+                "value": 0
+              },
+              "height": {
+                "value": 24
+              },
+              "width": {
+                "value": 190
+              },
+              "cornerRadius": {
+                "value": 4
+              },
+              "fill": {
+                "value": "#2b3a4a"
+              },
+              "stroke": {
+                "value": "#e6a23c"
+              }
+            }
+          }
+        },
+        {
+          "type": "text",
+          "name": "visibleSpanText",
+          "interactive": false,
+          "encode": {
+            "update": {
+              "x": {
+                "signal": "226 + length(data('rangeOptionsLaidOut')) * 65 + 305"
+              },
+              "y": {
+                "value": 16
+              },
+              "align": {
+                "value": "center"
+              },
+              "fontSize": {
+                "value": 11
+              },
+              "fill": {
+                "value": "white"
+              },
+              "text": {
+                "signal": "'Visible Time Frame: ' + visibleSpanLabel"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

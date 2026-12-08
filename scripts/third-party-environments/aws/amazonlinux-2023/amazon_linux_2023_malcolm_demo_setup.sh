@@ -223,7 +223,6 @@ function InstallEnvPackages {
     if python3 -m pip -V >/dev/null 2>&1; then
       python3 -m pip install --user -U \
         dateparser==1.2.2 \
-        kubernetes==34.1.0 \
         python-dotenv==1.2.1 \
         pythondialog==3.5.3 \
         mmguero==2.0.3
