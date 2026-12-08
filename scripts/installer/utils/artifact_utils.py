@@ -17,11 +17,7 @@ from scripts.installer.utils.file_utils import (
     validate_image_archive,
     validate_malcolm_tarball,
 )
-from scripts.installer.configs.constants.configuration_item_keys import (
-    KEY_CONFIG_ITEM_RUNTIME_BIN,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-)
-from scripts.malcolm_constants import OrchestrationFramework
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import InstallerResult
 
 
@@ -42,13 +38,6 @@ def _ask_string(ui_impl, prompt: str, default: str) -> str:
         return value or default
     except Exception:
         return default
-
-
-def _orchestration_mode(malcolm_config):
-    try:
-        return malcolm_config.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE)
-    except Exception:
-        return None
 
 
 def _default_install_path(orig_path: str) -> str:
@@ -140,19 +129,17 @@ def decide_and_handle_artifacts(
     # CLI args are always present; empty string means "not provided"
     cli_m = str(parsed_args.mfile) or ""
     cli_i = str(parsed_args.ifile) or ""
+
+    # special short-circuit during the installer from appliance-packaged Malcolm
     if ignore_cli_m := (
         (len(cli_m) == 64) and all(c in '0123456789abcdefABCDEF' for c in cli_m) and (not os.path.isfile(cli_m))
     ):
-        # special short-circuit during the installer from appliance-packaged Malcolm
         cli_m = ""
+    if ignore_cli_i := (
+        (len(cli_i) == 64) and all(c in '0123456789abcdefABCDEF' for c in cli_i) and (not os.path.isfile(cli_i))
+    ):
+        cli_i = ""
 
-    # Kubernetes orchestration fast-exit: when Kubernetes mode is active and the user
-    # did not explicitly supply artifact paths via CLI, skip tarball/images handling entirely.
-    # This prevents unintended auto-detection from interfering with kubeconfig-driven flows.
-    orch_mode = _orchestration_mode(malcolm_config)
-    if (orch_mode == OrchestrationFramework.KUBERNETES) and (not cli_m) and (not cli_i):
-        InstallerLogger.info("Kubernetes mode: skipping packaged artifact handling")
-        return False, None, None, None, None
     # Split flows by whether CLI values were provided
     if cli_m or cli_i:
         return _handle_cli_artifacts(parsed_args, ui_impl, malcolm_config, control_flow, orig_path, cli_m, cli_i)
@@ -237,7 +224,13 @@ def _handle_cli_artifacts(
     # validate and handle
     mfile, ifile = _validate_artifacts_or_exit(mfile, ifile, bool(cli_i))
     handled, cfg_override = _perform_artifact_handling(
-        mfile, ifile, install_path, control_flow, malcolm_config, ui_impl, orig_path
+        mfile,
+        ifile,
+        install_path,
+        control_flow,
+        malcolm_config,
+        ui_impl,
+        orig_path,
     )
     return handled, mfile, ifile, install_path, cfg_override
 

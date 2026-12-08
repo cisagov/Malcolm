@@ -11,7 +11,6 @@ import tarfile
 import tempfile
 import unittest
 
-
 _SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/package_zeek_logs.sh'
 _BASH = shutil.which('bash')
 _REQUIRED = ('awk', 'date', 'dirname', 'find', 'gunzip', 'mktemp', 'realpath', 'tar')
@@ -41,7 +40,11 @@ class PackageZeekLogsTest(unittest.TestCase):
         originals = {p: p.read_bytes() for p in self.logs.rglob('*.log.gz')}
         result = subprocess.run(
             [_BASH, str(_SCRIPT), '-d', str(self.logs)],
-            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=15,
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         output = Path(result.stdout.strip())
@@ -50,7 +53,8 @@ class PackageZeekLogsTest(unittest.TestCase):
         with tarfile.open(output, 'r:gz') as archive:
             files = {
                 member.name.removeprefix('./'): archive.extractfile(member).read()
-                for member in archive.getmembers() if member.isfile()
+                for member in archive.getmembers()
+                if member.isfile()
             }
         for path, content in originals.items():
             self.assertEqual(path.read_bytes(), content)
@@ -87,11 +91,14 @@ class PackageZeekLogsTest(unittest.TestCase):
         path.parent.mkdir()
         path.write_bytes(b'not a gzip archive')
         result = subprocess.run(
-            [_BASH, str(_SCRIPT), '-d', str(self.logs)], cwd=self.root,
-            env=self.env, capture_output=True, text=True, timeout=15,
+            [_BASH, str(_SCRIPT), '-d', str(self.logs)],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(path.read_bytes(), b'not a gzip archive')
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertEqual(list(self.logs.glob('zeek-logs-compressed-*.tar.gz')), [])
-
