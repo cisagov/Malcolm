@@ -70,7 +70,7 @@ or following either upgrade scenario.
    ~~~
 
    Run the last command only for a Git checkout. In a deployment that uses
-   Kubernetes rather than Docker Compose, use the Kubernetes [status commands](kubernetes.md#Running)
+   Kubernetes rather than Docker Compose, use the Kubernetes [status commands](kubernetes.md#KubernetesOps)
    instead; the Docker commands do not describe a Kubernetes installation.
 4. **Back up both configuration and data.** The `rsync` application-directory
    backups in the scenarios below intentionally **exclude** the large runtime

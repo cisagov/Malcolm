@@ -171,7 +171,9 @@ def build_maps(framework, objects, aliases):
                 logging.warning(f'{framework} {kind} alias {key} is also an ATT&CK name; merging')
             ids[key] = sorted(set(ids.get(key, []) + alias_ids), key=id_sort_key)
         for key, attack_ids in ids.items():
-            if len(attack_ids) > 1 and not any(key == alias for alias in (aliases.get(framework, {}).get(kind, {}) or {})):
+            if len(attack_ids) > 1 and not any(
+                key == alias for alias in (aliases.get(framework, {}).get(kind, {}) or {})
+            ):
                 logging.warning(f'{framework} {kind} name {key} maps to several IDs: {attack_ids}')
 
         ids = dict(sorted(ids.items(), key=lambda x: x[0].lower()))
@@ -257,7 +259,9 @@ def main():
         format='%(levelname)s: %(message)s',
     )
 
-    aliases = {framework: {kind: dict(entries) for kind, entries in kinds.items()} for framework, kinds in ALIASES.items()}
+    aliases = {
+        framework: {kind: dict(entries) for kind, entries in kinds.items()} for framework, kinds in ALIASES.items()
+    }
     if args.aliases:
         with open(args.aliases, 'r', encoding='utf-8') as f:
             for framework, kinds in (yaml.safe_load(f) or {}).items():

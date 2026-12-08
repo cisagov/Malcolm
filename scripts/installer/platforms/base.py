@@ -12,7 +12,6 @@ import subprocess
 import time
 from typing import Tuple, Optional, List
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.malcolm_common import SYSTEM_INFO
 from scripts.malcolm_utils import (
     flatten,
@@ -29,7 +28,6 @@ class BaseInstaller(abc.ABC):
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework,
         ui,
         debug: bool = False,
         control_flow: Optional[ControlFlow] = None,
@@ -37,13 +35,11 @@ class BaseInstaller(abc.ABC):
         """Initialize the base installer.
 
         Args:
-            orchestration_mode: Container orchestration framework to use
             ui: User interface implementation for user interactions
             debug: Enable debug output
             config_only: Only generate configuration/ancillary files; skip installation steps
             dry_run: Log intended actions; make no changes (no file writes)
         """
-        self.orchestration_mode = orchestration_mode
         self.ui = ui
         self.debug = debug
         # control flow (required for deterministic behavior)
@@ -78,7 +74,7 @@ class BaseInstaller(abc.ABC):
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Execute the full installation flow for this platform.
 
@@ -135,11 +131,11 @@ class BaseInstaller(abc.ABC):
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Run the installation process for this platform via install()."""
         try:
-            return self.install(malcolm_config, config_dir, ctx, orchestration_file)
+            return self.install(malcolm_config, config_dir, ctx, compose_file)
         except Exception as e:
             import traceback
 
