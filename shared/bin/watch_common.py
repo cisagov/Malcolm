@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import errno
 import os
 import json
 import logging
@@ -10,26 +11,52 @@ from malcolm_utils import AtomicInt, ContextLockedOrderedDict
 
 from watchdog.events import (
     EVENT_TYPE_OPENED,
-    FileSystemEventHandler,
-    FileMovedEvent,
-    FileModifiedEvent,
-    FileCreatedEvent,
     FileClosedEvent,
-    FileOpenedEvent,
-    FileDeletedEvent,
     FileClosedNoWriteEvent,
+    FileCreatedEvent,
+    FileDeletedEvent,
+    FileModifiedEvent,
+    FileMovedEvent,
+    FileOpenedEvent,
+    FileSystemEventHandler,
 )
+
+try:
+    from watchdog.events import DirAttribEvent, FileAttribEvent
+
+    ATTRIB_EVENT_TYPES = (FileAttribEvent, DirAttribEvent)
+except ImportError:
+    # watchdog < 7 (e.g., the filebeat image on Python 3.9) has no attrib events and reports
+    #   metadata-only changes as FileModifiedEvent, which the size comparison below handles
+    ATTRIB_EVENT_TYPES = ()
 
 from multiprocessing.pool import ThreadPool
 from threading import get_native_id
 from watchdog.utils import WatchdogShutdownError
 from watchdog.observers import Observer
 from watchdog.observers.polling import PollingObserver
-from collections import namedtuple, defaultdict, OrderedDict
+from collections import namedtuple, OrderedDict
 
 ASSUME_CLOSED_SEC_DEFAULT = 10
 
+# inotify resource limits, by the errno watchdog raises when one is hit: ENOSPC when the user's
+#   watch limit is reached, EMFILE when the user's instance limit is
+INOTIFY_LIMIT_SYSCTLS = {
+    errno.ENOSPC: 'fs.inotify.max_user_watches',
+    errno.EMFILE: 'fs.inotify.max_user_instances',
+}
+
 OperationEvent = namedtuple("OperationEvent", ["timestamp", "operation", "size"], rename=False)
+
+# watchdog 7.1.1+ sends an EventsLostEvent (event_type "events_lost") to each watch after the kernel's
+#   inotify queue overflows. FileOperationEventHandler.on_events_lost records it in a file's history
+#   as this synthetic operation; watchdog < 7.1.1 never sends it.
+EVENT_TYPE_EVENTS_LOST = "events_lost"
+
+# with rescan_changed_only, files whose mtime and ctime both predate the last event seen before the
+#   overflow, by more than this, are left out of the rescan. The slack allows for events being
+#   dispatched some time after the kernel queued them.
+RESCAN_SLACK_SEC = 300
 
 
 ###################################################################################################
@@ -39,10 +66,17 @@ class FileOperationEventHandler(FileSystemEventHandler):
         logger,
         polling,
         *args,
+        recursive=False,
+        rescan_changed_only=False,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self.polling = polling
+        # whether the watches are recursive, so an overflow rescan knows how deep to look
+        self.recursive = recursive
+        # files processed in place stay in the watched directory (pcap_watcher), so an overflow
+        #   rescan should only queue files changed since the last event seen before it
+        self.rescanChangedOnly = rescan_changed_only
         self.logger = logger if logger else logging
         self.workerPid = get_native_id()
         self.updateTime()
@@ -52,13 +86,13 @@ class FileOperationEventHandler(FileSystemEventHandler):
         # In self.deck itself, items at the first (idx=0) of this OrderedDict are the
         #   oldest, items at the last (idx=len-1) are the newest.
         self.deck = ContextLockedOrderedDict()
-        # because of the pain in the butt that is the fact that we get the modify events
-        #   on attributes-only changes (see below where I set fSize), if events show up
-        #   for files and we've ONLY seen open and/or attribute-only modify events (i.e.,
-        #   the size doesn't change) then we're just going to hold on to them here in
-        #   self.modDeck until we promote them to self.deck for processing.
-        #   Once gorakhargosh/watchdog#800 is pulled (resolving gorakhargosh/watchdog#260)
-        #   we can get rid of this complication and just ignore attribute-only events.
+        # Files we've only seen opened, or modified without a size change, wait in
+        #   self.modDeck until something shows they're being written, and are then
+        #   promoted to self.deck for processing. Under inotify, watchdog 7+ reports
+        #   metadata-only changes as attrib events (dropped in on_any_event), so a
+        #   modified event means a real write. The polling observer still reports a
+        #   utime as "modified" because the mtime changed, which is why the size
+        #   comparison below stays.
         self.modDeck = OrderedDict()
 
     def done(self):
@@ -92,162 +126,232 @@ class FileOperationEventHandler(FileSystemEventHandler):
                 )
                 break
 
+    def _append_or_refresh(self, entries, operation):
+        """Coalesce repeated operations while preserving each outstanding open."""
+        last = entries[-1] if entries else None
+        if last and last.operation == operation.operation and operation.operation != EVENT_TYPE_OPENED:
+            if operation.timestamp > last.timestamp or operation.size != last.size:
+                entries[-1] = operation
+        else:
+            entries.append(operation)
+
+    def _track_existing(self, deck, filename, event, operation):
+        """Update the primary queue, ignoring metadata-only modifications."""
+        entries = deck[filename]
+        # The polling observer reports any mtime change (touch or utime) as a
+        # FileModifiedEvent, even when contents have not changed. An equal
+        # positive size is therefore not evidence of another write.
+        if (
+            isinstance(event, FileModifiedEvent)
+            and operation.size > 0
+            and entries
+            and operation.size == entries[-1].size
+        ):
+            return True
+        self._append_or_refresh(entries, operation)
+        return False
+
+    def _track_staged(self, deck, filename, event, operation):
+        """Promote a provisional open/modify sequence once content changes."""
+        staged = self.modDeck[filename]
+        previous_modify_sizes = [op.size for op in staged if op.operation == 'modified']
+        promote = (
+            not isinstance(event, (FileOpenedEvent, FileModifiedEvent))
+            or (
+                isinstance(event, FileModifiedEvent)
+                and bool(previous_modify_sizes)
+                and operation.size > 0
+                and operation.size != previous_modify_sizes[-1]
+            )
+        )
+        if promote:
+            self.logger.debug(f"𝦸\t{event.event_type: <10}\t{filename}\t{self.workerPid}")
+            deck[filename] = self.modDeck.pop(filename)
+            deck[filename].append(operation)
+            return deck
+
+        # No write has been confirmed yet, so keep this history in modDeck
+        # rather than making the file eligible for processing.
+        if staged and staged[-1].operation == operation.operation and operation.operation != EVENT_TYPE_OPENED:
+            staged[-1] = operation
+        else:
+            staged.append(operation)
+        return self.modDeck
+
+    def _insert_first(self, deck, filename, event, operation):
+        """Stage unconfirmed opens/modifies; queue other events immediately."""
+        target = self.modDeck if isinstance(event, (FileOpenedEvent, FileModifiedEvent)) else deck
+        target[filename] = [operation]
+        return target
+
+    def _prioritize_or_remove(self, deck, target, filename, event):
+        """Order processable events and discard deleted paths from both queues."""
+        if isinstance(event, (FileModifiedEvent, FileClosedEvent, FileCreatedEvent, FileMovedEvent)):
+            # Close events use timestamp zero, moving them to the front.
+            target.move_to_end(filename, last=target[filename][-1].timestamp > 0)
+            return filename, False
+        if isinstance(event, FileDeletedEvent):
+            deck.pop(filename, None)
+            self.modDeck.pop(filename, None)
+            return None, False
+        return filename, True
+
+    def _record_event(self, filename, old_filename, event, operation):
+        with self.deck as deck:
+            try:
+                if old_filename:
+                    # Moves can cross watched subdirectories: discard stale
+                    # source entries in both queues before queuing destination.
+                    deck.pop(old_filename, None)
+                    self.modDeck.pop(old_filename, None)
+
+                if filename in deck:
+                    target = deck
+                    noop = self._track_existing(deck, filename, event, operation)
+                elif filename in self.modDeck:
+                    target = self._track_staged(deck, filename, event, operation)
+                    noop = False
+                else:
+                    target = self._insert_first(deck, filename, event, operation)
+                    noop = False
+
+                if not noop:
+                    filename, noop = self._prioritize_or_remove(deck, target, filename, event)
+                if noop:
+                    self.logger.debug(f"🗑\t{event.event_type: <10}\t{filename}\t{self.workerPid}")
+                elif filename:
+                    if filename in deck:
+                        self.logger.debug(f"➊\t{filename}\t{json.dumps(deck[filename])}\t{self.workerPid}")
+                    if filename in self.modDeck:
+                        self.logger.debug(f"➋\t{filename}\t{json.dumps(self.modDeck[filename])}\t{self.workerPid}")
+            except Exception as error:
+                self.logger.error(f"⨳\t{filename}\t{error}\t{self.workerPid}")
+
     def on_any_event(self, event):
-        fName = None
+        """Convert a watchdog notification into a bounded file history entry."""
+        # Watchdog 7+ reports chmod, chown, utime and xattr changes as attrib
+        # events, which do not represent new file contents. On watchdog 6 the
+        # tuple is empty; the size comparison in _track_existing covers
+        # metadata-only modify events instead.
+        # Lost-event notifications are handled separately by on_events_lost.
+        if isinstance(event, ATTRIB_EVENT_TYPES) or event.event_type == EVENT_TYPE_EVENTS_LOST:
+            return
         if isinstance(event, FileClosedNoWriteEvent):
             self.cancel_read_open(event)
             return
-        if not event.is_directory:
-            self.updateTime()
-
-            # if this is a move event, we need to track the old and new filenames
-            if isinstance(event, FileMovedEvent):
-                fName = event.dest_path
-                fNameOld = event.src_path
-                self.logger.debug(f"↦\t{event.event_type: >10}\t{event.src_path} {event.dest_path}\t{self.workerPid}")
-            else:
-                fName = event.src_path
-                fNameOld = None
-                self.logger.debug(f"🗲\t{event.event_type: <10}\t{event.src_path}\t{self.workerPid}")
-
-            # This is a pain, but due to this watchdog issue (see
-            # https://github.com/gorakhargosh/watchdog/issues/260 and
-            # https://github.com/gorakhargosh/watchdog/pull/800)
-            # we get FileModifiedEvent triggered for metadata-only changes
-            # even if content has not changed (e.g., file access time).
-            # So for now, if we detect a file has been modified but the size
-            # hasn't changed, we will ignore that event.
-            try:
-                fSize = os.path.getsize(fName)
-            except Exception:
-                fSize = 0
-
-            # FileClosedEvent is only going to come from inotify events, not polling
-            # so we know we're good to go (a FileClosedEvent signals we can process the
-            # file immediately). We can signal this by setting the timestamp to 0.
-            newOpLog = OperationEvent(
-                self.nowTime if (not isinstance(event, FileClosedEvent)) else 0,
-                event.event_type,
-                fSize,
+        if event.is_directory:
+            return
+        self.updateTime()
+        if isinstance(event, FileMovedEvent):
+            filename, old_filename = event.dest_path, event.src_path
+            self.logger.debug(
+                f"↦\t{event.event_type: >10}\t{event.src_path} {event.dest_path}\t{self.workerPid}"
             )
-            noop = False
+        else:
+            filename, old_filename = event.src_path, None
+            self.logger.debug(f"🗲\t{event.event_type: <10}\t{filename}\t{self.workerPid}")
 
-            with self.deck as d:
-                try:
-                    deckInserted = d
+        if not filename:
+            # Defensive handling for a destinationless move: only the full
+            # inotify emitter produces these. Malcolm uses the ordinary
+            # Observer (or PollingObserver), so a move-out is a delete event.
+            # If a destinationless event does arrive, retire its source.
+            if old_filename:
+                with self.deck as deck:
+                    deck.pop(old_filename, None)
+                    self.modDeck.pop(old_filename, None)
+            return
+        try:
+            file_size = os.path.getsize(filename)
+        except Exception:
+            # Preserve the existing tolerance for disappearing/inaccessible
+            # entries and platform-specific watchdog path irregularities.
+            file_size = 0
+        # Only the inotify observer emits FileClosedEvent, never polling.
+        # A timestamp of zero marks a file ready for immediate processing.
+        operation = OperationEvent(0 if isinstance(event, FileClosedEvent) else self.nowTime, event.event_type, file_size)
+        self._record_event(filename, old_filename, event, operation)
 
-                    if fNameOld:
-                        # Moves can cross subdirectories of the watched tree. Retire any
-                        # tracked source path, not just same-directory renames; the file
-                        # will be queued at its destination below.
-                        d.pop(fNameOld, None)
-                        self.modDeck.pop(fNameOld, None)
+    def on_events_lost(self, event):
+        # watchdog 7.1.1+, inotify: the kernel queue overflowed and some events under event.src_path
+        #   (the watched directory) were dropped. watchdog has already repaired the watches, so new
+        #   events are flowing again. Three things could be missing:
+        #   - a tracked file's close-write: without it a file written in place waits in the deck
+        #     forever. Each tracked file gets an "events_lost" operation, which ProcessFileEventWorker
+        #     treats like polling: processed after assumeClosedSec with no further events. A file
+        #     whose writer is still going gets new events, which take it back to waiting for a close.
+        #   - a write to a file staged in modDeck: staged files are promoted on the same terms.
+        #   - every event for a file: the directory is rescanned and untracked files are queued as
+        #     created, which are processed after the quiet period too.
+        #   Tracked files that no longer exist (a lost delete or move-out) are dropped.
+        if not event.is_directory:
+            return
+        root = os.path.normpath(os.fsdecode(event.src_path))
+        rootPrefix = os.path.join(root, '')
+        self.logger.warning(f"⚠\tevents lost for {root}, recovering\t{self.workerPid}")
 
-                    # insert or update file event(s)
+        def underRoot(fName):
+            if not fName.startswith(rootPrefix):
+                return False
+            return self.recursive or (os.path.dirname(fName) == root)
 
-                    if fName in d:
-                        # this is a file we're already currently tracking in main deck
+        def currentSize(fName):
+            try:
+                return os.path.getsize(fName)
+            except Exception:
+                return 0
 
-                        # see comment about fSize above (FileModifiedEvent only counts if the file size is changed)
-                        if (
-                            isinstance(event, FileModifiedEvent)
-                            and (newOpLog.size > 0)
-                            and (len(d[fName]) > 0)
-                            and (newOpLog.size == d[fName][-1].size)
-                        ):
-                            # don't do *anything*, leave the entry untouched in the list
-                            noop = True
+        lostTime = int(time.time())
+        changedSince = (self.nowTime - RESCAN_SLACK_SEC) if self.rescanChangedOnly else None
 
-                        elif (
-                            (len(d[fName]) > 0)
-                            and (d[fName][-1].operation == event.event_type)
-                            and (not isinstance(event, FileOpenedEvent))
-                        ):
-                            # if the previous operation (the last one in the history) was the same as this one,
-                            # replace the operation rather than appending a new one (effectively just updating the timestamp)
-                            if (newOpLog.timestamp > d[fName][-1].timestamp) or (newOpLog.size != d[fName][-1].size):
-                                d[fName][-1] = newOpLog
-
-                        else:
-                            # otherwise append a new history item
-                            d[fName].append(newOpLog)
-
-                    elif fName in self.modDeck:
-                        # we've seen this entry before, but it's in the staging modDeck
-
-                        modifyOpSizes = [
-                            optLog.size for optLog in self.modDeck[fName] if optLog.operation == "modified"
-                        ]
-                        # promote to main deck if either:
-                        # - this is something more than just an open/modify attribute event OR
-                        # - this is a modified event, but the size is different now so it is an actual modification
-                        if (not isinstance(event, FileOpenedEvent) and not isinstance(event, FileModifiedEvent)) or (
-                            isinstance(event, FileModifiedEvent)
-                            and (len(modifyOpSizes) > 0)
-                            and (newOpLog.size > 0)
-                            and (newOpLog.size != modifyOpSizes[-1])
-                        ):
-                            # promote what's already in modDec to the real deck, then append this new history item
-                            self.logger.debug(f"𝦸\t{event.event_type: <10}\t{fName}\t{self.workerPid}")
-                            d[fName] = self.modDeck.pop(fName)
-                            d[fName].append(newOpLog)
-
-                        else:
-                            # not promoted yet: keep staging it in modDeck, recording this event so a later
-                            # size change can be recognized as a real modification. Without this, the
-                            # event fell through to the move_to_end below against the main deck, which
-                            # doesn't contain this file (KeyError), and was never recorded, so a file whose
-                            # first event was "opened" could never be promoted by a "modified" event.
-                            deckInserted = self.modDeck
-                            staged = self.modDeck[fName]
-                            if staged and (staged[-1].operation == event.event_type) and (not isinstance(event, FileOpenedEvent)):
-                                staged[-1] = newOpLog
-                            else:
-                                staged.append(newOpLog)
-
+        tracked = set()
+        with self.deck as d:
+            # this runs on the observer's dispatcher thread, which an escaping exception would stop,
+            #   so catch and log it instead, as on_any_event does
+            try:
+                for fName in [f for f in self.modDeck if underRoot(f)]:
+                    d[fName] = self.modDeck.pop(fName)
+                for fName in [f for f in d if underRoot(f)]:
+                    history = d[fName]
+                    if not os.path.isfile(fName):
+                        del d[fName]
+                    elif history and (history[-1].timestamp == 0):
+                        # already closed and at the front of the deck, ready to process
+                        continue
+                    elif history and (history[-1].operation == EVENT_TYPE_EVENTS_LOST):
+                        # another watch's report of the same overflow
+                        history[-1] = OperationEvent(lostTime, EVENT_TYPE_EVENTS_LOST, currentSize(fName))
+                        d.move_to_end(fName)
                     else:
-                        # this is a file we were not previously tracking at all, in either deck
+                        history.append(OperationEvent(lostTime, EVENT_TYPE_EVENTS_LOST, currentSize(fName)))
+                        d.move_to_end(fName)
+            except Exception as e:
+                self.logger.error(f"⚠\tmarking files under {root} failed: {e}\t{self.workerPid}")
+            tracked = set(d) | set(self.modDeck)
 
-                        if isinstance(event, FileOpenedEvent) or isinstance(event, FileModifiedEvent):
-                            # this is the very first time we've seen this file, if this
-                            # is "open" or "modified" with no other context yet then
-                            # put it in modDec until it shows up like a real modification
-                            deckInserted = self.modDeck
-
-                        deckInserted[fName] = [newOpLog]
-
-                    # move the file to the appropriate end of its deck, if needed
-                    if not noop:
-                        if (
-                            isinstance(event, FileModifiedEvent)
-                            or isinstance(event, FileClosedEvent)
-                            or isinstance(event, FileCreatedEvent)
-                            or isinstance(event, FileMovedEvent)
-                        ):
-                            # put FileClosedEvent events (which now have a timestamp of 0) at the front of
-                            # the deck (to be processed first), and others to the back
-                            deckInserted.move_to_end(fName, last=deckInserted[fName][-1].timestamp > 0)
-
-                        elif isinstance(event, FileDeletedEvent):
-                            # if a file is deleted I guess we don't need to track it any more
-                            d.pop(fName, None)
-                            self.modDeck.pop(fName, None)
-                            fName = None
-
-                        else:
-                            noop = True
-
-                    if noop:
-                        self.logger.debug(f"🗑\t{event.event_type: <10}\t{fName}\t{self.workerPid}")
-
-                    elif fName:
-                        if fName in d:
-                            self.logger.debug(f"➊\t{fName}\t{json.dumps(d[fName])}\t{self.workerPid}")
-                        if fName in self.modDeck:
-                            self.logger.debug(f"➋\t{fName}\t{json.dumps(self.modDeck[fName])}\t{self.workerPid}")
-
-                except Exception as e:
-                    self.logger.error(f"⨳\t{fName}\t{e}\t{self.workerPid}")
+        # on_any_event takes the deck lock itself, so queue rescanned files after releasing it
+        try:
+            if self.recursive:
+                found = (os.path.join(dirPath, f) for dirPath, _, files in os.walk(root) for f in files)
+            else:
+                found = (entry.path for entry in os.scandir(root) if entry.is_file())
+            queued = 0
+            for fName in found:
+                if (fName in tracked) or (not os.path.isfile(fName)):
+                    continue
+                if changedSince is not None:
+                    try:
+                        st = os.stat(fName)
+                    except OSError:
+                        continue
+                    # a rename keeps the mtime but updates the ctime
+                    if max(st.st_mtime, st.st_ctime) < changedSince:
+                        continue
+                self.on_any_event(FileCreatedEvent(fName))
+                queued += 1
+            self.logger.info(f"⚠\trescanned {root}, queued {queued} untracked file(s)\t{self.workerPid}")
+        except OSError as e:
+            self.logger.error(f"⚠\trescan of {root} failed: {e}\t{self.workerPid}")
 
 
 ###################################################################################################
@@ -302,6 +406,9 @@ def ProcessFileEventWorker(workerArgs):
                             handler.polling
                             # - If we're not polling, but we have a timestamp == 0, then we had a FileClosedEvent and can be processed
                             or (fileHistory[-1].timestamp == 0)
+                            # - If events were lost (see FileOperationEventHandler.on_events_lost) and the item has expired
+                            #     with nothing since, its close may have been among them, so treat it as polling does
+                            or (fileHistory[-1].operation == EVENT_TYPE_EVENTS_LOST)
                             # - If we're not polling, and the item has expired (timestamp comparison done above) and the only items
                             #     in this item's history are "created" or "moved" then this was atomically moved in from another directory
                             #     on the same filesystem and should be processed now
@@ -318,10 +425,16 @@ def ProcessFileEventWorker(workerArgs):
                                     if fileProcessorKwargs and isinstance(fileProcessorKwargs, dict)
                                     else {}
                                 )
-                                fileProcessor(
-                                    fileName,
-                                    **extraArgs,
-                                )
+                                try:
+                                    fileProcessor(
+                                        fileName,
+                                        **extraArgs,
+                                    )
+                                except Exception as e:
+                                    # the file has already left the deck; log it and keep the worker
+                                    #   going for the rest of the queue
+                                    logger.exception(f"⨳\tprocessing {fileName} failed: {e}\t[{workerPid}:{workerId}]")
+                                    continue
                             logger.info(
                                 f"🖄\tprocessed\t{fileName} at {(nowTime-fileHistory[-1].timestamp) if (fileHistory[-1].timestamp > 0) else 0} seconds\t[{workerPid}:{workerId}]"
                             )
@@ -329,6 +442,50 @@ def ProcessFileEventWorker(workerArgs):
 
         time.sleep(1)
         logger.info(f"⛒\tfinished\t[{workerPid}:{workerId}]")
+
+
+def StartObserver(
+    handler,
+    directories,
+    polling,
+    recursive,
+    logger,
+):
+    # Schedule handler on each directory and start the observer, returning it. If an inotify
+    #   resource limit stops the inotify observer from scheduling or starting, log it and watch
+    #   the same directories with a PollingObserver instead of failing. watchdog raises the
+    #   instance limit (EMFILE) from schedule() as of 7.1.1 and the watch limit (ENOSPC) from
+    #   start() for watches scheduled before it; older versions raise them from construction
+    #   or start(), so all three are covered.
+    loggerToUse = logger if logger else logging
+    if not polling:
+        observer = None
+        try:
+            observer = Observer()
+            for directory in directories:
+                loggerToUse.info(f"🗐\tScheduling {directory}")
+                observer.schedule(handler, directory, recursive=recursive)
+            observer.start()
+            return observer
+        except OSError as e:
+            if observer is not None:
+                # never started, so this only stops its emitters and releases its inotify instance
+                observer.stop()
+            if e.errno not in INOTIFY_LIMIT_SYSCTLS:
+                raise
+            loggerToUse.critical(
+                f"⚠\tinotify limit reached ({e}), falling back to polling for {directories}; "
+                f"raise {INOTIFY_LIMIT_SYSCTLS[e.errno]} on the host to use inotify"
+            )
+            # the worker processes files on the quiet-period rule when polling
+            handler.polling = True
+
+    observer = PollingObserver()
+    for directory in directories:
+        loggerToUse.info(f"🗐\tScheduling {directory}")
+        observer.schedule(handler, directory, recursive=recursive)
+    observer.start()
+    return observer
 
 
 def WatchAndProcessDirectory(
@@ -341,17 +498,13 @@ def WatchAndProcessDirectory(
     shuttingDown,
     logger,
 ):
-    observer = PollingObserver() if polling else Observer()
     loggerToUse = logger if logger else logging
     handler = FileOperationEventHandler(
         logger=loggerToUse,
         polling=polling,
+        recursive=recursive,
     )
-    for directory in directories:
-        loggerToUse.info(f"🗐\tScheduling {directory}")
-        observer.schedule(handler, directory, recursive=recursive)
-
-    observer.start()
+    observer = StartObserver(handler, directories, polling, recursive, loggerToUse)
     try:
         workerThreadCount = AtomicInt(value=0)
         ThreadPool(

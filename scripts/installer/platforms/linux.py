@@ -16,7 +16,6 @@ from scripts.malcolm_common import (
 )
 from scripts.malcolm_constants import (
     ImageArchitecture,
-    OrchestrationFramework,
     PLATFORM_LINUX,
     PLATFORM_LINUX_ALMA,
     PLATFORM_LINUX_AMAZON,
@@ -53,13 +52,12 @@ class LinuxInstaller(BaseInstaller):
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework,
         ui,
         debug: bool = False,
         control_flow=None,
     ):
         """Initialize the Linux installer."""
-        super().__init__(orchestration_mode, ui, debug, control_flow)
+        super().__init__(ui, debug, control_flow)
 
         self.distro, self.codename, self.ubuntu_codename, self.release = (
             SYSTEM_INFO["distro"],
@@ -562,25 +560,24 @@ class LinuxInstaller(BaseInstaller):
 
         return linux_tweaks.apply_all(malcolm_config, config_dir, self, ctx)
 
-    # new unified orchestration entry point
+    # unified installation entry point
     def install(
         self,
         malcolm_config: "MalcolmConfig",
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
-        """Execute full Linux installation flow honoring ControlFlow and orchestration.
+        """Execute full Linux installation flow honoring ControlFlow.
 
         Order:
           1) Filesystem (shared)
           2) Dependencies (platform)
-          3) Docker + Compose (platform) [compose orchestration only]
-          4) Orchestration files (shared) [compose only]
+          3) Docker + Compose (platform)
+          4) Compose files (shared)
           5) Linux tweaks (platform-owned logic) when enabled
-          6) Docker operations (shared) [compose only]
+          6) Docker operations (shared)
         """
-        from scripts.malcolm_constants import OrchestrationFramework
         from scripts.installer.actions import shared as shared_actions
 
         def _ok(result) -> bool:
@@ -605,25 +602,23 @@ class LinuxInstaller(BaseInstaller):
         else:
             InstallerLogger.info("Dry run/config-only: would install system dependencies")
 
-        # 3) Docker + Compose when using docker-compose orchestration
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if self.should_run_install_steps():
-                # Docker
-                if not self.is_docker_installed(runtime_bin=runtime_bin):
-                    if not self.install_docker(ctx, runtime_bin):
-                        return False
-                # Compose
-                if not self.install_docker_compose(ctx, runtime_bin):
-                    # non-fatal if compose already present; verify via docker_ops later
-                    pass
-            else:
-                InstallerLogger.info("Dry run/config-only: would install Docker if missing")
-                InstallerLogger.info("Dry run/config-only: would install Docker Compose")
+        # 3) Docker + Compose
+        if self.should_run_install_steps():
+            # Docker
+            if not self.is_docker_installed(runtime_bin=runtime_bin):
+                if not self.install_docker(ctx, runtime_bin):
+                    return False
+            # Compose
+            if not self.install_docker_compose(ctx, runtime_bin):
+                # non-fatal if compose already present; verify via docker_ops later
+                pass
+        else:
+            InstallerLogger.info("Dry run/config-only: would install Docker if missing")
+            InstallerLogger.info("Dry run/config-only: would install Docker Compose")
 
-        # 4) Orchestration files (shared) [compose only]
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, orchestration_file, self, ctx)):
-                return False
+        # 4) Compose files (shared)
+        if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
+            return False
 
         # 5) Linux tweaks (only in install mode)
         if self.should_run_install_steps():
@@ -633,12 +628,11 @@ class LinuxInstaller(BaseInstaller):
         else:
             InstallerLogger.info(f"Dry run/config-only: would apply {PLATFORM_LINUX} system tweaks")
 
-        # 6) Docker operations (shared) [compose only and install mode]
-        if self.orchestration_mode == OrchestrationFramework.DOCKER_COMPOSE:
-            if self.should_run_install_steps():
-                if not _ok(shared_actions.perform_docker_operations(malcolm_config, config_dir, self, ctx)):
-                    return False
-            else:
-                InstallerLogger.info("Dry run/config-only: would perform docker operations (start/load)")
+        # 6) Docker operations (shared) [install mode only]
+        if self.should_run_install_steps():
+            if not _ok(shared_actions.perform_docker_operations(malcolm_config, config_dir, self, ctx)):
+                return False
+        else:
+            InstallerLogger.info("Dry run/config-only: would perform docker operations (start/load)")
 
         return True
