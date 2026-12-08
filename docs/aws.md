@@ -269,7 +269,6 @@ inflating: malcolm_20251029_140727_d22a504f.README.txt
 inflating: malcolm_20251029_140727_d22a504f.tar.gz  
 inflating: malcolm_common.py       
 inflating: malcolm_constants.py    
-inflating: malcolm_kubernetes.py   
 inflating: malcolm_utils.py 
 ```
 
@@ -361,12 +360,13 @@ malcolm-pipeline-zeek-live-1           ghcr.io/idaholab/malcolm/zeek:{{ site.mal
 
 ## <a name="AWSEKSAuto"></a>Deploying Malcolm on Amazon Elastic Kubernetes Service (EKS) in Auto Mode
 
-This section outlines the process of setting up a Malcolm cluster on [Amazon Elastic Kubernetes Service (EKS)](https://aws.amazon.com/eks/) using [Amazon Web Services (AWS)](https://aws.amazon.com/) with [EKS auto mode](https://aws.amazon.com/eks/auto-mode/).
+This section outlines the process of setting up a Malcolm cluster on [Amazon Elastic Kubernetes Service (EKS)](https://aws.amazon.com/eks/) using [Amazon Web Services (AWS)](https://aws.amazon.com/) with [EKS auto mode](https://aws.amazon.com/eks/auto-mode/) and the [Malcolm Helm chart](kubernetes.md#Kubernetes).
 
-These instructions assume good working knowledge of AWS and EKS. Good documentation resources can be found in the [AWS documentation](https://docs.aws.amazon.com/index.html), the [EKS documentation](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html
-) and the [EKS Workshop](https://www.eksworkshop.com/).
+These instructions assume good working knowledge of AWS, EKS and Helm. Good documentation resources can be found in the [AWS documentation](https://docs.aws.amazon.com/index.html), the [EKS documentation](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html), the [EKS Workshop](https://www.eksworkshop.com/) and the [Malcolm-Helm documentation](https://github.com/idaholab/Malcolm-Helm#readme).
 
 ### <a name="AWSEKSAutoInfrastructure"></a>Infrastructure Setup
+
+* Install the `aws`, `eksctl`, `kubectl` and `helm` [prerequisites](#AWSPrereqInstall)
 
 * Create IAM policy for [AWS load balancer](https://github.com/kubernetes-sigs/aws-load-balancer-controller) (only needs to be done once per account)
 
@@ -379,7 +379,7 @@ $ aws iam create-policy \
 * Create a [file](https://eksctl.io/usage/creating-and-managing-clusters/#using-config-files) called `cluster.yaml` (customizing as needed), then [create the cluster](https://eksctl.io/usage/creating-and-managing-clusters/) using `eksctl`
 
 ```bash
-$ cat <<EOF> cluster.yaml
+$ cat <<EOT > cluster.yaml
 apiVersion: eksctl.io/v1alpha5
 kind: ClusterConfig
 metadata:
@@ -389,7 +389,7 @@ metadata:
 # Enable EKS Auto Mode
 autoModeConfig:
   enabled: true
-  
+
 # Configure IAM OIDC provider and service accounts for EFS CSI Driver and AWS Load Balancer Controller
 iam:
   withOIDC: true
@@ -410,7 +410,7 @@ addons:
   - name: aws-efs-csi-driver
     version: latest
     resolveConflicts: preserve
-EOF
+EOT
 
 $ eksctl create cluster -f cluster.yaml
 ```
@@ -495,18 +495,6 @@ $ for SG in $(kubectl get nodes \
 done
 ```
 
-* Create file system [access points](https://docs.aws.amazon.com/efs/latest/ug/efs-access-points.html)
-
-```bash
-$ for AP in config opensearch opensearch-backup pcap runtime-logs suricata-logs zeek-logs; do \
-    aws efs create-access-point \
-            --file-system-id $EFS_ID \
-            --client-token $(head -c 1024 /dev/urandom 2>/dev/null | tr -cd 'a-f0-9' | head -c 32) \
-            --root-directory "Path=/malcolm/$AP,CreationInfo={OwnerUid=1000,OwnerGid=1000,Permissions=0770}" \
-            --tags "Key=Name,Value=$AP"; \
-done
-```
-
 * Create [EFS mount targets](https://docs.aws.amazon.com/efs/latest/ug/accessing-fs.html) for subnets
 
 ```bash
@@ -524,241 +512,238 @@ $ for subnet in $PRIVATE_SUBNET_IDS; do \
 done
 ```
 
+* Create a [StorageClass](https://kubernetes.io/docs/concepts/storage/storage-classes/) for [dynamic provisioning](https://github.com/kubernetes-sigs/aws-efs-csi-driver/blob/master/examples/kubernetes/dynamic_provisioning/README.md) on the EFS file system. The EFS CSI driver creates an [access point](https://docs.aws.amazon.com/efs/latest/ug/efs-access-points.html) for each PersistentVolumeClaim the Malcolm Helm chart creates, owned by the UID/GID Malcolm's containers run as (`1000` unless `process_env.puid`/`process_env.pgid` are changed in `values.yaml`).
+
+```bash
+$ cat <<EOT | kubectl apply -f -
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: efs-sc
+provisioner: efs.csi.aws.com
+parameters:
+  provisioningMode: efs-ap
+  fileSystemId: $EFS_ID
+  directoryPerms: "770"
+  uid: "1000"
+  gid: "1000"
+  basePath: "/malcolm"
+EOT
+```
+
 ### <a name="AWSEKSAutoMalcolmSetup"></a>Malcolm Setup
 
-* Install local dependencies for the Malcolm control scripts and download Malcolm
-    
-    * Install dependencies (this will vary by OS distribution, adjust as needed)
+* Add the [Malcolm Helm repository](https://github.com/idaholab/Malcolm-Helm) and save the chart's default values to a file
 
-    ```bash
-    $ sudo apt-get -y update
+```bash
+$ helm repo add malcolm \
+    https://raw.githubusercontent.com/idaholab/Malcolm-Helm/refs/heads/helm-repo/
 
-    $ sudo apt-get -y install --no-install-recommends \
-        apache2-utils \
-        curl \
-        jq \
-        openssl \
-        python3 \
-        python3-dialog \
-        python3-dotenv \
-        python3-kubernetes \
-        python3-pip \
-        python3-ruamel.yaml \
-        unzip \
-        xz-utils
-    ```
+$ helm repo update
 
-    * [Download](download.md#DownloadDockerImages) the latest Malcolm release ZIP file
-        - Navigate a web browser to the [Malcolm releases page]({{ site.github.repository_url }}/releases/latest) and identify the version number of the latest Malcolm release (`{{ site.malcolm.version }}` is used in this example), and either download the Malcolm release ZIP file there or use `curl` to do so:
+$ helm show values malcolm/malcolm > values.yaml
+```
 
-    ```bash
-    $ curl -OJsSLf https://github.com/cisagov/Malcolm/releases/latest/download/malcolm-{{ site.malcolm.version }}-docker_install.zip
+* Edit `values.yaml`. The comments in that file describe each setting, and [**Configuration**](kubernetes.md#KubernetesConfig) highlights the most important ones. For EKS, at least set:
+    * `storage_class_name: efs-sc`, so Malcolm's PersistentVolumeClaims use the StorageClass created above. Adjust the claim sizes under `storage.production` (or `storage.development`) as needed.
+    * `is_production: true` to use the `production` resource settings, or tune the `development` ones to fit the [instance sizes](#AWSInstanceSizing) you intend to pay for.
+    * `pcap_capture_env.pcap_iface` and the `cnaps.io/*-capture` node labels, if Malcolm will capture traffic in the cluster (for example, from [VPC traffic mirroring](https://docs.aws.amazon.com/vpc/latest/mirroring/what-is-traffic-mirroring.html)). Otherwise, PCAP can be [uploaded](upload.md#Upload) or logs forwarded from [Hedgehog Linux](hedgehog.md) sensors.
 
-    $ ls -l malcolm*.zip
-    -rw-rw-r-- 1 ubuntu ubuntu 191053 Apr 10 14:26 malcolm-{{ site.malcolm.version }}-docker_install.zip
-    ```
+* Label the nodes that will run Malcolm's server components (see [Label requirements](https://github.com/idaholab/Malcolm-Helm#label-requirements)). The number of nodes with this label also determines the number of Logstash replicas.
 
-    * Extract the Malcolm release ZIP file
+```bash
+$ kubectl label nodes <node-name> cnaps.io/node-type=Tier-1
+```
 
-    ```bash
-    $ unzip malcolm-{{ site.malcolm.version }}-docker_install.zip
-    Archive:  malcolm-{{ site.malcolm.version }}-docker_install.zip
-    creating: installer/
-    …
-    inflating: install.py              
-    inflating: legacy_install.py       
-    inflating: malcolm_20251029_140727_d22a504f.README.txt  
-    inflating: malcolm_20251029_140727_d22a504f.tar.gz  
-    inflating: malcolm_common.py       
-    inflating: malcolm_constants.py    
-    inflating: malcolm_kubernetes.py   
-    inflating: malcolm_utils.py 
-    ```
+* Create a Secret holding the [administrator credentials](authsetup.md#AuthBasicAccountManagement) for Malcolm's web interface (here `analyst` and `SuperSecretPassword` are placeholders)
 
-* Configure Malcolm
-    * `./configure -f "${KUBECONFIG:-$HOME/.kube/config}"`
-    * Malcolm's configuration scripts will guide users through the setup process.
-    * Use the following resources to answer the installation and configuration questions:
-        + [Installation example using Ubuntu 24.04 LTS](ubuntu-install-example.md#UIOpts)
-        + [In-depth description of configuration menu items](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig)
-    * Configure [authentication](authsetup.md#AuthSetup)
-        * `./Malcolm/scripts/auth_setup -f "${KUBECONFIG:-$HOME/.kube/config}"`
-        * [This example](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) can guide users through the prompts.
+```bash
+$ kubectl create secret generic -n malcolm malcolm-auth \
+    --from-literal=username="analyst" \
+    --from-literal=openssl_password="$(openssl passwd -1 'SuperSecretPassword' | tr -d '\n' | base64 | tr -d '\n')" \
+    --from-literal=htpass_cred="$(htpasswd -bnB 'analyst' 'SuperSecretPassword' | head -n1)"
+```
 
-* Create [Persistent Volumes](https://docs.aws.amazon.com/eks/latest/best-practices/windows-storage.html) (PV) and Persistent Volume Claims (PVC) using static provisioning
-    * Set Access Point ID environment variables
-
-    ```bash
-    $ export EFS_ID=$(aws efs describe-file-systems --creation-token malcolm-efs \
-        --query 'FileSystems[0].FileSystemId' --output text)
-
-    $ echo $EFS_ID
-
-    $ for AP in config opensearch opensearch-backup pcap runtime-logs suricata-logs zeek-logs; do \
-        AP_UPPER=$(echo "$AP" | tr 'a-z-' 'A-Z_'); \
-        ACCESS_POINT_ID=$(aws efs describe-access-points \
-                            --file-system-id $EFS_ID \
-                            --query "AccessPoints[?Tags[?Key=='Name' && Value=='$AP']].AccessPointId" \
-                            --output text); \
-
-        [[ -n "$ACCESS_POINT_ID" ]] && export EFS_ACCESS_POINT_${AP_UPPER}_ID=$ACCESS_POINT_ID; \
-    done
-
-    $ env | grep EFS_ACCESS_POINT_
-    ```
-
-    * Create and verify PVs and PVCs to be used by Malcolm services (see [`01-volumes-aws-efs.yml.example`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes/01-volumes-aws-efs.yml.example))
-
-    ```bash
-    $ envsubst < ./Malcolm/kubernetes/01-volumes-aws-efs.yml.example | kubectl apply -f -
-    ```
-
-    * Verify PVs and PVCs have "Bound" status
-
-    ```bash
-    $ kubectl get pv -n malcolm
-    NAME                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                             STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
-    config-volume              10Gi       RWX            Retain           Bound    malcolm/config-claim              efs-sc         <unset>                          11s
-    opensearch-backup-volume   150Gi      RWO            Retain           Bound    malcolm/opensearch-backup-claim   efs-sc         <unset>                          10s
-    opensearch-volume          150Gi      RWO            Retain           Bound    malcolm/opensearch-claim          efs-sc         <unset>                          10s
-    pcap-volume                100Gi      RWX            Retain           Bound    malcolm/pcap-claim                efs-sc         <unset>                          13s
-    runtime-logs-volume        10Gi       RWX            Retain           Bound    malcolm/runtime-logs-claim        efs-sc         <unset>                          11s
-    suricata-volume            25Gi       RWX            Retain           Bound    malcolm/suricata-claim            efs-sc         <unset>                          12s
-    zeek-volume                50Gi       RWX            Retain           Bound    malcolm/zeek-claim                efs-sc         <unset>                          13s
-
-    $ kubectl get pvc -n malcolm
-    NAME                      STATUS   VOLUME                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
-    config-claim              Bound    config-volume              10Gi       RWX            efs-sc         <unset>                 38s
-    opensearch-backup-claim   Bound    opensearch-backup-volume   150Gi      RWO            efs-sc         <unset>                 36s
-    opensearch-claim          Bound    opensearch-volume          150Gi      RWO            efs-sc         <unset>                 37s
-    pcap-claim                Bound    pcap-volume                100Gi      RWX            efs-sc         <unset>                 40s
-    runtime-logs-claim        Bound    runtime-logs-volume        10Gi       RWX            efs-sc         <unset>                 37s
-    suricata-claim            Bound    suricata-volume            25Gi       RWX            efs-sc         <unset>                 39s
-    zeek-claim                Bound    zeek-volume                50Gi       RWX            efs-sc         <unset>                 39s
-    ```
-
-* Copy [`./Malcolm/config/kubernetes-container-resources.yml.example`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config/kubernetes-container-resources.yml.example) to `./Malcolm/config/kubernetes-container-resources.yml` and [adjust container resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#requests-and-limits) in the copy. Note that the resources defined in this file will translate to the compute [instance size(s)](#AWSInstanceSizing) chosen, and by extension the cost charged by AWS to run those resources. See **Amazon EKS Auto Mode** under [**Amazon EKS pricing**](https://aws.amazon.com/eks/pricing/) for more details.
+* Note that the Malcolm Helm chart doesn't yet set CPU or memory [requests and limits](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#requests-and-limits) for its containers. EKS Auto Mode sizes the nodes it launches from pod requests, so without them it may place Malcolm's pods on nodes that are too small for OpenSearch and Logstash. Check where the pods land after installing (see [**Monitor Deployment**](#AWSEKSAutoMonitor)), and see **Amazon EKS Auto Mode** under [**Amazon EKS pricing**](https://aws.amazon.com/eks/pricing/) for how node sizes translate to cost.
 
 ### <a name="AWSEKSAutoMalcolmAccess"></a>Run and Access Malcolm
 
-* [Start Malcolm](kubernetes.md#Running), providing the kubeconfig file as the `--file`/`-f` parameter and the additional parameters listed here. This will start the create the resources and start the pods running under the `malcolm` namespace. The `--inject-resources` argument is only required if you adjusted `kubernetes-container-resources.yml` as described above.
+Malcolm's web interface is exposed through an [AWS Application Load Balancer (ALB)](https://github.com/kubernetes-sigs/aws-load-balancer-controller) created from the chart's `ingress` values. The ALB terminates HTTPS with a certificate from AWS Certificate Manager, which requires a domain name owned by the user (e.g., `malcolm.example.org`) that will point to Malcolm.
+
+* [Request a certificate](https://docs.aws.amazon.com/cli/latest/reference/acm/request-certificate.html) and get its ARN (here `malcolm.example.org` is a placeholder that should be replaced with the domain name which will point to the Malcolm instance)
 
 ```bash
-$ ./Malcolm/scripts/start -f "${KUBECONFIG:-$HOME/.kube/config}" \
-    --inject-resources \
-    --skip-persistent-volume-checks
+$ aws acm request-certificate \
+  --domain-name malcolm.example.org \
+  --validation-method DNS \
+  --region us-east-1
+
+$ CERT_ARN=$(aws acm list-certificates \
+    --region us-east-1 \
+    --query "CertificateSummaryList[?DomainName=='malcolm.example.org'].CertificateArn" \
+    --output text)
+
+$ echo $CERT_ARN
 ```
 
-* Malcolm's web interface can be accessed either of two ways: using automatically-generated [AWS load balancer (ALB)](https://github.com/kubernetes-sigs/aws-load-balancer-controller) hostname (typically formatted like `k8s-malcolm-malcolma-5bec647d77-ab139a8b15d42932.elb.us-east-1.amazonaws.com`) or using DNS records associated with a custom domain owned by the user (e.g., `malcolm.example.org`). The following steps are **optional** and are only required to use a custom domain name for Malcolm.
+* Get the DNS [validation record](https://docs.aws.amazon.com/cli/latest/reference/acm/describe-certificate.html) from ACM
 
-    * [Request a certificate](https://docs.aws.amazon.com/cli/latest/reference/acm/request-certificate.html) and get its ARN (here `malcolm.example.org` is placeholder that should be replaced with the domain name which will point to the Malcolm instance)
-    
-    ```bash
-    $ aws acm request-certificate \
-      --domain-name malcolm.example.org \
-      --validation-method DNS \
-      --region us-east-1
-    
-    $ CERT_ARN=$(aws acm list-certificates \
-        --region us-east-1 \
-        --query "CertificateSummaryList[?DomainName=='malcolm.example.org'].CertificateArn" \
-        --output text)
-    
-    $ echo $CERT_ARN
-    ```
-    
-    * Get the DNS [validation record](https://docs.aws.amazon.com/cli/latest/reference/acm/describe-certificate.html) from ACM
-    
-    ```bash
-    $ VALIDATION_RECORD=$(aws acm describe-certificate \
-      --certificate-arn "$CERT_ARN" \
-      --region us-east-1 \
-      --query "Certificate.DomainValidationOptions[0].ResourceRecord" \
-      --output json)
-    
-    $ echo $VALIDATION_RECORD
-    ```
-    
-    * Using the dashboard or other tools provided by your domain name provider (i.e., the issuer of `malcolm.example.org` in this example), create a [DNS record of type `CNAME`](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html) with the host set to the subdomain part of `Name` (e.g., `_0954b44630d36d77d12d12ed6c03c1e4.aws` if `Name` was `_0954b44630d36d77d12d12ed6c03c1e4.aws.malcolm.example.org.`) and the value/target set to `Value` (normally including the trailing dot; however, if your domain name provider gives an error it may be attempted without the trailing dot) of `$VALIDATION_RECORD`. Wait five to ten minutes for DNS to propagate.
-    
-    * Periodically check the status of the certificate until it has changed from `PENDING_VALIDATION` to `ISSUED`.
-    
-    ```bash
-    $ aws acm describe-certificate \
-      --certificate-arn "$CERT_ARN" \
-      --region us-east-1 \
-      --query "Certificate.Status"
-    ```
+```bash
+$ VALIDATION_RECORD=$(aws acm describe-certificate \
+  --certificate-arn "$CERT_ARN" \
+  --region us-east-1 \
+  --query "Certificate.DomainValidationOptions[0].ResourceRecord" \
+  --output json)
 
-* Create the load balancer and access Malcolm's web interface
-    * The `LOGSTASH_HOSTNAME` and `FILEBEAT_HOSTNAME` commands below can be ignored if you did not configure allowing incoming TCP connections from remote sensors.
-    * If using only the automatically-generated ALB hostnames to connect to Malcolm:
-        * Apply [`99-ingress-aws-alb.yml.example`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes/99-ingress-aws-alb.yml.example)
+$ echo $VALIDATION_RECORD
+```
 
-        ```bash
-        $ kubectl apply -f ./Malcolm/kubernetes/99-ingress-aws-alb.yml.example
+* Using the dashboard or other tools provided by your domain name provider (i.e., the issuer of `malcolm.example.org` in this example), create a [DNS record of type `CNAME`](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html) with the host set to the subdomain part of `Name` (e.g., `_0954b44630d36d77d12d12ed6c03c1e4.aws` if `Name` was `_0954b44630d36d77d12d12ed6c03c1e4.aws.malcolm.example.org.`) and the value/target set to `Value` (normally including the trailing dot; however, if your domain name provider gives an error it may be attempted without the trailing dot) of `$VALIDATION_RECORD`. Wait five to ten minutes for DNS to propagate.
 
-        $ HTTPS_HOSTNAME=$(kubectl get service malcolm-alb-nginx-proxy -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
-        $ LOGSTASH_HOSTNAME=$(kubectl get service malcolm-nlb-logstash -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
-        $ FILEBEAT_HOSTNAME=$(kubectl get service malcolm-nlb-tcp-json -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
+* Periodically check the status of the certificate until it has changed from `PENDING_VALIDATION` to `ISSUED`.
 
-        $ echo $HTTPS_HOSTNAME
-        $ echo $LOGSTASH_HOSTNAME
-        $ echo $FILEBEAT_HOSTNAME
-        ```
+```bash
+$ aws acm describe-certificate \
+  --certificate-arn "$CERT_ARN" \
+  --region us-east-1 \
+  --query "Certificate.Status"
+```
 
-        * Open a [web browser](quickstart.md#UserInterfaceURLs) to connect to the Malcolm cluster (e.g., `https://k8s-malcolm-malcolma-5bec647d77-ab139a8b15d42932.elb.us-east-1.amazonaws.com`)
+* Create a values file with the ingress settings for the ALB. The chart's `nginx-proxy` Service listens for plain HTTP on port 80 (TLS is terminated by the load balancer) and answers health checks on port 8443.
 
-    * If using a custom domain name for Malcolm:
-        * Use [`99-ingress-aws-alb-dns.yml.example`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/kubernetes/99-ingress-aws-alb-dns.yml.example), replacing `malcolm.example.org` with the domain name which will point to the Malcolm instance.
+```bash
+$ cat <<EOT > values-eks-ingress.yaml
+ingress:
+  enabled: true
+  className: alb
+  additionalAnnotations:
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/ip-address-type: "ipv4"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/certificate-arn: "$CERT_ARN"
+    alb.ingress.kubernetes.io/ssl-policy: "ELBSecurityPolicy-TLS13-1-2-2021-06"
+    alb.ingress.kubernetes.io/backend-protocol: "HTTP"
+    alb.ingress.kubernetes.io/healthcheck-protocol: "HTTP"
+    alb.ingress.kubernetes.io/healthcheck-port: "8443"
+    alb.ingress.kubernetes.io/healthcheck-path: "/"
+  specRules:
+    rules:
+      - host: malcolm.example.org
+        http:
+          paths:
+            - path: /
+              pathType: Prefix
+              backend:
+                service:
+                  name: nginx-proxy
+                  port:
+                    number: 80
+EOT
+```
 
-        ```bash
-        $ export CERT_ARN
-        $ export MALCOLM_HOST=malcolm.example.org
-        $ envsubst < ./Malcolm/kubernetes/99-ingress-aws-alb-dns.yml.example | kubectl apply -f -
+* Install the Malcolm Helm chart. This creates the resources and starts the pods under the `malcolm` namespace.
 
-        $ HTTPS_HOSTNAME=$(kubectl get ingress malcolm-ingress-https -n malcolm -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-        $ LOGSTASH_HOSTNAME=$(kubectl get service malcolm-nlb-logstash -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
-        $ FILEBEAT_HOSTNAME=$(kubectl get service malcolm-nlb-tcp-json -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
-        
-        $ echo $HTTPS_HOSTNAME
-        $ echo $LOGSTASH_HOSTNAME
-        $ echo $FILEBEAT_HOSTNAME
-        ```
+```bash
+$ helm install malcolm malcolm/malcolm \
+    --namespace malcolm \
+    --values ./values.yaml \
+    --values ./values-eks-ingress.yaml \
+    --set auth.existingSecret=malcolm-auth
+```
 
-        * Using the dashboard or other tools provided by your domain name provider (i.e., the issuer of `malcolm.example.org` in this example), create a [DNS record of type `CNAME`](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html) with the host set to your subdomain (e.g., `malcolm` if the domain is `malcolm.example.org`) and the value/target set to the value of `$HTTPS_HOSTNAME`. Wait five to ten minutes for DNS to propagate. If you also configured allowing incoming TCP connections from remote sensors, create `CNAME` records for `$LOGSTASH_HOSTNAME` and `$FILEBEAT_HOSTNAME` as well (e.g., `logstash.malcolm.example.org` and `filebeat.malcolm.example.org`, respectively).
-        * Open a [web browser](quickstart.md#UserInterfaceURLs) to connect to the Malcolm cluster (e.g., `https://malcolm.example.org`)
+* Get the hostname of the ALB once it has been provisioned
+
+```bash
+$ HTTPS_HOSTNAME=$(kubectl get ingress alb-ingress -n malcolm -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+
+$ echo $HTTPS_HOSTNAME
+```
+
+* Using the dashboard or other tools provided by your domain name provider, create a [DNS record of type `CNAME`](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html) with the host set to your subdomain (e.g., `malcolm` if the domain is `malcolm.example.org`) and the value/target set to the value of `$HTTPS_HOSTNAME`. Wait five to ten minutes for DNS to propagate.
+
+* Open a [web browser](quickstart.md#UserInterfaceURLs) to connect to the Malcolm cluster (e.g., `https://malcolm.example.org`)
+
+* **Optional:** to accept logs forwarded from remote [Hedgehog Linux](hedgehog.md) sensors or other [Beats or TCP JSON sources](third-party-logs.md), expose the Logstash (TCP 5044) and Filebeat TCP JSON (TCP 5045) listeners through [Network Load Balancers](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/service/nlb/). The chart's own Services for these are `ClusterIP`, so create additional Services that select the chart's pods. Restrict access to these load balancers (e.g., with the `service.beta.kubernetes.io/load-balancer-source-ranges` annotation) to the addresses of your sensors, as the chart doesn't yet configure TLS for the Logstash Beats input.
+
+```bash
+$ cat <<EOT | kubectl apply -f -
+apiVersion: v1
+kind: Service
+metadata:
+  name: malcolm-nlb-logstash
+  namespace: malcolm
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "external"
+    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
+    service.beta.kubernetes.io/load-balancer-source-ranges: "203.0.113.0/24"
+spec:
+  type: LoadBalancer
+  selector:
+    name: logstash-deployment
+  ports:
+    - port: 5044
+      targetPort: 5044
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: malcolm-nlb-tcp-json
+  namespace: malcolm
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "external"
+    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
+    service.beta.kubernetes.io/load-balancer-source-ranges: "203.0.113.0/24"
+spec:
+  type: LoadBalancer
+  selector:
+    name: filebeat-offline-deployment
+  ports:
+    - port: 5045
+      targetPort: 5045
+      protocol: TCP
+EOT
+
+$ LOGSTASH_HOSTNAME=$(kubectl get service malcolm-nlb-logstash -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
+$ FILEBEAT_HOSTNAME=$(kubectl get service malcolm-nlb-tcp-json -n malcolm -o jsonpath='{.status.loadBalancer.ingress[*].hostname}')
+
+$ echo $LOGSTASH_HOSTNAME
+$ echo $FILEBEAT_HOSTNAME
+```
+
+* If you created the forwarder load balancers, create `CNAME` records for `$LOGSTASH_HOSTNAME` and `$FILEBEAT_HOSTNAME` as well (e.g., `logstash.malcolm.example.org` and `filebeat.malcolm.example.org`, respectively).
 
 ### <a name="AWSEKSAutoMonitor"></a>Monitor Deployment
 
-* Check [pods](https://kubernetes.io/docs/tutorials/kubernetes-basics/explore/explore-intro/)
+* Check [pods](https://kubernetes.io/docs/tutorials/kubernetes-basics/explore/explore-intro/) and the nodes they were scheduled on
 
 ```bash
-$ kubectl get pods -n malcolm
-NAME                                            READY   STATUS     RESTARTS   AGE
-api-deployment-8696d45f9d-pnt69                 1/1     Running   0          36m
-arkime-deployment-8564cfd96f-krmpf              1/1     Running   0          36m
-arkime-live-deployment-7c55bbd8d4-mngpg         1/1     Running   0          36m
-dashboards-deployment-5bb86dc65-kp6ll           1/1     Running   0          36m
-dashboards-helper-deployment-74644df874-tr68h   1/1     Running   0          36m
-filebeat-deployment-6cf57d56dd-d4hnb            1/1     Running   0          36m
-freq-deployment-6b8cfb6f65-b5h86                1/1     Running   0          36m
-htadmin-deployment-5b74cff59f-c8z5p             1/1     Running   0          36m
-keycloak-deployment-7c598dc6d-hbm5t             1/1     Running   0          36m
-logstash-deployment-77cf7c557b-r9544            1/1     Running   0          36m
-netbox-deployment-b6cdf69bc-bpx6c               1/1     Running   0          36m
-nginx-proxy-deployment-76b56767c4-rnwk4         1/1     Running   0          36m
-opensearch-deployment-796fdc9f48-r8qfl          1/1     Running   0          36m
-pcap-capture-deployment-79cc46b569-gw6ts        1/1     Running   0          36m
-pcap-monitor-deployment-69b6d9d857-dwz4b        1/1     Running   0          36m
-postgres-deployment-f69649779-r5qss             1/1     Running   0          36m
-suricata-live-deployment-7d44967bfc-hzbj9       1/1     Running   0          36m
-suricata-offline-deployment-85fb6b9b8b-z2cww    1/1     Running   0          36m
-upload-deployment-7c9798cb7d-cxqwk              1/1     Running   0          36m
-valkey-cache-deployment-7f94f49886-swclf        1/1     Running   0          36m
-valkey-deployment-6895f57c76-gbx9m              1/1     Running   0          36m
-zeek-live-deployment-8c5b9b899-wsv2t            1/1     Running   0          36m
-zeek-offline-deployment-5bbf797567-2zbq7        1/1     Running   0          36m
+$ kubectl get pods -n malcolm -o wide
+NAME                                           READY   STATUS    RESTARTS   AGE
+api-deployment-ccd48474-9gnwl                  1/1     Running   0          36m
+arkime-deployment-7f5dc4fcd8-t24vn             1/1     Running   0          36m
+dashboards-deployment-6f9c4c6d7d-t9lpn         1/1     Running   0          36m
+dashboards-helper-deployment-7bc86896c-nxbvp   1/1     Running   0          36m
+filebeat-offline-deployment-68b9d6dd5f-ghjm8   1/1     Running   0          36m
+filescan-deployment-8cf9c7595-kh8xw            1/1     Running   0          36m
+freq-deployment-7d8dd4d88b-jdkkv               1/1     Running   0          36m
+htadmin-deployment-55d89f4967-f46l7            1/1     Running   0          36m
+logstash-deployment-6479dbd4c9-bmvrq           1/1     Running   0          36m
+netbox-deployment-58d7b6bf9f-dtpd6             1/1     Running   0          36m
+nginx-proxy-deployment-77c9cfc9cc-7wjt4        1/1     Running   0          36m
+opensearch-0                                   1/1     Running   0          36m
+pcap-monitor-deployment-5ddffb999f-g5wsx       1/1     Running   0          36m
+postgres-statefulset-0                         1/1     Running   0          36m
+…
+```
+
+* Check that the PersistentVolumeClaims are bound
+
+```bash
+$ kubectl get pvc -n malcolm
 ```
 
 * [Check](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/) all resources
@@ -768,17 +753,10 @@ $ kubectl get all -n malcolm
 ```
 
 * Watch pod [logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/)
-    * Using Malcolm's convenience script
 
-    ```bash
-    $ ./Malcolm/scripts/logs -f "${KUBECONFIG:-$HOME/.kube/config}"
-    ```
-
-    * Using `kubectl`
-    
-    ```bash
-    $ kubectl logs --follow=true -n malcolm --all-containers <pod>
-    ```
+```bash
+$ kubectl logs --follow=true -n malcolm --all-containers <pod>
+```
 
 * Get all [events](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/) in the namespace for more detailed information and debugging
 
@@ -788,17 +766,19 @@ $ kubectl get events -n malcolm --sort-by='.metadata.creationTimestamp'
 
 ### <a name="AWSEKSAutoCleanup"></a>Cleanup
 
-* Stop Malcolm, providing the kubeconfig file as the `--file`/`-f` parameter. This will stop the pods and remove the resources running under the `malcolm` namespace.
+* Uninstall the Malcolm Helm chart and delete its PersistentVolumeClaims. With the StorageClass above, deleting a claim also deletes its EFS access point and the data in it.
 
 ```bash
-$ ./Malcolm/scripts/stop -f "${KUBECONFIG:-$HOME/.kube/config}"
+$ helm uninstall malcolm -n malcolm
+
+$ kubectl delete pvc --all -n malcolm
 ```
 
 * Cleanup script
 
 ```bash
-# Delete Malcolm Deployments
-kubectl delete all --all -n malcolm
+# Delete remaining resources in the namespace (e.g., forwarder load balancer Services)
+kubectl delete namespace malcolm
 
 # Cleanup EFS
 # Find the EFS ID, mount Targets and SecurityGroup ID
