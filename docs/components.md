@@ -27,7 +27,7 @@ Malcolm leverages the following excellent open source tools, among others:
     - [Docker](https://www.docker.com/)
     - [Podman](https://podman.io/)
         - Note: when using rootless Podman, Malcolm cannot perform [traffic capture on local network interfaces](live-analysis.md#LocalPCAP), though it can accept metadata forwarded from a [network sensor appliance](live-analysis.md#Hedgehog)
-* For distributed or cloud deployment, Malcolm can be deployed using [Kubernetes](kubernetes.md#Kubernetes) (on-prem or, for example, on [AWS](aws.md#AWS)) via standard manifests or, for scalable deployments, the [Malcolm Helm chart](github.com/idaholab/Malcolm-Helm) (currently in beta)
+* For distributed or cloud deployment, Malcolm can be deployed on [Kubernetes](kubernetes.md#Kubernetes) (on-prem or, for example, on [AWS](aws.md#AWSEKSAuto)) using the [Malcolm Helm chart](https://github.com/idaholab/Malcolm-Helm)
 * [NetBox](https://netbox.dev/) - a suite for modeling and documenting modern networks; used to [enrich](asset-interaction-analysis.md#AssetInteractionAnalysis) network log data with asset inventory information
 * [PostgreSQL](https://www.postgresql.org/) - a relational database used for storing configuration and state for several Malcolm components
 * [Valkey](https://valkey.io/) - an in-memory data store for caching session information for various Malcolm components
@@ -50,11 +50,13 @@ Malcolm leverages the following excellent open source tools, among others:
     * Amazon.com, Inc.'s [ICS protocol](https://github.com/amzn?q=zeek) analyzers
     * Andrew Klaus's [Sniffpass](https://github.com/cybera/zeek-sniffpass) plugin for detecting cleartext passwords in HTTP POST requests
     * Andrew Klaus's [zeek-httpattacks](https://github.com/precurse/zeek-httpattacks) plugin for detecting noncompliant HTTP requests
+    * Aashish Sharma's [nfs2root](https://github.com/initconf/nfs2root) plugin for detecting [CVE-2026-99362](https://opensec.in/blog/nfs2root-cve-2026-99362)
     * [CERT.LV](https://cert.lv/en/about-us)'s (the Cyber Incident Response Institution of the Republic of Latvia) [spicy-iec104 parser](https://github.com/cert-lv/spicy-iec104), which is a fork of [George Makrakis](https://github.com/georgemakrakis)' work.
     * [ICS protocol analyzers](https://github.com/cisagov/ICSNPP) for Zeek published by Idaho National Lab and DHS CISA
     * Numerous packages from [Corelight, Inc.](https://github.com/corelight)
     * FoxIO's [JA4+](https://blog.foxio.io/ja4%2B-network-fingerprinting) network fingerprinting algorithms. JA4+ algorithms (used by the Zeek and Arkime components of Malcolm) have licensing requirements under the [FoxIO License](https://github.com/FoxIO-LLC/ja4/blob/main/LICENSE). See also the [FoxIO license FAQ](https://github.com/FoxIO-LLC/ja4/blob/main/License%20FAQ.md#open-source-combinations).
     * Johanna Amann's [CVE-2020-0601](https://github.com/0xxon/cve-2020-0601) ECC certificate validation plugin and [CVE-2020-13777](https://github.com/0xxon/cve-2020-13777) GnuTLS unencrypted session ticket detection plugin
+    * John B Joseph's [zeek-slmp parser](https://github.com/Johnbjoseph-cybersec/zeek-slmp) for SLMP (SeamLess Message Protocol), the message protocol used by Mitsubishi Electric MELSEC controllers and other SLMP-compatible devices.
     * Lexi Brent's [EternalSafety](https://github.com/0xl3x1/zeek-EternalSafety) plugin
     * MITRE Cyber Analytics Repository's [Bro/Zeek ATT&CK®-Based Analytics (BZAR)](https://github.com/mitre-attack/bzar) scripts
     * NCSA's [bro-is-darknet](https://github.com/ncsa/bro-is-darknet) and [bro-simple-scan](https://github.com/ncsa/bro-simple-scan)
