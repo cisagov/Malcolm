@@ -98,20 +98,60 @@
                 "orig_bytes": {
                   "type": "long"
                 },
+                "orig_df": {
+                  "type": "keyword"
+                },
                 "orig_ip_bytes": {
                   "type": "long"
                 },
+                "orig_mss": {
+                  "type": "integer"
+                },
                 "orig_pkts": {
+                  "type": "integer"
+                },
+                "orig_tcp_options": {
+                  "type": "keyword"
+                },
+                "orig_ttl": {
+                  "type": "integer"
+                },
+                "orig_win_scale": {
+                  "type": "integer"
+                },
+                "orig_win_size": {
                   "type": "integer"
                 },
                 "resp_bytes": {
                   "type": "long"
                 },
+                "resp_df": {
+                  "type": "keyword"
+                },
                 "resp_ip_bytes": {
                   "type": "long"
                 },
+                "resp_mss": {
+                  "type": "integer"
+                },
                 "resp_pkts": {
                   "type": "integer"
+                },
+                "resp_tcp_options": {
+                  "type": "keyword"
+                },
+                "resp_ttl": {
+                  "type": "integer"
+                },
+                "resp_win_scale": {
+                  "type": "integer"
+                },
+                "resp_win_size": {
+                  "type": "integer"
+                },
+                "tcp_handshake_duration": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
                 },
                 "tunnel_parents": {
                   "type": "keyword"
@@ -2058,6 +2098,10 @@
                 "auth_attempts": {
                   "type": "integer"
                 },
+                "auth_duration": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
+                },
                 "auth_success": {
                   "type": "keyword"
                 },
@@ -2072,6 +2116,10 @@
                 },
                 "cshka": {
                   "type": "keyword"
+                },
+                "delta_rtt_tcp_ssh": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
                 },
                 "direction": {
                   "type": "keyword"
@@ -2105,6 +2153,14 @@
                 },
                 "mac_alg": {
                   "type": "keyword"
+                },
+                "min_rtt": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
+                },
+                "orig_ver_delay": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
                 },
                 "remote_location_city": {
                   "type": "keyword",
@@ -2271,6 +2327,10 @@
                 "curve": {
                   "type": "keyword"
                 },
+                "delta_rtt_tcp_ssl": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
+                },
                 "established": {
                   "type": "keyword"
                 },
@@ -2332,8 +2392,16 @@
                 "last_alert": {
                   "type": "keyword"
                 },
+                "min_rtt": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
+                },
                 "next_protocol": {
                   "type": "keyword"
+                },
+                "orig_hello_delay": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
                 },
                 "resumed": {
                   "type": "keyword"
@@ -2343,6 +2411,10 @@
                 },
                 "sni_matches_cert": {
                   "type": "keyword"
+                },
+                "ssl_handshake_duration": {
+                  "type": "scaled_float",
+                  "scaling_factor": 1000000
                 },
                 "ssl_history": {
                   "type": "keyword"

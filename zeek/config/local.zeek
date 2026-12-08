@@ -32,6 +32,7 @@ global disable_log_passwords = (getenv("ZEEK_DISABLE_LOG_PASSWORDS") == true_reg
 global disable_ssl_validate_certs = (getenv("ZEEK_DISABLE_SSL_VALIDATE_CERTS") == true_regex) ? T : F;
 global disable_track_all_assets = (getenv("ZEEK_DISABLE_TRACK_ALL_ASSETS") == true_regex) ? T : F;
 global disable_best_guess_ics = (getenv("ZEEK_DISABLE_BEST_GUESS_ICS") == true_regex) ? T : F;
+global disable_gait = (getenv("ZEEK_DISABLE_GAIT") == true_regex) ? T : F;
 global c1222_authentication_value = (getenv("ZEEK_C1222_AUTHENTICATION_VALUE") == true_regex) ? T : F;
 global c1222_identification_service =(getenv("ZEEK_C1222_IDENTIFICATION_SERVICE") == true_regex) ? T : F;
 global c1222_read_write_service = (getenv("ZEEK_C1222_READ_WRITE_SERVICE") == true_regex) ? T : F;
@@ -169,6 +170,11 @@ global json_format = (getenv("ZEEK_JSON") == true_regex) ? T : F;
 @load packages
 @if (!disable_ics_all)
   @load ACID/scripts
+@endif
+# gait (TCP/IP attributes and TCP/TLS/SSH timing in conn.log, ssl.log and ssh.log) is loaded after the
+#   zkg packages so its fields come after theirs; Logstash's TSV parsing of those logs relies on that order
+@if (!disable_gait)
+  @load gait/zeek
 @endif
 @if (!disable_intel)
   @load intel

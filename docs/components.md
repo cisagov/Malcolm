@@ -62,6 +62,7 @@ Malcolm leverages the following excellent open source tools, among others:
     * NCSA's [bro-is-darknet](https://github.com/ncsa/bro-is-darknet) and [bro-simple-scan](https://github.com/ncsa/bro-simple-scan)
     * [ATT&CK-based Control-system Indicator Detection (ACID)](https://github.com/cisagov/acid) indicators from DHS and MITRE
     * Salesforce's [gQUIC](https://github.com/salesforce/GQUIC_Protocol_Analyzer) analyzer
+    * Sandia National Laboratories' [gait](https://github.com/sandialabs/gait) scripts, which add TCP/IP attributes and TCP, TLS and SSH timing to `conn.log`, `ssl.log` and `ssh.log` for profiling endpoints and proxies
     * Seiso's [zeek-kafka](https://github.com/SeisoLLC/zeek-kafka), a Zeek log writer that publishes to Kafka
     * Zeek's [Spicy](https://github.com/zeek/spicy) plugin framework
 * [GeoLite2](https://dev.maxmind.com/geoip/geoip2/geolite2/) - Malcolm includes GeoLite2 data created by [MaxMind](https://www.maxmind.com)
