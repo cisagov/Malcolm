@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 
@@ -53,7 +53,7 @@ ENV TERM=xterm
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-ENV SUPERCRONIC_VERSION="0.2.51"
+ENV SUPERCRONIC_VERSION="0.2.52"
 ENV SUPERCRONIC_URL="https://github.com/aptible/supercronic/releases/download/v$SUPERCRONIC_VERSION/supercronic-linux-"
 ENV SUPERCRONIC_CRONTAB="/etc/crontab"
 

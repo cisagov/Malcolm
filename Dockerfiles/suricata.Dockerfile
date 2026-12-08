@@ -33,7 +33,7 @@ ENV PUSER_RLIMIT_UNLOCK=true
 # see PUSER_CHOWN at the bottom of the file (after the other environment variables it references)
 USER root
 
-ENV SUPERCRONIC_VERSION="0.2.51"
+ENV SUPERCRONIC_VERSION="0.2.52"
 ENV SUPERCRONIC_URL="https://github.com/aptible/supercronic/releases/download/v$SUPERCRONIC_VERSION/supercronic-linux-"
 ENV SUPERCRONIC_CRONTAB="/etc/crontab"
 
@@ -203,6 +203,10 @@ ENV PCAP_PROCESSED_DIRECTORY=$PCAP_PROCESSED_DIRECTORY
 #   already being set like this, so even if I resolve that issue
 #   I probably don't want to remove this.
 ENV PUSER_CHOWN="$SURICATA_CONFIG_DIR;$SURICATA_CUSTOM_RULES_DIR;$SURICATA_CUSTOM_CONFIG_DIR;$SURICATA_LOG_DIR;$SURICATA_MANAGED_DIR;$SURICATA_RUN_DIR;/etc/supervisor.d"
+# Live capture writes to the "live" subdirectory of the log directory (suricata -l), and Suricata
+#   exits at startup if it's missing. control.py creates it on the host, but the container
+#   shouldn't depend on how the stack was started, so docker-uid-gid-setup.sh creates it too.
+ENV PUSER_MKDIR="$SURICATA_LOG_DIR:live"
 
 # see PUSER_CHOWN comment above
 VOLUME ["$SURICATA_CONFIG_DIR"]

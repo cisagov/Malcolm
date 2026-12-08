@@ -139,7 +139,6 @@ drwxrwxr-x 10 user user  156 Oct 29 17:22 installer
 -rw-rw-r--  1 user user   4G Oct 29 17:22 malcolm_20251029_140727_d22a504f_images.tar.xz
 -rw-rw-r--  1 user user  74K Oct 29 17:22 malcolm_common.py
 -rw-rw-r--  1 user user 5.6K Oct 29 17:22 malcolm_constants.py
--rw-rw-r--  1 user user  50K Oct 29 17:22 malcolm_kubernetes.py
 -rw-rw-r--  1 user user  37K Oct 29 17:22 malcolm_utils.py
 ```
 

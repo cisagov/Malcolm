@@ -20,7 +20,7 @@ if _repo_root not in sys.path:
 
 from scripts.installer.core.install_context import InstallContext
 from scripts.installer.core.malcolm_config import MalcolmConfig
-from scripts.malcolm_common import UserInterfaceMode, OrchestrationFramework
+from scripts.malcolm_common import UserInterfaceMode
 from scripts.installer.platforms.base import BaseInstaller
 from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_AUTO_TWEAKS,
@@ -70,7 +70,6 @@ class MockPlatform(BaseInstaller):
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework = OrchestrationFramework.DOCKER_COMPOSE,
         ui: MockUI = None,
         debug: bool = False,
         config_only: bool = False,
@@ -78,7 +77,6 @@ class MockPlatform(BaseInstaller):
         """Initialize mock platform."""
         from scripts.installer.configs.constants.enums import ControlFlow
 
-        self.orchestration_mode = orchestration_mode
         self.ui = ui or MockUI()
         self.debug = debug
         self.config_only = config_only
@@ -186,7 +184,7 @@ class MockPlatform(BaseInstaller):
         return True
 
     # new abstract method requirement
-    def install(self, malcolm_config, config_dir: str, ctx, orchestration_file=None) -> bool:
+    def install(self, malcolm_config, config_dir: str, ctx, compose_file=None) -> bool:
         """No-op install for tests."""
         return True
 

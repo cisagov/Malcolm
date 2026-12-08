@@ -102,7 +102,7 @@ class LoadSource(IntEnum):
     loaded from a source with higher precedence (see MalcolmConfig.load_value).
     """
 
-    COMMAND_LINE = 0  # values determined from installer arguments (e.g., orchestration mode from -f)
+    COMMAND_LINE = 0  # values determined from installer arguments
     SETTINGS_FILE = 1  # the "configuration" section of a file given to --import-malcolm-config-file
     SETTINGS_FILE_RAW = 2  # the base64-encoded .env files backed up in the "raw" section of that file
     ENV_FILES = 3  # existing .env files in the configuration directory
@@ -853,21 +853,21 @@ class MalcolmConfig(ObservableStoreMixin):
                 detail=winner_env_var.variable_name if winner_env_var else winner_env_key,
             )
 
-    def load_from_orchestration_file(
+    def load_from_compose_file(
         self,
         config_dir: Optional[str] = None,
-        orchestration_file: Optional[str] = None,
+        compose_file: Optional[str] = None,
     ) -> Optional[str]:
         """Load configuration from docker-compose file.
 
         Args:
-            orchestration_file: Path to docker-compose file, or will autodiscover if None
+            compose_file: Path to docker-compose file, or will autodiscover if None
         """
         compose_file_name = next(
             (
                 p
                 for p in [
-                    orchestration_file if orchestration_file and os.path.isfile(orchestration_file) else None,
+                    compose_file if compose_file and os.path.isfile(compose_file) else None,
                     os.path.join(os.path.dirname(config_dir), COMPOSE_FILENAME),
                     os.path.join(os.path.dirname(get_main_script_path()), COMPOSE_FILENAME),
                 ]
@@ -896,7 +896,7 @@ class MalcolmConfig(ObservableStoreMixin):
                                     for config in deep_get(compose_data, ["services"], {}).values()
                                 )
                                 else ContainerRuntime.DOCKER
-                            )
+                            ),
                         )
 
                         # restart policy
@@ -910,27 +910,27 @@ class MalcolmConfig(ObservableStoreMixin):
                                     }
                                 ),
                                 None,
-                            )
+                            ),
                         )
 
                         # network settings
                         if deep_get(compose_data, ["networks", "default", "external"], False):
                             self._load_compose_value(
                                 KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-                                deep_get(compose_data, ["networks", "default", "name"])
+                                deep_get(compose_data, ["networks", "default", "name"]),
                             )
 
                         # exposed services
-                        self._load_exposed_services_from_orchestration_file(compose_data)
+                        self._load_exposed_services_from_compose_file(compose_data)
 
-                        # Malcolm x- extensions in compose file (except for reachback ACL which is done in _load_exposed_services_from_orchestration_file)
-                        self._malcolm_extensions_from_orchestration_file(compose_data)
+                        # Malcolm x- extensions in compose file (except for reachback ACL which is done in _load_exposed_services_from_compose_file)
+                        self._malcolm_extensions_from_compose_file(compose_data)
 
                         # traefik/reverse proxy stuff
-                        self._load_traefik_settings_from_orchestration_file(compose_data)
+                        self._load_traefik_settings_from_compose_file(compose_data)
 
                         # custom storage paths
-                        self._load_custom_storage_paths_from_orchestration_file(compose_data, compose_file_name)
+                        self._load_custom_storage_paths_from_compose_file(compose_data, compose_file_name)
 
                 return compose_file_name
             except Exception as e:
@@ -949,7 +949,7 @@ class MalcolmConfig(ObservableStoreMixin):
             if k.startswith("traefik")
         }
 
-    def _load_exposed_services_from_orchestration_file(self, compose_data: Dict[Any, Any]):
+    def _load_exposed_services_from_compose_file(self, compose_data: Dict[Any, Any]):
         exposed_services = {}
 
         service_ports_to_check = {
@@ -1040,8 +1040,8 @@ class MalcolmConfig(ObservableStoreMixin):
         if isinstance(reachback_request_acl, list):
             self._load_compose_value(KEY_CONFIG_ITEM_REACHBACK_REQUEST_ACL, reachback_request_acl)
 
-    def _malcolm_extensions_from_orchestration_file(self, compose_data: Dict[Any, Any]):
-        # Malcolm x- extensions in compose file (except for reachback ACL which is done in _load_exposed_services_from_orchestration_file)
+    def _malcolm_extensions_from_compose_file(self, compose_data: Dict[Any, Any]):
+        # Malcolm x- extensions in compose file (except for reachback ACL which is done in _load_exposed_services_from_compose_file)
         ext_map = {
             # forwarders
             COMPOSE_MALCOLM_EXTENSION_AUX_FW: {
@@ -1074,7 +1074,7 @@ class MalcolmConfig(ObservableStoreMixin):
                     if isinstance(enabled, bool) and (key_config_item := ext_key_map.get(forwarder)):
                         self._load_compose_value(key_config_item, enabled)
 
-    def _load_traefik_settings_from_orchestration_file(self, compose_data: Dict[Any, Any]):
+    def _load_traefik_settings_from_compose_file(self, compose_data: Dict[Any, Any]):
         # traefik/reverse proxy stuff
         traefik_labels = self._get_traefik_labels(compose_data)
         if traefik_labels.get(TRAEFIK_ENABLE, False) is True:
@@ -1087,14 +1087,10 @@ class MalcolmConfig(ObservableStoreMixin):
                         traefik_labels.get(LABEL_MALCOLM_RULE, ""),
                     )
                     or [""]
-                )[0]
+                )[0],
             )
-            self._load_compose_value(
-                KEY_CONFIG_ITEM_TRAEFIK_ENTRYPOINT, traefik_labels.get(LABEL_MALCOLM_ENTRYPOINTS)
-            )
-            self._load_compose_value(
-                KEY_CONFIG_ITEM_TRAEFIK_RESOLVER, traefik_labels.get(LABEL_MALCOLM_CERTRESOLVER)
-            )
+            self._load_compose_value(KEY_CONFIG_ITEM_TRAEFIK_ENTRYPOINT, traefik_labels.get(LABEL_MALCOLM_ENTRYPOINTS))
+            self._load_compose_value(KEY_CONFIG_ITEM_TRAEFIK_RESOLVER, traefik_labels.get(LABEL_MALCOLM_CERTRESOLVER))
             self._load_compose_value(
                 KEY_CONFIG_ITEM_TRAEFIK_OPENSEARCH_HOST,
                 (
@@ -1103,10 +1099,10 @@ class MalcolmConfig(ObservableStoreMixin):
                         traefik_labels.get(LABEL_OS_RULE, ""),
                     )
                     or [""]
-                )[0]
+                )[0],
             )
 
-    def _load_custom_storage_paths_from_orchestration_file(
+    def _load_custom_storage_paths_from_compose_file(
         self,
         compose_data: Dict[Any, Any],
         compose_file_name: str,

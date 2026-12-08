@@ -169,6 +169,59 @@ def IsLoggedFieldNode(Node):
     return False
 
 
+def ModuleDeclarations(script):
+    """Return the active module names and source offsets in a parsed script."""
+    modules = [(0, 'GLOBAL')]
+    for node, _ in script.root.traverse(include_cst=False):
+        if node.name() == 'module_decl':
+            identifier = next((child for child in node.nonerr_children if child.name() == 'id'), None)
+            if identifier is not None:
+                modules.append((node.script_range()[0], script.get_content(*identifier.script_range()).decode('utf-8')))
+    return sorted(modules, key=lambda entry: entry[0])
+
+
+def QualifiedRecordName(name, modules, offset):
+    """Resolve an unqualified record name in its lexical Zeek module."""
+    if '::' in name:
+        return name
+    module = 'GLOBAL'
+    for start, candidate in modules:
+        if start > offset:
+            break
+        module = candidate
+    return f'{module}::{name}'
+
+
+def FallbackRecordPaths(records, recordQualifiedNames, recordsPathMap):
+    """Give unmatched records a path by short name when the match is unambiguous.
+
+    A record whose qualified name matched no $columns value may still be the record a stream
+    names, if module resolution missed on one side (e.g., an unqualified $columns in a file with
+    no matching module declaration). Match on the short name (Info) only when exactly one stream
+    not already claimed by a declared record has it, and exactly one unmatched record has it, so
+    records that share a short name (Login::Info, Best_Guess::Info) can't take each other's paths.
+    """
+    declaredNames = set(recordQualifiedNames.values())
+    unclaimedStreams = defaultdict(list)
+    for qualifiedName, logPath in recordsPathMap.items():
+        if qualifiedName not in declaredNames:
+            unclaimedStreams[qualifiedName.split('::')[-1]].append(logPath)
+
+    unmatched = defaultdict(list)
+    for record in records:
+        if record["fields"] and not record["path"] and (qualifiedName := recordQualifiedNames.get(id(record))):
+            unmatched[qualifiedName.split('::')[-1]].append(record)
+
+    for shortName, shortRecords in unmatched.items():
+        candidates = unclaimedStreams.get(shortName, [])
+        if (len(candidates) == 1) and (len(shortRecords) == 1):
+            shortRecords[0]["path"] = candidates[0]
+            logging.info(
+                f'Matched record {shortRecords[0]["name"]} ({shortRecords[0]["script"]}) to log path '
+                f'"{candidates[0]}" by short name {shortName}; check its $columns'
+            )
+
+
 def NestProperties(FlatProps):
     nested = {}
     for dotted_key, value in FlatProps.items():
@@ -357,6 +410,9 @@ def main():
     # this array will hold all of the different log types until the end when we print them out
     records = []
     recordsPathMap = {}
+    # qualified record name for each record, by id(record), kept out of the records themselves
+    #   so it doesn't show up in the --json output
+    recordQualifiedNames = {}
 
     # Parse all of the .zeek scripts TWICE: once to find the mapping of record names to .log paths,
     # and a second time to get the fields for those records. Yeah, it's inefficient, but this
@@ -369,6 +425,7 @@ def main():
             current_script = zeekscript.Script(io.BytesIO(contents))
             if current_script.parse() and not current_script.has_error():
                 logging.debug(f'Parsed {os.path.basename(val)}')
+                modules = ModuleDeclarations(current_script)
 
                 if parseLoop == 0:
                     # find create_stream expression list nodes to map record names to .log paths
@@ -410,11 +467,10 @@ def main():
                                         ).replace('-', '_')
 
                             if columnName and logPath:
-                                # I cannot believe it. We did it.
-                                # $columns may or may not be module-qualified (ICCP::Info vs. Info), independently
-                                #   of how the record itself is declared, so index both forms
-                                for colName in (columnName, columnName.split('::')[-1]):
-                                    recordsPathMap[slugify(colName).replace('-', '_')] = logPath
+                                # Keep the actual qualified identifier, rather than the slugified short name:
+                                # different modules can each declare Info, even in the same file.
+                                qualified = QualifiedRecordName(columnName, modules, createStreamNode.script_range()[0])
+                                recordsPathMap[qualified] = logPath
 
                 if parseLoop == 1:
                     # find each "record" node
@@ -426,7 +482,7 @@ def main():
                         # this isn't *exactly* going to match the actual filename
                         # of the .log file, but it'll be close enough for a good start
                         typeName = None
-                        shortTypeName = None
+                        qualifiedTypeName = None
                         try:
                             typeId = current_script.get_content(
                                 *[
@@ -438,18 +494,20 @@ def main():
                                 ][0].script_range()
                             ).decode('utf-8')
                             typeName = slugify(typeId).replace('-', '_')
-                            shortTypeName = slugify(typeId.split('::')[-1]).replace('-', '_')
+                            qualifiedTypeName = QualifiedRecordName(typeId, modules, typeDeclNode.script_range()[0])
                         except (AttributeError, IndexError):
                             pass
 
                         # process the fields belonging to this record
                         if typeName:
-                            logging.debug(f'Found record {typeName} ({recordsPathMap.get(typeName, "")})')
+                            logging.debug(f'Found record {typeName} ({recordsPathMap.get(qualifiedTypeName, "")})')
                             record = {}
                             record["name"] = typeName
-                            record["path"] = recordsPathMap.get(typeName, recordsPathMap.get(shortTypeName, None))
+                            record["path"] = recordsPathMap.get(qualifiedTypeName)
                             record["script"] = os.path.basename(val)
                             record["fields"] = []
+                            if qualifiedTypeName:
+                                recordQualifiedNames[id(record)] = qualifiedTypeName
 
                             # find each "logged field" inside this record
                             for typeInfoNode, indent in typeDeclNode.traverse(
@@ -502,19 +560,22 @@ def main():
                                         record["fields"].append({"name": fieldName, "type": fieldType})
 
                             # this record has been parsed, add it to the final list
-                            if record["fields"] and not record["path"]:
-                                logging.warning(
-                                    f'No Log::create_stream $path found for record {typeName} ({record["script"]}); '
-                                    f'using "{typeName}" as its log name. Check the generated log_source, field '
-                                    f'prefixes and plugin IDs, or ignore this record if it isn\'t written to a log.'
-                                )
                             records.append(record)
 
             else:
                 logging.critical(f'Parsing {os.path.basename(val)}: "{current_script.get_error()}"')
 
+    FallbackRecordPaths(records, recordQualifiedNames, recordsPathMap)
+
     # only records with &log fields are logs; sort them by the name of the log they write
     records = [r for r in records if len(r["fields"]) > 0]
+    for record in records:
+        if not record["path"]:
+            logging.warning(
+                f'No Log::create_stream $path found for record {record["name"]} ({record["script"]}); '
+                f'using "{record["name"]}" as its log name. Check the generated log_source, field '
+                f'prefixes and plugin IDs, or ignore this record if it isn\'t written to a log.'
+            )
     for record in records:
         # default to the record's log path, fall back to the slugified record name
         record["log"] = record["path"] if record.get("path") else record["name"]
@@ -601,9 +662,7 @@ def WriteLogstash(records, f):
     print('\n}', file=f)
 
     # time fields (other than ts) need to be converted from epoch seconds in 1400_zeek_convert.conf
-    timeFields = [
-        f'"[zeek][{r["log"]}][{x["name"]}]"' for r in records for x in LoggedFields(r) if x['type'] == 'time'
-    ]
+    timeFields = [f'"[zeek][{r["log"]}][{x["name"]}]"' for r in records for x in LoggedFields(r) if x['type'] == 'time']
     if timeFields:
         print('', file=f)
         print('# time fields to add to @zeek_time_fields in ./logstash/pipelines/zeek/1400_zeek_convert.conf', file=f)

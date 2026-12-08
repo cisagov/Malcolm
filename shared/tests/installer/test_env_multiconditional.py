@@ -12,14 +12,11 @@ import os
 import tempfile
 import unittest
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.installer.configs.constants.config_env_var_keys import (
     KEY_ENV_SURICATA_ROTATED_PCAP,
     KEY_ENV_ZEEK_ROTATED_PCAP,
     KEY_ENV_PCAP_ENABLE_TCPDUMP,
     KEY_ENV_CONTAINER_RUNTIME_KEY,
-    KEY_ENV_PCAP_PIPELINE_POLLING,
-    KEY_ENV_FILEBEAT_WATCHER_POLLING,
 )
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_AUTO_SURICATA,
@@ -28,7 +25,6 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_LIVE_ZEEK,
     KEY_CONFIG_ITEM_PCAP_TCPDUMP,
     KEY_CONFIG_ITEM_PCAP_NETSNIFF,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
     KEY_CONFIG_ITEM_RUNTIME_BIN,
 )
 from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -156,37 +152,30 @@ class TestEnvMultiConditional(unittest.TestCase):
         self.assertEqual(env_map.get(var_name), "false")
 
     def test_container_runtime_key_forward_and_reverse(self):
-        # Orchestration: Kubernetes -> 'kubernetes'
-        self.cfg.set_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE, OrchestrationFramework.KUBERNETES)
-        self.cfg.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, "docker")
+        # Forward: the runtime binary is written as-is
+        self.cfg.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, "podman")
         self.cfg.generate_env_files(self.temp_dir)
         env_path = self._env_path_for(KEY_ENV_CONTAINER_RUNTIME_KEY)
         env_map = _parse_env_file(env_path)
         var_name = self.cfg.get_env_mapper().env_var_by_map_key[KEY_ENV_CONTAINER_RUNTIME_KEY].variable_name
-        self.assertEqual(env_map.get(var_name), "kubernetes")
+        self.assertEqual(env_map.get(var_name), "podman")
 
-        # Reverse: 'podman' -> DOCKER_COMPOSE + runtimeBin='podman'
-        # overwrite with podman and ensure polling flags are set to docker-compose semantics
-        os.makedirs(os.path.dirname(env_path), exist_ok=True)
-        with open(env_path, "w") as f:
-            f.write(f"{var_name}=podman\n")
-        # set derived polling flags to false so they don't override orchestration
-        for ek in (
-            KEY_ENV_PCAP_PIPELINE_POLLING,
-            KEY_ENV_FILEBEAT_WATCHER_POLLING,
-        ):
-            p = self._env_path_for(ek)
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            vn = self.cfg.get_env_mapper().env_var_by_map_key[ek].variable_name
-            with open(p, "w") as f:
-                f.write(f"{vn}=false\n")
+        # Reverse: 'podman' -> runtimeBin='podman'
         new_cfg = MalcolmConfig()
         new_cfg.load_from_env_files(self.temp_dir)
-        self.assertEqual(
-            new_cfg.get_value(KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE),
-            OrchestrationFramework.DOCKER_COMPOSE,
-        )
         self.assertEqual(new_cfg.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN), "podman")
+
+    def test_container_runtime_key_legacy_kubernetes_value_is_ignored(self):
+        # .env files written for Malcolm's old Kubernetes deployment method hold 'kubernetes' here
+        self.cfg.generate_env_files(self.temp_dir)
+        env_path = self._env_path_for(KEY_ENV_CONTAINER_RUNTIME_KEY)
+        var_name = self.cfg.get_env_mapper().env_var_by_map_key[KEY_ENV_CONTAINER_RUNTIME_KEY].variable_name
+        with open(env_path, "w") as f:
+            f.write(f"{var_name}=kubernetes\n")
+        new_cfg = MalcolmConfig()
+        default_runtime = new_cfg.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN)
+        new_cfg.load_from_env_files(self.temp_dir)
+        self.assertEqual(new_cfg.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN), default_runtime)
 
 
 if __name__ == "__main__":

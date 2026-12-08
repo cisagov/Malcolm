@@ -9,7 +9,7 @@
 ###############################################################################
 
 $fluent_bit_version = '5.2'
-$fluent_bit_full_version = '5.2.0'
+$fluent_bit_full_version = '5.2.1'
 
 ###############################################################################
 # select an item from a menu provided in an array

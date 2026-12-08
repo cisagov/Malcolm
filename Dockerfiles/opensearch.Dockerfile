@@ -1,4 +1,4 @@
-FROM opensearchproject/opensearch:3.10.0
+FROM opensearchproject/opensearch:3.10.1
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"

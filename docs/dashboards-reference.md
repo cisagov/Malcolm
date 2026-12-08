@@ -2289,6 +2289,7 @@ The X.509 dashboard focuses on certificate metadata extracted from TLS/SSL sessi
 * `zeek.x509.client_cert`
 * `zeek.x509.fingerprint`
 * `zeek.x509.host_cert`
+* `zeek.x509.ja4x`
 
 
 ---

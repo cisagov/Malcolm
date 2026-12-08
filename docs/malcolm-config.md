@@ -145,6 +145,7 @@ Although the configuration script automates many of the following configuration 
         + `NETBOX_URL` - the URL of the remote NetBox instance (e.g., `https://netbox.example.org` or `https://example.com/netbox`)
         + `NETBOX_TOKEN` - the [API token](https://netboxlabs.com/docs/netbox/en/stable/integrations/rest-api/#tokens) for the remote NetBox instance (40 hexadecimal characters)
         + `NETBOX_SSL_CERTIFICATE_VERIFICATION` - whether or not to require TLS certificate validation when communicating with the remote NetBox instance (`true` or `false`; only applies when `NETBOX_URL` begins with `https://`)
+    - `NETBOX_PLUGINS_FETCH_REQUIREMENTS` - if set to `true`, the NetBox container will download dependencies and build backends for [custom NetBox plugins](custom-rules.md#NetBoxPlugins) that aren't already installed or provided in `./netbox/custom-plugins/requirements/` when it starts up; requires network access, and if downloading fails, startup continues with what is available locally (default `false`)
 * **`nginx.env`** - settings specific to Malcolm's nginx reverse proxy
     - `NGINX_LOG_ACCESS_AND_ERRORS` - if set to `true`, all access to Malcolm via its [web interfaces](quickstart.md#UserInterfaceURLs) will be logged to OpenSearch (default `false`)
     - `NGINX_ERROR_LOG_LEVEL` - sets the logging level for nginx's [error log](https://nginx.org/en/docs/ngx_core_module.html#error_log) (e.g., `debug`, `info`, `notice`, `warn`, `error`, `crit`, `alert`, `emerg`; default `error`)
@@ -199,7 +200,12 @@ Although the configuration script automates many of the following configuration 
     - `PCAP_ROTATE_MEGABYTES` - used to specify how large a locally captured PCAP file can become (in megabytes) before it is closed for processing and a new PCAP file created
     - `PCAP_ROTATE_MINUTES` - used to specify a time interval (in minutes) after which a locally-captured PCAP file will be closed for processing and a new PCAP file created
     - `PCAP_IFACE_STATS_CRON_EXPRESSION` - Specifies a [cron expression](https://en.wikipedia.org/wiki/Cron#CRON_expression) (using [`cronexpr`](https://github.com/aptible/supercronic/tree/master/cronexpr#implementation)-compatible syntax) indicating the refresh interval for collecting kernel-level statistics for network interfaces. An empty value for this variable means these statistics will not be generated.
-* **`postgres.env`** - Internal settings related to the PostgreSQL relational database
+* **`postgres.env`** - PostgreSQL connection settings shared by NetBox and embedded Keycloak
+    - `POSTGRES_HOST` and `PGPORT` - database endpoint (defaults `postgres` and `5432`)
+    - `POSTGRES_DISABLED` - disables the embedded PostgreSQL server when `true`; it does not disable the application clients
+    - `POSTGRES_NETBOX_*` and `POSTGRES_KEYCLOAK_*` - database names, users and passwords for the corresponding applications
+    - `PGSSLMODE` and `PGSSLROOTCERT` - libpq TLS configuration for NetBox and the command-line clients. NetBox's `DB_SSLMODE`, when set, takes precedence over `PGSSLMODE`.
+    - See [Using an external PostgreSQL server](external-postgresql.md) for provisioning, JDBC TLS configuration, backup and migration requirements.
 * **`process.env`** - settings for how the processes running inside Malcolm containers are executed
     - `PUID` and `PGID` - Docker runs all its containers as the privileged `root` user by default. For better security, Malcolm immediately drops to non-privileged user accounts for executing internal processes wherever possible. The `PUID` (**p**rocess **u**ser **ID**) and `PGID` (**p**rocess **g**roup **ID**) environment variables allow Malcolm to map internal non-privileged user accounts to a corresponding [user account](https://en.wikipedia.org/wiki/User_identifier) on the host. Note a few (including the `logstash` and `netbox` containers) may take a few extra minutes during startup if `PUID` and `PGID` are set to values other than the default `1000`. This is expected and should not affect operation after the initial startup.
     - `MALCOLM_PROFILE` - Specifies the [profile](https://docs.docker.com/compose/profiles/) which determines the Malcolm containers to run (`malcolm` to run all containers, `hedgehog` to run only [capture-related containers](https://github.com/idaholab/Malcolm/issues/254))
@@ -288,6 +294,7 @@ Although the configuration script automates many of the following configuration 
         + See [**Tuning Zeek**](live-analysis.md#LiveAnalysisTuningZeek) for other variables related to managing Zeek's performance and resource utilization.
     - `ZEEK_DISABLE_STATS` - if `ZEEK_LIVE_CAPTURE` is `true` and this variable is set to `false` or blank, Malcolm will enable [capture statistics Zeek](https://docs.zeek.org/en/master/scripts/policy/misc/stats.zeek.html#type-Stats::Info), which data is used to populate the **Packet Capture Statistics** dashboard
     - `ZEEK_LOCAL_NETS` - specifies the value for Zeek's [`Site::local_nets`](https://docs.zeek.org/en/master/scripts/base/utils/site.zeek.html#id-Site::local_nets) variable (and `networks.cfg` for live capture) (e.g., `1.2.3.0/24,5.6.7.0/24`); note that by default, Zeek considers IANA-registered private address space such as `10.0.0.0/8` and `192.168.0.0/16` site-local
+    - `ZEEK_NFS_VERSION_DEDUP_INTERVAL` - The [nfs2root package](https://github.com/initconf/nfs2root) loaded by Zeek keeps an inventory of which NFS versions (`NFSv3`, `NFSv4.0`, `NFSv4.1`, `NFSv4.2`, `NFSACLv3`, etc.) each NFS server speaks, based on calls seen on 2049/tcp; each record carries the `uid` and `id` of the first connection that showed that version. This variable sets how long before the same server and version may be logged again, as a number followed by a unit (`s`, `m`, `h`, or `d`, e.g., `30m` or `7d`; a bare number is seconds). An empty or unparseable value falls back to the default (default `24h`)
     - `ZEEK_ROTATED_PCAP` - if set to `true`, Zeek can analyze captured PCAP files captured by `netsniff-ng` or `tcpdump` (see `PCAP_ENABLE_NETSNIFF` and `PCAP_ENABLE_TCPDUMP`, as well as `ZEEK_AUTO_ANALYZE_PCAP_FILES`); if `ZEEK_LIVE_CAPTURE` is `true`, this should be `false`; otherwise Zeek will see duplicate traffic
     - See [**Managing disk usage**](#DiskUsage) below for a discussion of the variables control automatic threshold-based deletion of the oldest [Zeek-extracted files](file-scanning.md#ZeekFileExtraction).
 
@@ -327,8 +334,8 @@ Interface Mode (mutually exclusive):
                         prompts)
 
 Configuration File Options:
-  --compose-file, --configure-file, --kube-file, -f <string>
-                        Path to docker-compose.yml (for compose) or kubeconfig (for Kubernetes)
+  --compose-file, --configure-file, -f <string>
+                        Path to docker-compose.yml
 
 Environment Config Options:
   --environment-dir-input <string>

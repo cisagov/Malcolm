@@ -40,8 +40,8 @@ ENV JQ_URL="https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-l
 ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_COMMIT="0c065bd718b08a7714aea7b28833caae1e064b25"
 ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_SHA256="739039581d0e1366e21e4904b7ef839b0f89e712353f996dec3ee5fe9d4952c3"
 ENV NETBOX_DEVICETYPE_LIBRARY_IMPORT_URL="https://codeload.github.com/mmguero-dev/Device-Type-Library-Import/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_IMPORT_COMMIT}"
-ENV NETBOX_DEVICETYPE_LIBRARY_COMMIT="12b55e51aa259d75c5658b9cb7ce9a1bd1effc65"
-ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="78ffb15620154df8362ff70482aa9b502018584844ddf666e1cad15570e312a8"
+ENV NETBOX_DEVICETYPE_LIBRARY_COMMIT="9172c65e220ede300dbbbf1fedaf168e9f73b9fe"
+ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="bda86147b9170d2bf1a502633f05fb990df896322063074f1a1b14057183107e"
 ENV NETBOX_DEVICETYPE_LIBRARY_URL="https://codeload.github.com/netbox-community/devicetype-library/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_COMMIT}"
 
 # pip for NetBox's venv, installed from its PyPI wheel (verified against binaries.sha256)
@@ -110,6 +110,7 @@ RUN --mount=type=bind,source=shared/bin/install-verified-binary.sh,target=/usr/l
     cp /tmp/netbox-config/* "${NETBOX_CONFIG_PATH}" && \
     chown -R ${PUSER}:root /etc/netbox && \
     chown -R root:root "${NETBOX_PATH}" && \
+    chown -R ${PUSER}:root "${NETBOX_PATH}/netbox/static" && \
     cd "$(dirname "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_PATH}")" && \
         curl -fsSL -o /tmp/devicetype-library-import.tar.gz "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_URL}" && \
         echo "${NETBOX_DEVICETYPE_LIBRARY_IMPORT_SHA256}  /tmp/devicetype-library-import.tar.gz" | sha256sum -c - && \
