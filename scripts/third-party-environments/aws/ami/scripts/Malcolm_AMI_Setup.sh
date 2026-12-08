@@ -32,7 +32,7 @@ fi
 # -u UID      (user UID, e.g., 1000)
 VERBOSE_FLAG=
 MALCOLM_REPO=${MALCOLM_REPO:-idaholab/Malcolm}
-MALCOLM_TAG=${MALCOLM_TAG:-v26.11.0}
+MALCOLM_TAG=${MALCOLM_TAG:-v26.12.1}
 [[ -z "$MALCOLM_UID" ]] && ( [[ $EUID -eq 0 ]] && MALCOLM_UID=1000 || MALCOLM_UID="$(id -u)" )
 while getopts 'vr:t:u:' OPTION; do
   case "$OPTION" in
@@ -115,7 +115,6 @@ function InstallPythonPackages {
 
     $SUDO_CMD /usr/bin/python3 -m pip install $USERFLAG -U \
         dateparser==1.2.2 \
-        kubernetes==34.1.0 \
         python-dotenv==1.2.1 \
         pythondialog==3.5.3
 }
@@ -276,7 +275,8 @@ function _InstallTool {
     # Check each operation explicitly before any installation can occur.
     local temp_dir artifact selected_bin
     temp_dir="$(mktemp -d)" || exit 1
-    trap 'rm -rf "$temp_dir"' EXIT
+    # Capture the path before function-local variables can be unwound on exit.
+    trap "$(printf 'rm -rf -- %q' "$temp_dir")" EXIT
     artifact="$temp_dir/$asset_pattern"
     curl -fsSL --retry 3 -o "$artifact" "$asset_url" || exit 1
     printf '%s  %s\n' "$expected_sha" "$artifact" | sha256sum -c - >&2 || exit 1

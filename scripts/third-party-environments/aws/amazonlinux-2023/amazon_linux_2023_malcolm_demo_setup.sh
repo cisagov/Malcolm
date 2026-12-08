@@ -223,7 +223,6 @@ function InstallEnvPackages {
     if python3 -m pip -V >/dev/null 2>&1; then
       python3 -m pip install --user -U \
         dateparser==1.2.2 \
-        kubernetes==34.1.0 \
         python-dotenv==1.2.1 \
         pythondialog==3.5.3 \
         mmguero==2.0.3
@@ -368,7 +367,8 @@ function _InstallTool {
     # Check each operation explicitly before any installation can occur.
     local temp_dir artifact selected_bin
     temp_dir="$(mktemp -d)" || exit 1
-    trap 'rm -rf "$temp_dir"' EXIT
+    # Capture the path before function-local variables can be unwound on exit.
+    trap "$(printf 'rm -rf -- %q' "$temp_dir")" EXIT
     artifact="$temp_dir/$asset_pattern"
     curl -fsSL --retry 3 -o "$artifact" "$asset_url" || exit 1
     printf '%s  %s\n' "$expected_sha" "$artifact" | sha256sum -c - >&2 || exit 1
