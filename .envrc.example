@@ -7,8 +7,6 @@
 export MALCOLM_COMPOSE_FILE=$PWD/docker-compose.yml
 export MALCOLM_CONFIG_DIR=$PWD/config
 export MALCOLM_CONTAINER_RUNTIME=docker
-# container image architecture (amd64 or arm64); blank uses this host's
-export IMAGE_ARCH=
 export MALCOLM_URL=
 
 # main configuration variables

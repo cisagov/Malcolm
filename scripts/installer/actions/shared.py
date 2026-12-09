@@ -8,6 +8,7 @@ Shared installer actions used by multiple platforms.
 import copy
 import glob
 import os
+import re
 from enum import Enum
 from typing import Tuple, List, Optional
 
@@ -37,7 +38,6 @@ from scripts.malcolm_constants import (
     DEFAULT_SURICATA_LOG_DIR,
     DEFAULT_ZEEK_LOG_DIR,
     DEFAULT_FILESCAN_LOG_DIR,
-    ImageArchitecture,
     PROFILE_HEDGEHOG,
     PROFILE_MALCOLM,
     SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER,
@@ -68,7 +68,6 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_EXPOSE_OPENSEARCH,
     KEY_CONFIG_ITEM_EXPOSE_SFTP,
     KEY_CONFIG_ITEM_FILESCAN_LOG_DIR,
-    KEY_CONFIG_ITEM_IMAGE_ARCH,
     KEY_CONFIG_ITEM_INDEX_DIR,
     KEY_CONFIG_ITEM_INDEX_SNAPSHOT_DIR,
     KEY_CONFIG_ITEM_LIVE_ARKIME,
@@ -212,7 +211,12 @@ def _resolve_restart_policy(malcolm_config):
     return restart_policy_value.value if isinstance(restart_policy_value, Enum) else str(restart_policy_value)
 
 
-def _update_services_runtime_settings(data: dict, runtime_bin: str, restart_policy: str, image_arch: str) -> None:
+# Malcolm images are published as multi-arch manifest lists under a plain tag. Older installers
+#   appended an architecture suffix to the tag (e.g., zeek:26.12.0-arm64); strip it on update.
+_IMAGE_TAG_ARCH_SUFFIX_RE = re.compile(r"-(?:amd64|arm64)$")
+
+
+def _update_services_runtime_settings(data: dict, runtime_bin: str, restart_policy: str) -> None:
     for service in data.get("services", {}):
         if runtime_bin.startswith("podman"):
             deep_set(data, ["services", service, "userns_mode"], USERNS_MODE_KEEP_ID)
@@ -226,10 +230,9 @@ def _update_services_runtime_settings(data: dict, runtime_bin: str, restart_poli
             ['services', service, 'image'],
         ):
             image_parts = image.rstrip().split(":")
-            image_parts[-1] = image_parts[-1].split("-", 1)[0] + (
-                "" if image_arch == ImageArchitecture.AMD64.value else '-' + str(image_arch)
-            )
-            deep_set(data, ['services', service, 'image'], ":".join(image_parts))
+            if len(image_parts) > 1 and "/" not in image_parts[-1]:
+                image_parts[-1] = _IMAGE_TAG_ARCH_SUFFIX_RE.sub("", image_parts[-1])
+                deep_set(data, ['services', service, 'image'], ":".join(image_parts))
 
 
 def _get_traefik_config(malcolm_config):
@@ -559,7 +562,6 @@ def update_compose_files(
         runtime_bin = malcolm_config.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "docker"
         restart_policy = _resolve_restart_policy(malcolm_config)
         network_name = malcolm_config.get_value(KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME)
-        image_arch = malcolm_config.get_value(KEY_CONFIG_ITEM_IMAGE_ARCH)
 
         def get_or_default(config, key, default, use_default):
             return default if use_default else config.get_value(key) or default
@@ -588,8 +590,8 @@ def update_compose_files(
 
                 original = copy.deepcopy(data)
 
-                # logging, userns_mode, restart policy, and image architecture
-                _update_services_runtime_settings(data, runtime_bin, restart_policy, image_arch)
+                # logging, userns_mode, restart policy, and stale image architecture suffixes
+                _update_services_runtime_settings(data, runtime_bin, restart_policy)
 
                 # for "large' storage locations (pcap, logs, opensearch, etc.) replace
                 #   bind mount sources with user-specified locations

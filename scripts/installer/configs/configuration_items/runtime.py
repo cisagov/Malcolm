@@ -15,17 +15,14 @@ import os
 from scripts.malcolm_constants import (
     PROFILE_HEDGEHOG,
     PROFILE_MALCOLM,
-    ImageArchitecture,
     WidgetType,
 )
-from scripts.malcolm_common import SYSTEM_INFO
 from scripts.malcolm_utils import isipaddress
 
 from scripts.installer.configs.constants.enums import ContainerRuntime
 from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_DASHBOARDS_DARK_MODE,
-    KEY_CONFIG_ITEM_IMAGE_ARCH,
     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
     KEY_CONFIG_ITEM_RUNTIME_BIN,
     # these ones are ONLY visible/used in the "Malcolm ISO Installed" environment
@@ -69,18 +66,6 @@ CONFIG_ITEM_DASHBOARDS_DARK_MODE = ConfigItem(
     validator=lambda x: isinstance(x, bool),
     question="Enable dark mode for OpenSearch Dashboards?",
     widget_type=WidgetType.CHECKBOX,
-)
-
-_arch_default = SYSTEM_INFO.get("image_architecture", ImageArchitecture.AMD64)
-CONFIG_ITEM_IMAGE_ARCH = ConfigItem(
-    key=KEY_CONFIG_ITEM_IMAGE_ARCH,
-    label="Image Architecture",
-    # normalize enum default to its label value for consistent validation/prompting
-    default_value=(_arch_default.value if isinstance(_arch_default, ImageArchitecture) else _arch_default),
-    choices=[x.value for x in ImageArchitecture],
-    validator=lambda x: isinstance(x, str) and x in [v.value for v in ImageArchitecture],
-    question="Select architecture for container images (amd64 or arm64)",
-    widget_type=WidgetType.SELECT,
 )
 
 CONFIG_ITEM_REACHBACK_REQUEST_ACL = ListOfStringsConfigItem(

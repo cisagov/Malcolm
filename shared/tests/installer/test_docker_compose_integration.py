@@ -120,30 +120,42 @@ class TestDockerComposeIntegration(BaseInstallerTest):
             # Restart policy should be updated
             self.assertEqual(updated_data["services"][service]["restart"], "always")
 
-    def test_image_architecture_updates(self):
-        """Test that image tags are processed without architecture suffixes."""
-        import re
+    def test_image_arch_suffix_stripped(self):
+        """Test that stale architecture suffixes from older installers are stripped from image tags."""
+        data = LoadYaml(self.compose_file)
+        data["services"]["opensearch"]["image"] = "ghcr.io/idaholab/malcolm/opensearch:26.12.0-arm64"
+        data["services"]["arkime"]["image"] = "ghcr.io/idaholab/malcolm/arkime:26.12.0-amd64"
+        data["services"]["zeek"]["image"] = "ghcr.io/idaholab/malcolm/zeek:26.12.0"
+        DumpYaml(data, self.compose_file)
 
-        malcolm_config = MalcolmConfig()
-
-        result = update_compose_files(malcolm_config, self.test_dir, None, MockPlatform(), InstallContext())
+        result = update_compose_files(MalcolmConfig(), self.test_dir, None, MockPlatform(), InstallContext())
         self.assertTrue(result)
 
-        # Verify image tags remain unchanged (no architecture suffix)
         updated_data = LoadYaml(self.compose_file)
-
-        expected_image_patterns = {
-            "opensearch": r"ghcr\.io/idaholab/malcolm/opensearch:.*",
-            "arkime": r"ghcr\.io/idaholab/malcolm/arkime:.*",
-            "zeek": r"ghcr\.io/idaholab/malcolm/zeek:.*",
-        }
-
-        for service, pattern in expected_image_patterns.items():
-            actual_image = updated_data["services"][service]["image"]
-            self.assertIsNotNone(
-                re.match(pattern, actual_image),
-                f"Image {actual_image} doesn't match pattern {pattern}",
+        for service in ("opensearch", "arkime", "zeek"):
+            self.assertEqual(
+                updated_data["services"][service]["image"],
+                f"ghcr.io/idaholab/malcolm/{service}:26.12.0",
             )
+
+    def test_image_tags_without_arch_suffix_unchanged(self):
+        """Test that image tags are left alone unless they end in an architecture suffix."""
+        images = {
+            "opensearch": "ghcr.io/idaholab/malcolm/opensearch:26.12.0-rc1",
+            "arkime": "registry.example.com:5000/malcolm/arkime",
+            "zeek": "ghcr.io/idaholab/malcolm/zeek:latest",
+        }
+        data = LoadYaml(self.compose_file)
+        for service, image in images.items():
+            data["services"][service]["image"] = image
+        DumpYaml(data, self.compose_file)
+
+        result = update_compose_files(MalcolmConfig(), self.test_dir, None, MockPlatform(), InstallContext())
+        self.assertTrue(result)
+
+        updated_data = LoadYaml(self.compose_file)
+        for service, image in images.items():
+            self.assertEqual(updated_data["services"][service]["image"], image)
 
     def test_volume_mount_updates(self):
         """Test that volume mounts are updated with custom paths."""
