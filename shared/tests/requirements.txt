@@ -31,7 +31,7 @@ taxii2-client==2.3.0
 vt-py==0.22.0
 
 # dashboards retention (dashboards/requirements.txt)
-git+https://github.com/mmguero-dev/python-humanfriendly.git@13d05b8057010121acd2a402a337ef4ee5834062
+git+https://github.com/mmguero-dev/python-humanfriendly.git@5957c392c7f4a8c24720116b279837c039aaa041
 
 # pcap watcher (pcap-monitor/requirements.txt)
 elasticsearch==8.19.2

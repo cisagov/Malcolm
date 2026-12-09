@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -11,13 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "scripts/install-verified-docs-yq.sh"
 DOCS_BUILD = ROOT / "scripts/documentation_build.sh"
-CHECKSUMS = ROOT / "scripts/checksums/yq-v4.54.1.sha256"
-DIGESTS = {
-    "yq_darwin_amd64": "3a812fce205a4d67014fb71b7fa297092210e580df3d8f52dddc2cf3a599c22b",
-    "yq_darwin_arm64": "fee511a181bd8b3e6b7da98842b41973bfac8cd3bcd341ed29a584620b5b2844",
-    "yq_linux_amd64": "8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f",
-    "yq_linux_arm64": "189088da0c6429ec5178dfaab1a114805f6cab0b61b165ab236efedf1d57a71b",
-}
+CHECKSUMS = ROOT / "shared/pins/binaries.sha256"
+PINNED_VERSION = re.search(
+    r'^YQ_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$', INSTALLER.read_text(), re.MULTILINE
+).group(1)
 
 
 class TestVerifiedDocsYq(unittest.TestCase):
@@ -66,6 +64,7 @@ class TestVerifiedDocsYq(unittest.TestCase):
         digest=None,
         curl_error=False,
         absent_manifest=False,
+        use_defaults=False,
     ):
         self.source.write_bytes(body)
         asset = (
@@ -75,8 +74,9 @@ class TestVerifiedDocsYq(unittest.TestCase):
             + ("amd64" if arch in ("x86_64", "amd64") else "arm64")
         )
         sha = hashlib.sha256(body).hexdigest() if digest is None else digest
+        key = f"yq_{PINNED_VERSION}_{asset[3:]}"
         if not self.manifest.exists() and not absent_manifest:
-            self.manifest.write_text(f"{sha}  {asset}\n", encoding="utf-8")
+            self.manifest.write_text(f"{sha}  {key}\n", encoding="utf-8")
         env = os.environ.copy()
         env.update(
             PATH=str(self.bin) + os.pathsep + env["PATH"],
@@ -86,14 +86,24 @@ class TestVerifiedDocsYq(unittest.TestCase):
             MOCK_CURL_FAIL="1" if curl_error else "0",
             MOCK_DOWNLOAD_SOURCE=str(self.source),
         )
+        command = [
+            "sh",
+            str(INSTALLER),
+            str(self.binary),
+            str(self.manifest),
+            f"https://example.invalid/yq/v{PINNED_VERSION}",
+        ]
+        if use_defaults:
+            scripts = self.root / "scripts"
+            scripts.mkdir()
+            installer = scripts / INSTALLER.name
+            installer.write_bytes(INSTALLER.read_bytes())
+            manifest = self.root / "shared/pins/binaries.sha256"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_bytes(self.manifest.read_bytes())
+            command = ["sh", str(installer), str(self.binary)]
         result = subprocess.run(
-            [
-                "sh",
-                str(INSTALLER),
-                str(self.binary),
-                str(self.manifest),
-                "https://example.invalid/yq/v4.54.1",
-            ],
+            command,
             env=env,
             text=True,
             capture_output=True,
@@ -169,7 +179,7 @@ class TestVerifiedDocsYq(unittest.TestCase):
 
     def test_duplicate_checksums_are_rejected(self):
         line = (
-            f"{hashlib.sha256(b'fixture yq executable').hexdigest()}  yq_linux_amd64\n"
+            f"{hashlib.sha256(b'fixture yq executable').hexdigest()}  yq_{PINNED_VERSION}_linux_amd64\n"
         )
         self.manifest.write_text(line + line)
         result = self.run_installer()
@@ -179,7 +189,7 @@ class TestVerifiedDocsYq(unittest.TestCase):
         self.assert_kept_original()
 
     def test_short_digest_is_rejected(self):
-        self.manifest.write_text("abc  yq_linux_amd64\n")
+        self.manifest.write_text(f"abc  yq_{PINNED_VERSION}_linux_amd64\n")
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Duplicate or malformed", result.stderr)
@@ -187,23 +197,46 @@ class TestVerifiedDocsYq(unittest.TestCase):
         self.assert_kept_original()
 
     def test_bad_characters_in_digest_are_rejected(self):
-        self.manifest.write_text("z" * 64 + "  yq_linux_amd64\n")
+        self.manifest.write_text("z" * 64 + f"  yq_{PINNED_VERSION}_linux_amd64\n")
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Invalid or absent", result.stderr)
         self.assertFalse(self.log.exists())
         self.assert_kept_original()
 
-    def test_release_manifest_pins_all_four_platforms(self):
-        self.assertEqual(
-            {
-                name: digest
-                for digest, name in (
-                    line.split() for line in CHECKSUMS.read_text().splitlines()
-                )
-            },
-            DIGESTS,
+    def test_default_download_uses_shared_version_and_manifest(self):
+        result = self.run_installer(use_defaults=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"https://github.com/mikefarah/yq/releases/download/v{PINNED_VERSION}/yq_linux_amd64",
+            self.log.read_text(),
         )
+        self.assertEqual(self.binary.read_bytes(), b"fixture yq executable")
+
+    def test_release_manifest_pins_all_four_platforms(self):
+        entries = [
+            line.split()
+            for line in CHECKSUMS.read_text().splitlines()
+            if line and not line.startswith("#")
+        ]
+        for platform in ("linux", "darwin"):
+            for arch in ("amd64", "arm64"):
+                key = f"yq_{PINNED_VERSION}_{platform}_{arch}"
+                with self.subTest(key=key):
+                    matches = [digest for digest, name in entries if name == key]
+                    self.assertEqual(len(matches), 1)
+                    self.assertRegex(matches[0], r"^[0-9a-fA-F]{64}$")
+
+        versions = {
+            version
+            for path in (ROOT / "Dockerfiles").glob("*.Dockerfile")
+            for version in re.findall(
+                r'^ENV YQ_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$',
+                path.read_text(),
+                re.MULTILINE,
+            )
+        }
+        self.assertEqual(versions, {PINNED_VERSION})
 
     def test_docs_builder_only_fetches_when_config_overrides_requested(self):
         source = DOCS_BUILD.read_text()

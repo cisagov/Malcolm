@@ -12,8 +12,10 @@ fi
 
 destination="$1"
 script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-manifest="${2:-$script_dir/checksums/yq-v4.54.1.sha256}"
-release_url="${3:-https://github.com/mikefarah/yq/releases/download/v4.54.1}"
+# Kept in sync with Dockerfile assignments by scripts/update_pins.py.
+YQ_VERSION="4.54.3"
+manifest="${2:-$script_dir/../shared/pins/binaries.sha256}"
+release_url="${3:-https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}}"
 
 case "$(uname -s)" in
   Linux) platform=linux ;;
@@ -27,6 +29,7 @@ case "$(uname -m)" in
 esac
 
 asset="yq_${platform}_${arch}"
+artifact="yq_${YQ_VERSION}_${platform}_${arch}"
 if [ ! -f "$manifest" ]; then
   echo "Missing yq checksum manifest: $manifest" >&2
   exit 1
@@ -35,7 +38,7 @@ fi
 matches=0
 expected=""
 while read -r digest name _extra; do
-  if [ "$name" = "$asset" ]; then
+  if [ "$name" = "$artifact" ]; then
     expected="$digest"
     matches=$((matches + 1))
   fi

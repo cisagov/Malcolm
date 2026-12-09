@@ -125,7 +125,7 @@ if [[ -n "$REPOSITORY_NAME" || -n "$DEFAULT_BRANCH" || -n "$SITEMAP_URL" || -n "
     YQ=yq
   else
     YQ="$WORKDIR"/yq
-    # Pin to v4.54.1 and validate the release SHA256 before executing.
+    # Use the shared version and checksum pins before executing.
     "$SCRIPT_PATH/install-verified-docs-yq.sh" "$YQ"
   fi
 
