@@ -156,8 +156,11 @@ binaries:
   yq:
     version_var: YQ_VERSION
     repo: mikefarah/yq
-    key: yq_{version}_linux_{arch}
-    asset: yq_linux_{arch}
+    artifacts:
+      - key: yq_{version}_linux_{arch}
+        asset: yq_linux_{arch}
+      - key: yq_{version}_darwin_{arch}
+        asset: yq_darwin_{arch}
 
 ###################################################################################################
 # Source consumed by commit or release tag.
