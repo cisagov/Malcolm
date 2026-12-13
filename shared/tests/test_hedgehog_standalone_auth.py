@@ -96,6 +96,35 @@ def test_menu_selection_runs_standalone_and_warns(configured_sensor, monkeypatch
     assert 'FILEBEAT_MAIN_LOGS' in control.DisplayMessage.call_args.args[0]
 
 
+def test_terminal_auth_menu_can_exit(configured_sensor, monkeypatch):
+    _, cert_dir = configured_sensor
+    choose_one = Mock(return_value='x')
+    monkeypatch.setattr(control, 'ChooseOne', choose_one)
+    monkeypatch.setattr(control, 'YesOrNo', Mock(side_effect=AssertionError('no prompt expected')))
+    control.authSetup()
+    menu_choices = choose_one.call_args.kwargs['choices']
+    assert ('x', 'Exit configuration', False) in menu_choices
+    assert not (cert_dir / 'ca.crt').exists()
+
+
+def test_graphical_auth_menu_does_not_add_exit_choice(configured_sensor, monkeypatch):
+    choose_one = Mock(return_value='all')
+    monkeypatch.setattr(control, 'MainDialog', object())
+    monkeypatch.setattr(control, 'ChooseOne', choose_one)
+    monkeypatch.setattr(control, 'YesOrNo', lambda prompt, **kwargs: False)
+    monkeypatch.setattr(control, 'ClearScreen', Mock())
+    control.authSetup()
+    assert not any(choice[0] == 'x' for choice in choose_one.call_args.kwargs['choices'])
+
+
+def test_choose_one_accepts_choice_key(configured_sensor, monkeypatch):
+    monkeypatch.setattr('builtins.input', lambda prompt: 'x')
+    assert control.ChooseOne(
+        'Configure Authentication',
+        choices=[('all', 'Configure all', True), ('x', 'Exit', False)],
+    ) == 'x'
+
+
 @pytest.mark.parametrize('flag', [False, True])
 def test_noninteractive_follows_flag(configured_sensor, monkeypatch, flag):
     config_dir, cert_dir = configured_sensor

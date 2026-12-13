@@ -994,6 +994,9 @@ def ChooseOne(
                 if inputIndex > -1 and inputIndex < len(validChoices):
                     reply = validChoices[inputIndex][0]
                     break
+            elif any(inputRaw.lower() == choice[0].lower() for choice in validChoices):
+                reply = next(choice[0] for choice in validChoices if inputRaw.lower() == choice[0].lower())
+                break
 
     else:
         raise RuntimeError("No user interfaces available")

@@ -1701,14 +1701,18 @@ def authSetup():
         if x[0]
     ]
 
-    authConfigChoice = (
-        ChooseOne(
+    authConfigMenuChoices = [x[:-2] for x in authConfigChoices]
+    if not args.cmdAuthSetupNonInteractive:
+        if MainDialog is None:
+            authConfigMenuChoices.append(('x', 'Exit configuration', False))
+        authConfigChoice = ChooseOne(
             'Configure Authentication',
-            choices=[x[:-2] for x in authConfigChoices],
+            choices=authConfigMenuChoices,
         )
-        if not args.cmdAuthSetupNonInteractive
-        else 'all'
-    )
+        if authConfigChoice == 'x':
+            return
+    else:
+        authConfigChoice = 'all'
     noninteractiveBehavior = (
         UserInputDefaultsBehavior.DefaultsPrompt
         | UserInputDefaultsBehavior.DefaultsAccept
