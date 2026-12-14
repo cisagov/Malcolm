@@ -591,7 +591,9 @@ class MainWindow:
             from scripts.installer.core.validation import validate_required
 
             self._clear_error_highlighting()
-            issues = validate_required(self.malcolm_config)
+            # what's typed but can't be set (e.g., password entries that don't match) comes first:
+            #   saving would otherwise go on with the old value
+            issues = self._pending_entry_issues() + validate_required(self.malcolm_config)
             if issues:
                 self._highlight_invalid_fields(issues)
                 self._show_validation_issues_dialog(issues)
@@ -599,6 +601,20 @@ class MainWindow:
 
         self.result = True
         self._shutdown()
+
+    def _pending_entry_issues(self) -> list:
+        """ValidationIssues for settings whose entries hold something that can't be set yet."""
+        from scripts.installer.core.validation import ValidationIssue
+
+        issues = []
+        built = {id(tab): tab for tab in list(self.tabs.values()) + list(self._partial_tabs.values())}
+        for tab in built.values():
+            for key, container in list(tab.widgets.items()):
+                problem_of = getattr(getattr(container, "_input_widget", None), "_installer_pending_problem", None)
+                if callable(problem_of) and (message := problem_of()):
+                    item = self.malcolm_config.get_item(key)
+                    issues.append(ValidationIssue(key=key, label=item.label if item else key, message=message))
+        return issues
 
     def _show_validation_issues_dialog(self, issues):
         """Show all validation issues in scrollable dialog with jump-to-field buttons.

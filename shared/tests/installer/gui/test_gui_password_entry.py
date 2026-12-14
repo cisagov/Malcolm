@@ -132,3 +132,36 @@ def test_connection_test_button(root):
     # what was typed is committed before the test runs
     assert calls == ["s3cret"]
     assert "Connected" in entry._installer_action_result.cget("text")
+
+
+def test_mismatched_entries_are_a_problem_for_save(root):
+    cfg = MalcolmConfig()
+    cfg.set_value(ARKIME_SECRET, "old-secret")
+    entry, confirm = _widget(root, cfg, ARKIME_SECRET)
+    assert entry._installer_pending_problem() is None
+
+    _type(entry, "new-secret")
+    _type(confirm, "new-secrex")
+    problem = entry._installer_pending_problem()
+    assert problem and "match" in problem
+    assert cfg.get_value(ARKIME_SECRET) == "old-secret"
+
+    _type(confirm, "new-secret")
+    assert entry._installer_pending_problem() is None
+    assert cfg.get_value(ARKIME_SECRET) == "new-secret"
+
+
+def test_save_stops_on_mismatched_entries(root):
+    from scripts.installer.core.install_context import InstallContext
+    from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
+    from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
+    from scripts.installer.ui.gui.main_window import MainWindow
+
+    cfg = MalcolmConfig()
+    window = MainWindow(cfg, InstallContext(), MAIN_MENU_ITEM_KEYS, root=root, build_only=True)
+    tab = window._ensure_tab_built(KEY_MENU_ITEM_AUTHENTICATION)
+    entry = tab.widgets["authArkimeWisePin"]._input_widget
+    _type(entry, "1234")
+    _type(entry._installer_confirm_entry, "4321")
+    issues = window._pending_entry_issues()
+    assert [i.key for i in issues] == ["authArkimeWisePin"]

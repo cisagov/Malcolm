@@ -517,6 +517,19 @@ def _create_password_entry(
     entry._installer_confirm_entry = confirm_entry  # for tests
     entry._installer_status_label = status_label
 
+    def pending_problem():
+        """For Save: what's typed but can't be saved yet (None if nothing), after committing it."""
+        for widget in (entry, confirm_entry):
+            if widget is not None and hasattr(widget, "_installer_commit"):
+                widget._installer_commit()
+        if confirm and (confirm_var.get() != var.get()):
+            if widget_alive(entry):
+                show_validation_error(entry, error_label, "The two entries don't match")
+            return "the two entries don't match, so the new value isn't set"
+        return None
+
+    entry._installer_pending_problem = pending_problem
+
     def update_status():
         if widget_alive(status_label):
             status_label.configure(
