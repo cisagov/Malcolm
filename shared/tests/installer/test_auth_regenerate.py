@@ -297,7 +297,36 @@ def test_requests_display_as_yes_or_no():
         assert ValueFormatter.format_config_value(cfg.get_item(key).label, True) == 'Yes'
     items = build_configuration_summary_items(cfg, '/tmp')
     summary = {label: format_summary_value(label, value) for label, value in items}
-    assert summary['Regenerate Certificates or Passwords'] == 'Yes'
-    assert summary['New PostgreSQL Superuser Password'] == 'Yes'
+    assert summary['Regenerate Certificates or Passwords'] == 'New PostgreSQL Superuser Password'
     # text under a label like that is still masked when nothing else says whether it's secret
     assert ValueFormatter.format_config_value('Some Password', 'abc') == '********'
+
+
+def _regenerate_summary(cfg):
+    from scripts.installer.utils.summary_utils import build_configuration_summary_items
+
+    lines = [(label, value) for label, value in build_configuration_summary_items(cfg, '/tmp')]
+    regenerate = [value for label, value in lines if label == 'Regenerate Certificates or Passwords']
+    others = [label for label, _ in lines if label.startswith('New ')]
+    return regenerate, others
+
+
+def test_summary_says_what_will_be_regenerated():
+    # one line naming what will be replaced; the requests' own lines are left out
+    regenerate, others = _regenerate_summary(_request(MalcolmConfig(), WEBCERTS, POSTGRES))
+    assert regenerate == ['New HTTPS Certificate, New PostgreSQL Superuser Password']
+    assert others == []
+
+
+def test_summary_with_nothing_selected():
+    regenerate, _ = _regenerate_summary(_request(MalcolmConfig()))
+    assert regenerate == ['nothing selected']
+
+
+def test_summary_leaves_out_requests_that_dont_apply():
+    cfg = _request(MalcolmConfig(), KEYCLOAKDB)  # basic authentication: no embedded Keycloak
+    assert _regenerate_summary(cfg)[0] == ['nothing selected']
+
+
+def test_summary_without_the_parent_on():
+    assert _regenerate_summary(MalcolmConfig()) == ([], [])

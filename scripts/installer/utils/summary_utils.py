@@ -146,6 +146,15 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
 
     summary_items.append(("Node Name", malcolm_config.get_value(KEY_CONFIG_ITEM_PCAP_NODE_NAME)))
 
+    # regenerate requests are summarized in one line below
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        REGENERATE_ITEM_KEYS_BY_TARGET,
+    )
+
+    regenerate_keys = [KEY_CONFIG_ITEM_AUTH_REGENERATE, *REGENERATE_ITEM_KEYS_BY_TARGET.values()]
+    used_keys.extend(regenerate_keys)
+
     for changed_config_key in malcolm_config.get_all_config_items(modified_only=True):
         if changed_config_key not in used_keys:
             try:
@@ -158,15 +167,33 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
             except Exception:
                 pass
 
+    if malcolm_config.get_value(KEY_CONFIG_ITEM_AUTH_REGENERATE):
+        # what will actually be replaced: the requests that are on and apply to this configuration
+        requested = [
+            item.label
+            for key in REGENERATE_ITEM_KEYS_BY_TARGET.values()
+            if (item := malcolm_config.get_item(key))
+            and malcolm_config.get_value(key)
+            and malcolm_config.is_item_visible(key)
+        ]
+        regenerate_item = malcolm_config.get_item(KEY_CONFIG_ITEM_AUTH_REGENERATE)
+        summary_items.append(
+            (
+                regenerate_item.label if regenerate_item else "Regenerate Certificates or Passwords",
+                ", ".join(requested) if requested else "nothing selected",
+            )
+        )
+
     return summary_items
 
 
 def format_summary_value(label: str, value: Any, secret: bool = False) -> str:
-    """Format a configuration value for summary display, masking secrets: secret=True (e.g., a
-    ConfigItem's is_password), or a text value whose label mentions a password or API key (never a
-    yes/no or number: "Regenerate Certificates or Passwords: Yes" isn't a secret). The summary's
-    settings are already masked by is_password (MalcolmConfig.loggable_value)."""
-    lowered = label.lower()
-    if value and (secret or (isinstance(value, str) and (("password" in lowered) or ("api key" in lowered)))):
+    """Format a configuration value for summary display (secret=True masks it).
+
+    The summary's settings are masked before they get here, by is_password
+    (MalcolmConfig.loggable_value in build_configuration_summary_items), so the label isn't used to
+    guess: "Regenerate Certificates or Passwords: New PostgreSQL Superuser Password" isn't a secret.
+    """
+    if value and secret:
         return "********"
     return format_scalar(value, empty_label="Not set")
