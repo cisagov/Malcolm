@@ -118,6 +118,11 @@ class MenuBuilder:
         return format_scalar(value, empty_label="empty")
 
 
+def _label_suggests_secret(label: str) -> bool:
+    lowered = (label or "").lower()
+    return ("password" in lowered) or ("api key" in lowered)
+
+
 class ValueFormatter:
     """Utility class for formatting values in menu displays."""
 
@@ -134,12 +139,16 @@ class ValueFormatter:
             is_write_only = getattr(store, "is_write_only", None)
             if callable(is_write_only) and is_write_only(key):
                 return "(set)" if store.is_secret_stored(key) else "(not set)"
-        return ValueFormatter.format_config_value(item.label, value, secret=getattr(item, "is_password", False))
+            return format_scalar(value, empty_label="empty")
+        # the setting says whether it's a secret, so its label doesn't decide (e.g., "Regenerate
+        #   Certificates or Passwords" is a checkbox)
+        return format_scalar(value, empty_label="empty")
 
     @staticmethod
     def format_config_value(label: str, value: Any, secret: bool = False) -> str:
-        """Format a configuration value for display, masking secrets (secret=True, e.g., a
-        ConfigItem's is_password) and anything labeled as a password or API key."""
-        if value and (secret or ("password" in label.lower()) or ("api key" in label.lower())):
+        """Format a configuration value for display, masking secrets: secret=True (e.g., a
+        ConfigItem's is_password), or, as a fallback for callers without that, a text value whose
+        label mentions a password or API key (never a yes/no or number)."""
+        if value and (secret or (isinstance(value, str) and _label_suggests_secret(label))):
             return "********"
         return format_scalar(value, empty_label="empty")

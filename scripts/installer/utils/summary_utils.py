@@ -162,8 +162,11 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
 
 
 def format_summary_value(label: str, value: Any, secret: bool = False) -> str:
-    """Format a configuration value for summary display, masking secrets (secret=True, e.g., a
-    ConfigItem's is_password) and anything labeled as a password or API key."""
-    if value and (secret or ("password" in label.lower()) or ("api key" in label.lower())):
+    """Format a configuration value for summary display, masking secrets: secret=True (e.g., a
+    ConfigItem's is_password), or a text value whose label mentions a password or API key (never a
+    yes/no or number: "Regenerate Certificates or Passwords: Yes" isn't a secret). The summary's
+    settings are already masked by is_password (MalcolmConfig.loggable_value)."""
+    lowered = label.lower()
+    if value and (secret or (isinstance(value, str) and (("password" in lowered) or ("api key" in lowered)))):
         return "********"
     return format_scalar(value, empty_label="Not set")

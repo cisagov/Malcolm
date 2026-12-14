@@ -284,3 +284,20 @@ def test_prompt_doesnt_ask_again_when_nothing_is_at_risk(malcolm_dir):
         cfg.set_value(REGENERATE, True)
         result, asked = _prompt_bool(cfg, POSTGRES, [True])
     assert result is True and len(asked) == 1
+
+
+def test_requests_display_as_yes_or_no():
+    # "Regenerate Certificates or Passwords" and "New ... Password" are checkboxes, not secrets
+    from scripts.installer.ui.shared.menu_builder import ValueFormatter
+    from scripts.installer.utils.summary_utils import build_configuration_summary_items, format_summary_value
+
+    cfg = _request(MalcolmConfig(), POSTGRES)
+    for key in (REGENERATE, POSTGRES):
+        assert ValueFormatter.format_item_value(cfg, key, cfg.get_item(key)) == 'Yes'
+        assert ValueFormatter.format_config_value(cfg.get_item(key).label, True) == 'Yes'
+    items = build_configuration_summary_items(cfg, '/tmp')
+    summary = {label: format_summary_value(label, value) for label, value in items}
+    assert summary['Regenerate Certificates or Passwords'] == 'Yes'
+    assert summary['New PostgreSQL Superuser Password'] == 'Yes'
+    # text under a label like that is still masked when nothing else says whether it's secret
+    assert ValueFormatter.format_config_value('Some Password', 'abc') == '********'
