@@ -52,6 +52,9 @@ if "scripts" not in sys.modules:
 from scripts.malcolm_constants import (
     DATABASE_MODE_ENUMS,
     DATABASE_MODE_LABELS,
+    SECRET_ENV_FILE_MODE,
+    SECRET_ENV_FILE_NAMES,
+    SECRET_ENV_FILE_SUFFIX,
 )
 
 
@@ -1310,6 +1313,26 @@ def unwrap_method(method):
         method = method.func
 
     return method
+
+
+###################################################################################################
+# .env files holding passwords, keys or tokens (auth.env, postgres.env, *-secret.env, ...)
+def is_secret_env_file(path) -> bool:
+    name = os.path.basename(str(path))
+    return name.endswith(SECRET_ENV_FILE_SUFFIX) or (name in SECRET_ENV_FILE_NAMES)
+
+
+###################################################################################################
+# make a secret .env file readable and writable only by its owner (0600), if group or others
+#   have any access to it. Other files, missing files and Windows are left alone. Returns True if
+#   the mode was changed. Raises OSError if it can't be (e.g., the file belongs to someone else).
+def secure_secret_env_file(path) -> bool:
+    if (os.name == 'nt') or (not is_secret_env_file(path)) or (not os.path.isfile(path)):
+        return False
+    if (stat.S_IMODE(os.stat(path).st_mode) & 0o077) == 0:
+        return False
+    os.chmod(path, SECRET_ENV_FILE_MODE)
+    return True
 
 
 ###################################################################################################

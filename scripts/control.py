@@ -107,6 +107,7 @@ from malcolm_utils import (
     rmtree_except,
     run_process,
     same_file_or_dir,
+    secure_secret_env_file,
     set_logging,
     str2bool,
     touch,
@@ -400,6 +401,14 @@ def checkEnvFilesAndValues():
                         )
                         for missingVar in missingVars:
                             print(f"{missingVar}={exampleValues[missingVar]}", file=envFileHandle)
+
+        # .env files holding secrets are readable and writable only by their owner
+        for envFile in sorted(glob.glob(os.path.join(args.configDir, '*.env'))):
+            try:
+                if secure_secret_env_file(envFile):
+                    logging.info(f"Restricted {os.path.basename(envFile)} to owner read/write")
+            except OSError as e:
+                logging.warning(f"Unable to restrict {os.path.basename(envFile)} to owner read/write: {e}")
 
         # files or directories that need to be relocated, only if:
         #   - Malcolm is not running
