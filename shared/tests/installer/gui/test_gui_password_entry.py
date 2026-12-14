@@ -165,3 +165,31 @@ def test_save_stops_on_mismatched_entries(root):
     _type(entry._installer_confirm_entry, "4321")
     issues = window._pending_entry_issues()
     assert [i.key for i in issues] == ["authArkimeWisePin"]
+
+
+def test_fixing_the_entries_clears_the_highlight(root):
+    from scripts.installer.core.install_context import InstallContext
+    from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
+    from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
+    from scripts.installer.ui.gui.components.styles import ERROR_BORDER_COLOR
+    from scripts.installer.ui.gui.main_window import MainWindow
+
+    cfg = MalcolmConfig()
+    window = MainWindow(cfg, InstallContext(), MAIN_MENU_ITEM_KEYS, root=root, build_only=True)
+    tab = window._ensure_tab_built(KEY_MENU_ITEM_AUTHENTICATION)
+    entry = tab.widgets["authArkimeWisePin"]._input_widget
+    confirm = entry._installer_confirm_entry
+    _type(entry, "1234")
+    _type(confirm, "4321")
+    window._highlight_invalid_fields(window._pending_entry_issues())
+    root.update_idletasks()
+    assert confirm.cget("border_color") == ERROR_BORDER_COLOR
+    assert entry._installer_error_label.winfo_manager()  # shown
+
+    _type(confirm, "1234")
+    confirm._installer_commit()
+    root.update_idletasks()
+    assert cfg.get_value("authArkimeWisePin") == "1234"
+    assert confirm.cget("border_color") != ERROR_BORDER_COLOR
+    assert entry.cget("border_color") != ERROR_BORDER_COLOR
+    assert not entry._installer_error_label.winfo_manager()  # hidden

@@ -807,6 +807,9 @@ class MainWindow:
             widget = tab.widgets.get(issue.key)
             if widget:
                 self._apply_error_style_recursive(widget)
+                # cleared as soon as the setting is set successfully (see _handle_set_value)
+                if (input_widget := getattr(widget, "_input_widget", None)) is not None:
+                    input_widget._installer_on_fixed = lambda w=widget: self._clear_error_style_recursive(w)
 
     def _apply_error_style_recursive(self, widget):
         """Apply red border styling to widget and its children that support it.

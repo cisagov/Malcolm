@@ -75,6 +75,11 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
         return False
     if widget_alive(widget):
         clear_validation_error(widget, error_label)
+        # the setting was highlighted by Save's check (red borders on the whole setting); it's fixed
+        #   now, so that goes too, without waiting for the next Save
+        if callable(on_fixed := getattr(widget, "_installer_on_fixed", None)):
+            widget._installer_on_fixed = None
+            on_fixed()
     return True
 
 
