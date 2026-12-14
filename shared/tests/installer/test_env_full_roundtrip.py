@@ -171,6 +171,9 @@ class TestEnvFullRoundtrip(unittest.TestCase):
                 can_reverse = any(not getattr(env, "reverse_noop", False) for env in envs)
                 if not has_authoritative and not can_reverse:
                     continue
+                # written by something other than generate_env_files (e.g., MALCOLM_USERNAME)
+                if all(getattr(env, "forward_noop", False) for env in envs):
+                    continue
                 self.assertEqual(
                     cfg1.get_value(key),
                     cfg2.get_value(key),
@@ -188,7 +191,10 @@ class TestEnvFullRoundtrip(unittest.TestCase):
         changed_keys = []
         for key, envs in mapper.get_item_to_env_mapping().items():
             # Only consider items that can be expressed via at least one authoritative env var
-            if not any(env.is_authoritative_for(key) and not env.reverse_noop for env in envs):
+            if not any(
+                env.is_authoritative_for(key) and not env.reverse_noop and not getattr(env, "forward_noop", False)
+                for env in envs
+            ):
                 continue
             item = cfg1.get_item(key)
             if not isinstance(item, ConfigItem):

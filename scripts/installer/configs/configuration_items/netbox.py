@@ -20,6 +20,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_MODE,
     KEY_CONFIG_ITEM_NETBOX_SITE_NAME,
     KEY_CONFIG_ITEM_NETBOX_SSL_VERIFY,
+    KEY_CONFIG_ITEM_NETBOX_TOKEN,
     KEY_CONFIG_ITEM_NETBOX_URL,
     KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES,
 )
@@ -28,6 +29,7 @@ from scripts.installer.configs.constants.profile_scope_keys import (
     META_CHOICE_ALLOWED_PROFILES,
 )
 from scripts.malcolm_common import ValidNetBoxSubnetFilter
+from scripts.malcolm_auth import valid_netbox_token
 from scripts.malcolm_constants import WidgetType, PROFILE_MALCOLM, MALCOLM_ENRICHABLE_LOG_TYPES
 
 CONFIG_ITEM_NETBOX_MODE = ConfigItem(
@@ -52,6 +54,18 @@ CONFIG_ITEM_NETBOX_URL = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question='Remote NetBox URL',
     widget_type=WidgetType.TEXT,
+)
+
+CONFIG_ITEM_NETBOX_TOKEN = ConfigItem(
+    key=KEY_CONFIG_ITEM_NETBOX_TOKEN,
+    label="NetBox Token",
+    default_value="",
+    validator=lambda x: isinstance(x, str) and ((not x) or valid_netbox_token(x)),
+    question="API token for the remote NetBox instance (40 hexadecimal characters)",
+    widget_type=WidgetType.PASSWORD,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
 )
 
 CONFIG_ITEM_NETBOX_SSL_VERIFY = ConfigItem(

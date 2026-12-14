@@ -150,7 +150,10 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
         if changed_config_key not in used_keys:
             try:
                 if item := malcolm_config.get_item(str(changed_config_key)):
-                    summary_items.append((item.label, item.get_value()))
+                    # secrets are masked here, so no summary display can show them
+                    summary_items.append(
+                        (item.label, malcolm_config.loggable_value(str(changed_config_key), item.get_value()))
+                    )
                 used_keys.append(changed_config_key)
             except Exception:
                 pass
@@ -158,8 +161,9 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
     return summary_items
 
 
-def format_summary_value(label: str, value: Any) -> str:
-    """Format a configuration value for summary display, masking password/API-key fields."""
-    if value and (("password" in label.lower()) or ("api key" in label.lower())):
+def format_summary_value(label: str, value: Any, secret: bool = False) -> str:
+    """Format a configuration value for summary display, masking secrets (secret=True, e.g., a
+    ConfigItem's is_password) and anything labeled as a password or API key."""
+    if value and (secret or ("password" in label.lower()) or ("api key" in label.lower())):
         return "********"
     return format_scalar(value, empty_label="Not set")

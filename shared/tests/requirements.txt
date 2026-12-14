@@ -51,6 +51,7 @@ PyYAML==6.0.3
 
 # installer (scripts/install.py and scripts/installer/; shared/tests/installer)
 colorama==0.4.6
+cryptography==50.0.2
 distro==1.9.0
 python-dotenv==1.2.4
 ruamel.yaml==0.19.1

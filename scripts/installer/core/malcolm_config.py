@@ -86,7 +86,7 @@ from scripts.installer.configs.constants.constants import (
 )
 from scripts.installer.configs.constants.enums import ContainerRuntime, OpenPortsChoices
 from scripts.installer.utils.logger_utils import InstallerLogger
-from scripts.installer.core.config_item import ConfigItem
+from scripts.installer.core.config_item import ConfigItem, META_WRITE_ONLY, is_not_exported
 from scripts.installer.core.config_env_mapper import EnvMapper, EnvVariable
 from scripts.installer.utils.exceptions import (
     ConfigItemNotFoundError,
@@ -165,6 +165,12 @@ class MalcolmConfig(ObservableStoreMixin):
 
     def __init__(self):
         self.config_dir_loaded = None  # only set when items are loaded from .env files in a config_dir
+        # install.py --auth: only authentication is being configured (see enable_auth_only)
+        self.auth_only = False
+        # a line about the configuration around what's being configured, for the UIs' headers
+        self.context_note: Optional[str] = None
+        # write-only items (META_WRITE_ONLY) whose loaded .env files have something stored
+        self._stored_secrets: Dict[str, bool] = {}
         self.config_dir_written = None  # only set when items are written to .env files in a config_dir
         self._items: Dict[str, ConfigItem] = copy.deepcopy(ALL_CONFIG_ITEMS_DICT)
         self._menu_items: Dict[str, MenuItem] = copy.deepcopy(ALL_MENU_ITEMS_DICT)
@@ -776,7 +782,12 @@ class MalcolmConfig(ObservableStoreMixin):
             else:
                 raise
 
-    def generate_env_files(self, config_dir: str, templates_dir: Optional[str] = None):
+    def generate_env_files(
+        self,
+        config_dir: str,
+        templates_dir: Optional[str] = None,
+        env_var_filter: Optional[Callable[[str, str], bool]] = None,
+    ):
         """Generate environment files from current configuration.
 
         Args:
@@ -823,6 +834,10 @@ class MalcolmConfig(ObservableStoreMixin):
         # iterate over all known environment variables
         for map_key, env_var_obj in self._env_mapper.env_var_by_map_key.items():
             value_to_write = None
+
+            # only the variables the caller wants written (e.g., authentication's, for --auth)
+            if env_var_filter and not env_var_filter(env_var_obj.file_name, env_var_obj.variable_name):
+                continue
 
             # gather the config items that map to this environment variable
             config_items = [self._items.get(item_key) for item_key in env_var_obj.config_items]
@@ -909,8 +924,91 @@ class MalcolmConfig(ObservableStoreMixin):
             env_values = self._collect_env_values(config_dir)
             candidates = self._build_candidates_from_env(env_values, source)
             self._apply_env_candidates(candidates, source)
+            self._note_stored_secrets(env_values)
         if source == LoadSource.ENV_FILES:
             self.config_dir_loaded = config_dir
+
+    def _note_stored_secrets(self, env_values: Dict[str, str]) -> None:
+        """Remember which write-only items have something stored in the loaded .env files."""
+        for key, item in self._items.items():
+            if env_var := item.metadata.get(META_WRITE_ONLY):
+                stored = str(env_values.get(env_var) or '')
+                # the .env.example templates hold placeholders like XXXX...== instead of a value
+                if stored and not all(c in 'xX=' for c in stored):
+                    self._stored_secrets[key] = True
+                else:
+                    self._stored_secrets.setdefault(key, False)
+
+    def enable_auth_only(self, context_note: Optional[str] = None) -> None:
+        """Set up for configuring authentication alone (install.py --auth).
+
+        The credentials Malcolm uses to reach other services (a remote NetBox's token, remote
+        OpenSearch accounts) normally sit next to those services' URLs; for this run they move to the
+        end of the Authentication tab, the only tab shown.
+        """
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_NETBOX_TOKEN,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+        )
+        from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
+
+        self.auth_only = True
+        self.context_note = context_note
+        for priority, key in enumerate(
+            (
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+                KEY_CONFIG_ITEM_NETBOX_TOKEN,
+            ),
+            start=80,
+        ):
+            if item := self.get_item(key):
+                item.ui_parent = KEY_MENU_ITEM_AUTHENTICATION
+                item.sort_priority = priority
+
+    def is_write_only(self, key: str) -> bool:
+        """Whether key is a write-only item (its stored value can't be read back)."""
+        item = self.get_item(key)
+        return bool(item and item.metadata.get(META_WRITE_ONLY))
+
+    def is_secret_stored(self, key: str) -> bool:
+        """For a write-only item: whether the loaded configuration already has a value stored."""
+        return bool(self._stored_secrets.get(key))
+
+    def load_from_auth_files(self, malcolm_path: str) -> None:
+        """Load the remote OpenSearch/Elasticsearch accounts from the .opensearch.*.curlrc files in
+        malcolm_path (they're kept there, not in .env files). Same precedence as .env files."""
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+        )
+        from scripts.malcolm_auth import read_curlrc
+
+        with self.bulk_load():
+            for instance, username_key, password_key in (
+                ('primary', KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD),
+                (
+                    'secondary',
+                    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+                    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+                ),
+            ):
+                # only where an account is used: with a local primary OpenSearch the file holds the
+                #   internal account Malcolm generated, which isn't a setting
+                if not self.is_item_visible(username_key):
+                    continue
+                file_name = f'.opensearch.{instance}.curlrc'
+                username, password, _ = read_curlrc(os.path.join(malcolm_path, file_name))
+                if username:
+                    self.load_value(username_key, username, LoadSource.ENV_FILES, file_name)
+                    self.load_value(password_key, password, LoadSource.ENV_FILES, file_name)
 
     def _collect_env_values(self, config_dir: str) -> Dict[str, str]:
         env_values: Dict[str, str] = {}
@@ -1473,6 +1571,11 @@ class MalcolmConfig(ObservableStoreMixin):
         output: Dict[str, Any] = {}
         for key, item in self._items.items():
             value = item.get_value()
+
+            # a write-only item's value is a new secret to store, and a one-shot item is a request
+            #   for one run; neither is part of the configuration
+            if is_not_exported(item):
+                continue
 
             # Skip None values and empty strings (for non-accept_blank items) to avoid validation issues on import
             if value is None or (isinstance(value, str) and value == "" and not item.accept_blank):

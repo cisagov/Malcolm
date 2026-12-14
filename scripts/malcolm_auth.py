@@ -275,7 +275,63 @@ def set_admin_credentials(
         remove_users=[previous_username] if previous_username and (previous_username != username) else None,
     )
 
+    _touch_htadmin_metadata(paths)
+
+
+def _touch_htadmin_metadata(paths: AuthPaths) -> None:
+    os.makedirs(os.path.dirname(paths.htadmin_metadata), exist_ok=True)
     touch(paths.htadmin_metadata)
+
+
+def admin_password_hash(paths: AuthPaths) -> Optional[str]:
+    """The administrator's crypt(3) hash from auth.env, or None if none is stored."""
+    encoded = _env_values(paths.auth_env).get('MALCOLM_PASSWORD')
+    # auth.env.example's placeholder (XXXX...==) isn't a password
+    if (not encoded) or all(c in 'xX=' for c in encoded):
+        return None
+    try:
+        return base64.b64decode(encoded).decode('utf-8') or None
+    except Exception:
+        return None
+
+
+def htpasswd_hash(htpasswd_file: str, username: str) -> Optional[str]:
+    """username's hash in an htpasswd file, or None."""
+    if not (username and os.path.isfile(htpasswd_file)):
+        return None
+    with open(htpasswd_file, 'r') as f:
+        for line in f:
+            name, sep, hashed = line.rstrip('\n').partition(':')
+            if sep and (name == username) and hashed:
+                return hashed
+    return None
+
+
+def rename_admin(paths: AuthPaths, new_username: str) -> None:
+    """Change the administrator's username, keeping the password.
+
+    auth.env keeps its hash. The htpasswd line keeps the hash it has (which differs from auth.env's
+    after a password change in htadmin), or gets auth.env's if there's no line. Raises ValueError if
+    no password is stored to keep.
+    """
+    if not valid_admin_username(new_username):
+        raise ValueError(f'"{new_username}" is not a valid administrator username')
+    previous_username = admin_username(paths)
+    if previous_username == new_username:
+        return
+    stored_hash = admin_password_hash(paths)
+    if not stored_hash:
+        raise ValueError('no administrator password is stored, so one is needed to change the username')
+    line_hash = htpasswd_hash(paths.htpasswd, previous_username) or stored_hash
+    if not UpdateEnvFiles([EnvValue(True, paths.auth_env, 'MALCOLM_USERNAME', new_username)], FILE_MODE_SECRET):
+        raise RuntimeError(f'Unable to write administrator account to {paths.auth_env}')
+    replace_htpasswd_user(
+        paths.htpasswd,
+        new_username,
+        line_hash,
+        remove_users=[previous_username] if previous_username else None,
+    )
+    _touch_htadmin_metadata(paths)
 
 
 def replace_htpasswd_user(
@@ -506,6 +562,42 @@ def write_curlrc(curlrc_file: str, username: str, password: str, ssl_verify: boo
     os.chmod(curlrc_file, FILE_MODE_SECRET)
 
 
+def read_curlrc(curlrc_file: str) -> Tuple[str, str, bool]:
+    """(username, password, ssl_verify) from a curl config file written by write_curlrc
+    (("", "", False) if it's missing or empty)."""
+    if not os.path.isfile(curlrc_file):
+        return '', '', False
+    parsed = ParseCurlFile(curlrc_file)
+    if not parsed.get('user'):
+        return '', '', False
+    return parsed['user'], (parsed.get('password') or ''), ('insecure' not in parsed)
+
+
+def check_opensearch_connection(
+    url: str, username: str, password: str, ssl_verify: bool, timeout: float = 15
+) -> Tuple[bool, str]:
+    """Try logging in to a remote OpenSearch/Elasticsearch: (succeeded, what happened)."""
+    from scripts.malcolm_common import test_http_connection
+
+    if not url:
+        return False, "No URL is set"
+    try:
+        status, message = test_http_connection(
+            url=url,
+            username=username or None,
+            password=password or None,
+            ssl_verify=bool(ssl_verify),
+            timeout=timeout,
+        )
+    except Exception as e:
+        return False, f"Error: {e}"
+    if status == 200:
+        return True, f"Connected to {url} ({status} {message})"
+    if status in (401, 403):
+        return False, f"{url} refused the username and password ({status} {message})"
+    return False, f"Couldn't connect to {url} ({status} {message})"
+
+
 def clear_curlrc(curlrc_file: str) -> None:
     """Replace a curl config file with an empty one (mode 0600)."""
     try:
@@ -583,6 +675,18 @@ def existing_internal_secrets(paths: AuthPaths, kind: str) -> List[str]:
             if (value := values.get(key)) and not _is_placeholder(kind, key, value):
                 found.append(f'{env_file}:{key}')
     return found
+
+
+def internal_secrets_unset(paths: AuthPaths, kind: str) -> bool:
+    """True if none of kind's generated passwords has been set yet (each is missing, blank, or a
+    template placeholder), so generating them can't lock Malcolm out of anything."""
+    if kind not in INTERNAL_SECRETS:
+        raise ValueError(f'unknown internal secret type "{kind}"')
+    for spec in INTERNAL_SECRETS[kind]:
+        value = _env_values(paths.env_file(spec.env_file)).get(spec.key)
+        if value and not _is_placeholder(kind, spec.key, value):
+            return False
+    return True
 
 
 def generate_internal_secrets(paths: AuthPaths, kind: str) -> None:
@@ -676,6 +780,30 @@ def service_running(ctx: ComposeContext, service: str) -> bool:
     return (err == 0) and any(x for x in out)
 
 
+def service_image_name(ctx: ComposeContext, service: str) -> Optional[str]:
+    """The image the compose file names for one of Malcolm's services (e.g., opensearch), or None."""
+    # "grep" the image out of the service's image: value in the compose file
+    try:
+        with open(ctx.compose_file, 'r') as f:
+            image_lines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
+    except OSError:
+        return None
+    if (len(image_lines) > 0) and (len(image_lines[0]) > 0):
+        image_line_values = image_lines[0].split()
+        if len(image_line_values) > 1:
+            return image_line_values[1]
+    return None
+
+
+def service_image_available(ctx: ComposeContext, service: str) -> bool:
+    """Whether the service's image is already on this host (keystore_op would otherwise make the
+    container runtime pull it)."""
+    if not (image := service_image_name(ctx, service)):
+        return False
+    err, _ = run_process([ctx.docker_bin, 'image', 'inspect', image], env=ctx.env(), stdout=False, stderr=False)
+    return err == 0
+
+
 def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *keystore_args, **run_process_kwargs):
     """Run <service>-keystore (e.g., opensearch-keystore) with keystore_args.
 
@@ -730,14 +858,7 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
         if (local_keystore is not None) and os.path.isdir(local_keystore_dir):
             local_keystore_pre_exists = os.path.isfile(local_keystore)
 
-            # "grep" the image out of the service's image: value in the compose file
-            service_image = None
-            with open(ctx.compose_file, 'r') as f:
-                image_lines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
-            if (len(image_lines) > 0) and (len(image_lines[0]) > 0):
-                image_line_values = image_lines[0].split()
-                if len(image_line_values) > 1:
-                    service_image = image_line_values[1]
+            service_image = service_image_name(ctx, service)
 
             if service_image is None:
                 raise Exception(f'Unable to identify docker image for {service} in {ctx.compose_file}')
@@ -805,6 +926,14 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
             logging.warning(e)
 
     return (err == 0), results
+
+
+EMAIL_SENDER_REGEX = re.compile(r'^[A-Za-z0-9_-]+$')
+
+
+def valid_email_sender(sender: str) -> bool:
+    """An OpenSearch Alerting email sender name (it becomes part of the keystore setting names)."""
+    return isinstance(sender, str) and bool(EMAIL_SENDER_REGEX.match(sender))
 
 
 # what a keystore setting name looks like (keystore list output also has warnings and container chatter)

@@ -86,7 +86,9 @@ class DialogInstallationMenu:
             item = self.ctx.items.get(key)
             if not item:
                 continue
-            current = ValueFormatter.format_config_value(item.label, item.get_value())
+            current = ValueFormatter.format_config_value(
+                item.label, item.get_value(), secret=getattr(item, "is_password", False)
+            )
             desc = str(current)
             rb = (self.mc.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "").lower()
             tag = installation_item_display_label(key, item.label or key, rb)

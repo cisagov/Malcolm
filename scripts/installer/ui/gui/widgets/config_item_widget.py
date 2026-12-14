@@ -4,6 +4,7 @@
 # Copyright (c) 2025 Battelle Energy Alliance, LLC.  All rights reserved.
 
 from typing import TYPE_CHECKING, Any, Callable, Optional
+import threading
 import tkinter as tk
 import customtkinter
 
@@ -33,6 +34,8 @@ from scripts.installer.ui.gui.value_format import (
 )
 from scripts.installer.utils.exceptions import ConfigValueValidationError
 
+from scripts.installer.core.config_item import META_ACTION, META_CONFIRM_ENABLE, META_CONFIRM_ENTRY, META_WRITE_ONLY
+
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
     from scripts.installer.core.config_item import ConfigItem
@@ -59,13 +62,13 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
         malcolm_config.set_value(key, value)
     except (ConfigValueValidationError, ValueError, TypeError) as e:
         # Expected validation errors - show inline error
-        InstallerLogger.debug(f"Rejected {key}={value!r}: {e}")
+        InstallerLogger.debug(f"Rejected {key}={malcolm_config.loggable_value(key, value)!r}: {e}")
         if widget_alive(widget):
             show_validation_error(widget, error_label, validation_message(e))
         return False
     except Exception as e:
         # Unexpected error - log with traceback for debugging
-        InstallerLogger.error(f"Unexpected error setting {key} to {value}: {e}")
+        InstallerLogger.error(f"Unexpected error setting {key} to {malcolm_config.loggable_value(key, value)}: {e}")
         InstallerLogger.error(traceback.format_exc())
         if widget_alive(widget):
             show_validation_error(widget, error_label, f"Error: {e}")
@@ -244,7 +247,10 @@ def create_config_item_widget(
     elif item.widget_type == WidgetType.TEXT:
         input_widget = _create_entry(widget_frame, key, item, malcolm_config, is_password=False)
     elif item.widget_type == WidgetType.PASSWORD:
-        input_widget = _create_entry(widget_frame, key, item, malcolm_config, is_password=True)
+        if any(item.metadata.get(meta) for meta in (META_CONFIRM_ENTRY, META_WRITE_ONLY, META_ACTION)):
+            input_widget = _create_password_entry(widget_frame, key, item, malcolm_config)
+        else:
+            input_widget = _create_entry(widget_frame, key, item, malcolm_config, is_password=True)
     elif item.widget_type == WidgetType.SELECT:
         input_widget = _create_dropdown(widget_frame, key, item, malcolm_config, accent_colors, confirm_change)
     elif item.widget_type == WidgetType.RADIO:
@@ -294,12 +300,41 @@ def _create_checkbox(
     error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
     error_label.grid_remove()
 
+    def confirmed(turning_on: bool) -> bool:
+        """Turning on a setting with META_CONFIRM_ENABLE asks first, when it has something to warn about."""
+        confirm = item.metadata.get(META_CONFIRM_ENABLE)
+        if not (turning_on and callable(confirm)):
+            return True
+        message = confirm(malcolm_config)
+        if not message:
+            return True
+        from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
+
+        return bool(
+            show_confirmation_dialog(
+                checkbox.winfo_toplevel(),
+                message,
+                title=item.label,
+                width=520,
+                height=240,
+                ok_text="Yes",
+                cancel_text="No",
+                accent_colors=accent_colors,
+            )
+        )
+
     def on_change():
         if _updating[0]:
+            return
+        if not confirmed(bool(var.get())):
+            _updating[0] = True
+            var.set(False)
+            _updating[0] = False
             return
         _handle_set_value(checkbox, error_label, key, var.get(), malcolm_config)
 
     checkbox.configure(command=on_change)
+    checkbox._installer_confirmed = confirmed  # for tests
 
     # Only register observer if config object supports it (MalcolmConfig has observe, InstallContext doesn't)
     if hasattr(malcolm_config, 'observe'):
@@ -363,6 +398,161 @@ def _create_entry(
 
     container.pack(fill="x", expand=True)
 
+    return entry
+
+
+def _password_status_text(
+    malcolm_config: "MalcolmConfig", key: str, value: Any, write_only: bool, confirm: bool
+) -> str:
+    """The note under a password entry: for a write-only secret, whether one is stored or a new
+    one is ready; with confirmation, that a new value goes in both boxes."""
+    parts = []
+    if write_only:
+        if value:
+            parts.append("A new one will be saved.")
+        elif malcolm_config.is_secret_stored(key):
+            parts.append("One is set; leave these blank to keep it.")
+        else:
+            parts.append("None is set yet.")
+    if confirm:
+        parts.append("Type a new value in both boxes.")
+    return " ".join(parts)
+
+
+def _create_password_entry(
+    parent: customtkinter.CTkFrame,
+    key: str,
+    item: "ConfigItem",
+    malcolm_config: "MalcolmConfig",
+):
+    """Masked entry for a secret, with a second entry to confirm a new value (META_CONFIRM_ENTRY)
+    and, for a write-only secret (META_WRITE_ONLY), a note saying whether one is stored.
+
+    The value is only set once both entries match. A write-only secret's entries start blank, since
+    what's stored can't be shown; leaving them blank keeps it. Otherwise both entries start with the
+    current value, and clearing both sets a blank value (where the setting accepts one).
+    """
+    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
+    container.grid_columnconfigure(0, weight=1)
+    write_only = bool(item.metadata.get(META_WRITE_ONLY))
+    confirm = bool(item.metadata.get(META_CONFIRM_ENTRY))
+
+    initial = format_entry_text(item.get_value())
+    var = customtkinter.StringVar(value=initial)
+    confirm_var = customtkinter.StringVar(value=initial)
+    _updating = [False]
+
+    entry = customtkinter.CTkEntry(container, textvariable=var, show="*", width=300)
+    entry.grid(row=0, column=0, sticky="ew")
+
+    confirm_entry = None
+    row = 1
+    if confirm:
+        confirm_entry = customtkinter.CTkEntry(container, textvariable=confirm_var, show="*", width=300)
+        confirm_entry.grid(row=row, column=0, sticky="ew", pady=(4, 0))
+        row += 1
+
+    status_label = customtkinter.CTkLabel(
+        container,
+        text=_password_status_text(malcolm_config, key, item.get_value(), write_only, confirm),
+        font=("", 10),
+        anchor="w",
+    )
+    status_label.grid(row=row, column=0, sticky="w", padx=(5, 0))
+    row += 1
+
+    error_label = customtkinter.CTkLabel(container, text="", font=("", 10), anchor="w")
+    error_label.grid(row=row, column=0, sticky="w", padx=(5, 0))
+    error_label.grid_remove()
+    entry._installer_error_label = error_label
+    row += 1
+
+    # an action offered with the setting (e.g., testing a connection), run off the UI thread
+    action = item.metadata.get(META_ACTION)
+    if action and callable(action.get("run")):
+        result_label = customtkinter.CTkLabel(container, text="", font=("", 10), anchor="w", justify="left")
+
+        def show_result(text):
+            if widget_alive(result_label):
+                result_label.configure(text=text)
+
+        def run_action():
+            # what's typed counts once both entries agree
+            for widget in (entry, confirm_entry):
+                if widget is not None and hasattr(widget, "_installer_commit"):
+                    widget._installer_commit()
+            show_result("Testing…")
+
+            def work():
+                try:
+                    _succeeded, message = action["run"](malcolm_config, None)
+                except Exception as e:
+                    message = f"Error: {e}"
+                try:
+                    result_label.after(0, lambda: show_result(message))
+                except Exception:
+                    pass
+
+            threading.Thread(target=work, daemon=True).start()
+
+        action_button = customtkinter.CTkButton(
+            container, text=action.get("label", "Run"), width=140, command=run_action
+        )
+        action_button.grid(row=row, column=0, sticky="w", pady=(4, 0))
+        result_label.grid(row=row + 1, column=0, sticky="w", padx=(5, 0))
+        entry._installer_action_button = action_button  # for tests
+        entry._installer_action_result = result_label
+        _setup_visibility_observer(action_button, key, malcolm_config)
+    entry._installer_confirm_entry = confirm_entry  # for tests
+    entry._installer_status_label = status_label
+
+    def update_status():
+        if widget_alive(status_label):
+            status_label.configure(
+                text=_password_status_text(malcolm_config, key, malcolm_config.get_value(key), write_only, confirm)
+            )
+
+    def make_commit(from_confirm):
+        def commit(final):
+            text = var.get()
+            if confirm and (confirm_var.get() != text):
+                # a mismatch is only pointed out when leaving the second entry (or pressing Enter
+                #   in it), not while typing or when moving from the first entry to the second
+                if from_confirm and final and widget_alive(entry):
+                    show_validation_error(entry, error_label, "The two entries don't match")
+                return False
+            ok = _handle_set_value(entry, error_label, key, text, malcolm_config)
+            update_status()
+            return ok
+
+        return commit
+
+    _bind_entry_commit(entry, var, make_commit(False), _updating)
+    if confirm_entry is not None:
+        _bind_entry_commit(confirm_entry, confirm_var, make_commit(True), _updating)
+
+        # a change in the first entry has to be typed again in the second
+        def on_main_typed(*_args):
+            if not _updating[0]:
+                _write_entry_text(confirm_var, "", _updating)
+
+        var.trace_add("write", on_main_typed)
+
+    def update_from_model(_value):
+        current = malcolm_config.get_value(key)
+        if not entry_text_matches(var.get(), current):
+            text = format_entry_text(current)
+            _write_entry_text(var, text, _updating)
+            _write_entry_text(confirm_var, text, _updating)
+        update_status()
+
+    observe_while_alive(malcolm_config, key, entry, update_from_model)
+
+    _setup_visibility_observer(entry, key, malcolm_config)
+    if confirm_entry is not None:
+        _setup_visibility_observer(confirm_entry, key, malcolm_config)
+
+    container.pack(fill="x", expand=True)
     return entry
 
 

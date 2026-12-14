@@ -19,15 +19,19 @@ from scripts.malcolm_constants import (
 )
 from scripts.malcolm_common import SYSTEM_INFO
 
-from scripts.installer.core.config_item import ConfigItem
+from scripts.installer.core.config_item import ConfigItem, META_ACTION, META_CONFIRM_ENTRY
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_DASHBOARDS_URL,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
     KEY_CONFIG_ITEM_OS_MEMORY,
     KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST,
     KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE,
@@ -76,6 +80,63 @@ CONFIG_ITEM_OPENSEARCH_PRIMARY_URL = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Primary remote OpenSearch/Elasticsearch connection URL",
     widget_type=WidgetType.TEXT,
+    sort_priority=1,
+)
+
+
+def _connection_test(url_key, username_key, password_key, ssl_verify_key):
+    """A META_ACTION testing a remote OpenSearch/Elasticsearch account (with what was just entered)."""
+
+    def run(malcolm_config, overrides=None):
+        from scripts.malcolm_auth import check_opensearch_connection
+
+        def value(key):
+            return (overrides or {}).get(key, malcolm_config.get_value(key))
+
+        return check_opensearch_connection(
+            value(url_key), value(username_key), value(password_key), bool(value(ssl_verify_key))
+        )
+
+    return {"label": "Test Connection", "run": run}
+
+
+def _opensearch_username_ok(x):
+    # curl's "user" option splits on the first colon
+    return isinstance(x, str) and (':' not in x)
+
+
+# Accounts for remote OpenSearch/Elasticsearch, kept in .opensearch.primary.curlrc and
+#   .opensearch.secondary.curlrc (not .env files). On a Hedgehog, the primary is the Malcolm it
+#   forwards to. A local primary OpenSearch uses an internal account Malcolm generates instead.
+CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME = ConfigItem(
+    key=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+    label="Primary OpenSearch/Elasticsearch Username",
+    default_value="",
+    accept_blank=True,
+    validator=_opensearch_username_ok,
+    question="Username for the primary remote OpenSearch/Elasticsearch (blank if it doesn't require one)",
+    widget_type=WidgetType.TEXT,
+    sort_priority=2,
+)
+
+CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD = ConfigItem(
+    key=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+    label="Primary OpenSearch/Elasticsearch Password",
+    default_value="",
+    accept_blank=True,
+    validator=lambda x: isinstance(x, str),
+    question="Password for the primary remote OpenSearch/Elasticsearch",
+    widget_type=WidgetType.PASSWORD,
+    sort_priority=3,
+    metadata={
+        META_CONFIRM_ENTRY: True,
+        META_ACTION: _connection_test(
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+        ),
+    },
 )
 
 CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY = ConfigItem(
@@ -105,6 +166,38 @@ CONFIG_ITEM_OPENSEARCH_SECONDARY_URL = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Secondary remote OpenSearch/Elasticsearch connection URL",
     widget_type=WidgetType.TEXT,
+    sort_priority=1,
+)
+
+CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME = ConfigItem(
+    key=KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+    label="Secondary OpenSearch/Elasticsearch Username",
+    default_value="",
+    accept_blank=True,
+    validator=_opensearch_username_ok,
+    question="Username for the secondary remote OpenSearch/Elasticsearch (blank if it doesn't require one)",
+    widget_type=WidgetType.TEXT,
+    sort_priority=2,
+)
+
+CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD = ConfigItem(
+    key=KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+    label="Secondary OpenSearch/Elasticsearch Password",
+    default_value="",
+    accept_blank=True,
+    validator=lambda x: isinstance(x, str),
+    question="Password for the secondary remote OpenSearch/Elasticsearch",
+    widget_type=WidgetType.PASSWORD,
+    sort_priority=3,
+    metadata={
+        META_CONFIRM_ENTRY: True,
+        META_ACTION: _connection_test(
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
+        ),
+    },
 )
 
 CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY = ConfigItem(

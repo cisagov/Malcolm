@@ -49,7 +49,12 @@ class ConfigurationMenu(BaseMenu):
 
     def build_menu(self) -> None:
         """Build the hierarchical configuration menu."""
-        self.menu_builder.add_header("Malcolm Configuration Menu")
+        if getattr(self.malcolm_config, "auth_only", False):
+            self.menu_builder.add_header("Malcolm Authentication Menu")
+        else:
+            self.menu_builder.add_header("Malcolm Configuration Menu")
+        if note := getattr(self.malcolm_config, "context_note", None):
+            self.menu_builder.add_description(note)
         self.menu_builder.add_description("Select an item number to configure, or an action:")
 
         # Render via store view model for consistent ordering and connectors
@@ -75,7 +80,7 @@ class ConfigurationMenu(BaseMenu):
                 self.menu_builder.add_tree_item(row.prefix, item_number, label, "", show_value=False)
             else:
                 # ConfigItem - display with value
-                value_display = ValueFormatter.format_config_value(item.label, item.get_value())
+                value_display = ValueFormatter.format_item_value(self.malcolm_config, row.key, item)
                 item_number = len(self.displayed_keys) + 1
                 self.displayed_keys.append(row.key)
                 self.menu_builder.add_tree_item(row.prefix, item_number, item.label, value_display, show_value=True)

@@ -101,6 +101,7 @@ def write_configuration_files(
     output_dir: str,
     raw_envs: Optional[Dict[str, Any]] = None,
     extras: Optional[Iterable[str]] = None,
+    env_var_filter=None,
 ) -> None:
     """Save the configuration to the .env files in output_dir, all or nothing.
 
@@ -115,7 +116,7 @@ def write_configuration_files(
         if raw_envs:
             restored = restore_raw_env_files(raw_envs, staging_dir)
             InstallerLogger.info(f"Restored {restored} of {len(raw_envs)} .env file(s) from the imported settings file")
-        malcolm_config.generate_env_files(staging_dir)
+        malcolm_config.generate_env_files(staging_dir, env_var_filter=env_var_filter)
         if extras:
             apply_extra_env_settings(staging_dir, extras, malcolm_config.get_env_mapper())
     malcolm_config.config_dir_written = output_dir

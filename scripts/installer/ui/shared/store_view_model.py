@@ -123,7 +123,12 @@ def build_rows_from_items(
         
         # MenuItems are non-editable group headers, ConfigItems are editable
         is_menu_item = isinstance(it, MenuItem)
-        value_formatted = "" if is_menu_item else apply_outbound(k, it.get_value())
+        if is_menu_item:
+            value_formatted = ""
+        elif getattr(it, "is_password", False) and it.get_value():
+            value_formatted = "********"
+        else:
+            value_formatted = apply_outbound(k, it.get_value())
         choices = [] if is_menu_item else (it.choices if hasattr(it, 'choices') else [])
         
         rows.append(

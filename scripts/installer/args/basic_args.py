@@ -50,6 +50,16 @@ def add_basic_args(parser):
         help="Only write configuration and ancillary files; skip installation steps",
     )
     basicArgGroup.add_argument(
+        "--auth",
+        dest="authOnly",
+        action="store_true",
+        default=False,
+        help=(
+            "Only configure authentication (implies --configure): the existing configuration is loaded, "
+            "and only its authentication settings and files are changed"
+        ),
+    )
+    basicArgGroup.add_argument(
         "--dry-run",
         dest="dryRun",
         action="store_true",

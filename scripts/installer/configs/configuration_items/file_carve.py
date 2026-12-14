@@ -12,7 +12,7 @@ including file extraction and preservation configuration.
 from typing import Tuple
 
 
-from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
+from scripts.installer.core.config_item import ConfigItem, META_CONFIRM_ENTRY, WordListConfigItem
 from scripts.installer.configs.constants.enums import (
     FileExtractionMode,
     FilePreservationMode,
@@ -108,6 +108,7 @@ CONFIG_ITEM_FILE_CARVE_HTTP_SERVE_ENCRYPT_KEY = ConfigItem(
     question="ZIP archive or AES-256-CBC encryption password for downloaded preserved files (blank for unencrypted)",
     accept_blank=True,
     widget_type=WidgetType.PASSWORD,
+    metadata={META_CONFIRM_ENTRY: True},
 )
 
 CONFIG_ITEM_PIPELINE_ENABLED = ConfigItem(

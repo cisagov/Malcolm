@@ -273,6 +273,31 @@ def custom_reverse_transform_netbox_url(value: str):
     return ("", "")
 
 
+def custom_transform_malcolm_username(adminUsername: str):
+    """MALCOLM_USERNAME is written along with the password hash and htpasswd by the auth
+    provisioning step (a new username has to move the htpasswd line), never by itself."""
+    return None
+
+
+def custom_reverse_transform_malcolm_username(value: str) -> str:
+    return "" if value is None else str(value)
+
+
+def custom_transform_nginx_auth_mode(authMode: str) -> str:
+    return str(authMode or "basic")
+
+
+def custom_reverse_transform_nginx_auth_mode(value: str):
+    """Reverse transform for NGINX_AUTH_MODE.
+
+    The setting used to be NGINX_BASIC_AUTH, and control.py copies an old value over unchanged:
+    "true" meant basic authentication and "false" meant LDAP.
+    """
+    legacy = {"true": "basic", "false": "ldap"}
+    normalized = str(value or "").strip().lower()
+    return legacy.get(normalized, normalized)
+
+
 def custom_transform_logstash_host(logstashHost: str, remoteMalcolmHost: str) -> str:
     """
     remoteMalcolmHost is a derived flag.

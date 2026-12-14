@@ -1689,6 +1689,7 @@ def test_http_connection(
     password=None,
     ssl_verify="full",
     user_agent="malcolm",
+    timeout=None,
 ):
     status = 400
     message = "Connection error"
@@ -1705,15 +1706,17 @@ def test_http_connection(
 
     # Set up the connection
     c = None
+    if not (protocol and host):
+        return status, "Not a valid URL"
     if protocol.lower() == "https":
         if (isinstance(ssl_verify, bool) and ssl_verify) or (
             isinstance(ssl_verify, str) and (ssl_verify.lower() == "full")
         ):
-            c = HTTPSConnection(host, port=port)
+            c = HTTPSConnection(host, port=port, timeout=timeout)
         else:
-            c = HTTPSConnection(host, port=port, context=ssl._create_unverified_context())
+            c = HTTPSConnection(host, port=port, context=ssl._create_unverified_context(), timeout=timeout)
     elif protocol.lower() == "http":
-        c = HTTPConnection(host, port=port)
+        c = HTTPConnection(host, port=port, timeout=timeout)
 
     if c:
         try:

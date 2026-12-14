@@ -111,6 +111,15 @@ class NetboxMode(Enum):
     REMOTE = "remote"
 
 
+# Authentication method (NGINX_AUTH_MODE)
+class NginxAuthMode(Enum):
+    BASIC = "basic"
+    LDAP = "ldap"
+    KEYCLOAK = "keycloak"
+    KEYCLOAK_REMOTE = "keycloak_remote"
+    NO_AUTHENTICATION = "no_authentication"
+
+
 # Open ports selection constants
 class OpenPortsChoices(Enum):
     NO = "no"

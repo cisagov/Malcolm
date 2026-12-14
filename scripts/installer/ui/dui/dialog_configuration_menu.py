@@ -142,7 +142,7 @@ class DialogConfigurationMenu:
                 choices.append((tag, "", is_selected))
             else:
                 # ConfigItem - display with value
-                value_display = ValueFormatter.format_config_value(item.label, item.get_value())
+                value_display = ValueFormatter.format_item_value(self.mc, key, item)
                 desc = value_display if isinstance(value_display, str) else str(value_display)
                 tag = item.label or key
                 is_selected = selected_tag is not None and tag == selected_tag and not has_default_selection
@@ -196,7 +196,8 @@ class DialogConfigurationMenu:
 
             try:
                 if parent_key is None:
-                    label = "Malcolm Configuration"
+                    auth_only = getattr(self.mc, "auth_only", False)
+                    label = "Malcolm Authentication" if auth_only else "Malcolm Configuration"
                 else:
                     parent_item = self.mc.get_item(parent_key)
                     parent_menu = self.mc.get_menu_item(parent_key) if not parent_item else None
@@ -204,6 +205,8 @@ class DialogConfigurationMenu:
                     if parent_menu and not label.endswith(" Settings"):
                         label = f"{label} Settings"
                 prompt = strip_group_label(label) + ": select an item to configure"
+                if (parent_key is None) and (note := getattr(self.mc, "context_note", None)):
+                    prompt = f"{prompt}\n\n{note}"
                 result = InstallerChooseOne(
                     prompt,
                     choices=choices,
@@ -369,7 +372,9 @@ class DialogConfigurationMenu:
                 return
 
             gate_label = gate.label or gate_key
-            gate_value = ValueFormatter.format_config_value(gate_label, gate.get_value())
+            gate_value = ValueFormatter.format_config_value(
+                gate_label, gate.get_value(), secret=getattr(gate, "is_password", False)
+            )
             try:
                 proceed = InstallerYesOrNo(
                     f"{target_label} only appears after {gate_label} is changed "

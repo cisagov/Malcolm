@@ -124,8 +124,22 @@ class ValueFormatter:
     normalize_display_string = staticmethod(normalize_display_string)
 
     @staticmethod
-    def format_config_value(label: str, value: Any) -> str:
-        """Format a configuration value for display, masking password/API-key fields."""
-        if value and (("password" in label.lower()) or ("api key" in label.lower())):
+    def format_item_value(store: Any, key: str, item: Any) -> str:
+        """Format a setting's value for a menu: secrets masked, and a write-only secret (e.g., the
+        administrator password, stored only as a hash) shown as set or not set."""
+        value = item.get_value()
+        if getattr(item, "is_password", False):
+            if value:
+                return "********"
+            is_write_only = getattr(store, "is_write_only", None)
+            if callable(is_write_only) and is_write_only(key):
+                return "(set)" if store.is_secret_stored(key) else "(not set)"
+        return ValueFormatter.format_config_value(item.label, value, secret=getattr(item, "is_password", False))
+
+    @staticmethod
+    def format_config_value(label: str, value: Any, secret: bool = False) -> str:
+        """Format a configuration value for display, masking secrets (secret=True, e.g., a
+        ConfigItem's is_password) and anything labeled as a password or API key."""
+        if value and (secret or ("password" in label.lower()) or ("api key" in label.lower())):
             return "********"
         return format_scalar(value, empty_label="empty")

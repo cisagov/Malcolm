@@ -24,5 +24,8 @@ KEY_MENU_ITEM_RUNTIME_SETTINGS = "menuRuntimeSettings"
 KEY_MENU_ITEM_RUNTIME_CONTAINERS = "menuRuntimeContainers"
 KEY_MENU_ITEM_RUNTIME_RESOURCES = "menuRuntimeResources"
 KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE = "menuRuntimeDocumentStore"
+KEY_MENU_ITEM_AUTHENTICATION = "menuAuthentication"
+KEY_MENU_ITEM_AUTHENTICATION_ARKIME = "menuAuthenticationArkime"
+KEY_MENU_ITEM_AUTHENTICATION_EMAIL = "menuAuthenticationEmail"
 KEY_MENU_ITEM_MALCOLM_OS_PLATFORM = "menuMalcolmOsPlatform"
 

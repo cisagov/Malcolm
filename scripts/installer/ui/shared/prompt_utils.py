@@ -7,7 +7,13 @@
 
 from enum import Enum
 from typing import Optional, Any
-from scripts.installer.core.config_item import ConfigItem
+from scripts.installer.core.config_item import (
+    ConfigItem,
+    META_ACTION,
+    META_CONFIRM_ENABLE,
+    META_CONFIRM_ENTRY,
+    META_WRITE_ONLY,
+)
 from scripts.installer.ui.shared.menu_builder import ValueFormatter
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.core.profile_scope import filter_choices_for_profile
@@ -30,6 +36,28 @@ def _format_current_value_for_preamble(value: Any, config_item: ConfigItem) -> s
         return "********"
     # Reuse shared scalar formatting so TUI/DUI remain consistent
     return ValueFormatter.format_config_value(config_item.label or "", value)
+
+
+def _offer_action(config_item: ConfigItem, malcolm_config, entry: Any, ui_mode) -> bool:
+    """Offer a setting's META_ACTION (e.g., testing a connection) with a value just entered.
+
+    Returns False if the action failed and the user chose not to keep the value.
+    """
+    action = config_item.metadata.get(META_ACTION)
+    if not (action and malcolm_config is not None and callable(action.get("run"))):
+        return True
+    try:
+        if not InstallerYesOrNo(f"{action.get('label', 'Run')} now?", default=True, uiMode=ui_mode):
+            return True
+        succeeded, message = action["run"](malcolm_config, {config_item.key: entry})
+        if succeeded:
+            InstallerDisplayMessage(message, uiMode=ui_mode)
+            return True
+        return bool(
+            InstallerYesOrNo(f"{message}\n\nKeep the new {config_item.label} anyway?", default=True, uiMode=ui_mode)
+        )
+    except (DialogBackException, DialogCanceledException):
+        return True
 
 
 def prompt_config_item_value(
@@ -116,19 +144,68 @@ def prompt_config_item_value(
         # Map string tag back to original type (bool/enum/string)
         return tag_to_value.get(str(selected), selected)
 
-    # 2) Boolean
+    # 2) Boolean (turning on a setting with META_CONFIRM_ENABLE asks again first, when it has
+    #    something to warn about)
     if isinstance(default_value, bool):
         try:
-            return InstallerYesOrNo(question, default=bool(current_value), uiMode=ui_mode)
+            answer = InstallerYesOrNo(question, default=bool(current_value), uiMode=ui_mode)
+            if answer and not current_value and callable(confirm := config_item.metadata.get(META_CONFIRM_ENABLE)):
+                if (message := confirm(malcolm_config)) and not InstallerYesOrNo(
+                    message, default=False, uiMode=ui_mode
+                ):
+                    return None
+            return answer
         except (DialogBackException, DialogCanceledException):
             return None
 
-    # 3) Password
+    # 3) Password: the entry is masked, so the current value can't be shown for editing, and
+    #    pressing Enter through the screen must not wipe a stored secret. A blank entry keeps the
+    #    current value, unless the setting accepts a blank value (e.g., no encryption password) and
+    #    the user confirms clearing it. Without interaction the prompt returns the current value.
+    #    A write-only setting (only a hash is stored) has no current value to show: its value is a
+    #    new one to store, and blank keeps what's stored. A new value is typed twice when the
+    #    setting asks for confirmation.
     if config_item.is_password:
+        current_text = str(current_value or "")
+        write_only = bool(config_item.metadata.get(META_WRITE_ONLY))
+        if write_only:
+            stored = bool(malcolm_config is not None and malcolm_config.is_secret_stored(config_item.key))
+            if current_text:
+                question = f"{question}\n(a new value is ready to save; leave blank to keep it)"
+            elif stored:
+                question = f"{question}\n(one is set; leave blank to keep it)"
+            else:
+                question = f"{question}\n(none is set yet)"
+        elif current_text:
+            question = f"{question}\n(leave blank to keep the current value)"
         try:
-            return InstallerAskForPassword(question, default=str(current_value or ""), uiMode=ui_mode)
+            entry = InstallerAskForPassword(question, default=current_text, uiMode=ui_mode)
         except (DialogBackException, DialogCanceledException):
             return None
+        if entry:
+            if config_item.metadata.get(META_CONFIRM_ENTRY) and (entry != current_text):
+                try:
+                    again = InstallerAskForPassword(f"{config_item.label} (again)", default=entry, uiMode=ui_mode)
+                except (DialogBackException, DialogCanceledException):
+                    return None
+                if again != entry:
+                    InstallerDisplayMessage(
+                        f"The two entries for {config_item.label} didn't match, so it wasn't changed.",
+                        uiMode=ui_mode,
+                    )
+                    return None
+            if (entry != current_text) and not _offer_action(config_item, malcolm_config, entry, ui_mode):
+                return None
+            return entry
+        if write_only or not current_text:
+            return "" if (config_item.accept_blank and not write_only and not current_text) else None
+        if config_item.accept_blank:
+            try:
+                if InstallerYesOrNo(f"Clear {config_item.label}?", default=False, uiMode=ui_mode):
+                    return ""
+            except (DialogBackException, DialogCanceledException):
+                pass
+        return None
 
     # 4) String/Numeric/List with validation loop for ints
     while True:

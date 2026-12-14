@@ -7,6 +7,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKIN
 import customtkinter
 
 from scripts.installer.ui.gui.components.styles import (
+    CONTAINER_CORNER_RADIUS,
+    LAYOUT_FRAME,
     PANEL_BORDER_WIDTH,
     PANEL_COLORS,
     PANEL_CORNER_RADIUS,
@@ -72,6 +74,10 @@ class BaseTab:
         self._items_with_children: Set[str] = set()
         self._scrollable_frame: Optional[customtkinter.CTkScrollableFrame] = None
         self._render_steps = None  # generator: each step renders one setting
+        # sub-menus of the tab's menu, shown as labeled groups: menu key -> (frame, heading label),
+        #   and the group each rendered setting is in
+        self._groups: Dict[str, Tuple[customtkinter.CTkFrame, customtkinter.CTkLabel]] = {}
+        self._group_of: Dict[str, str] = {}
 
         self._build_ui()
         if not incremental:
@@ -122,7 +128,7 @@ class BaseTab:
         self._scrollable_frame = scrollable_frame
         self._bind_mousewheel(scrollable_frame)
 
-        # Get all items with depth and children info
+        # Get all items with depth, group and children info
         items, children_map = self._get_tab_items_with_children()
         self._children_map = children_map
 
@@ -247,16 +253,90 @@ class BaseTab:
                 yield  # one setting rendered
 
         def render_all():
-            # Render any leading items, then top-level items
+            # Render any leading items, then top-level items. The settings under one of the tab's
+            #   sub-menus go in a labeled group, created when the first of them is rendered (so a
+            #   sub-menu with nothing to show for this profile gets no empty group).
             for key in self.leading_keys:
                 if key in item_by_key:
                     yield from render_item(key, item_by_key[key], 0, scrollable_frame)
-            for key, item, depth in items:
-                if depth == 0:
-                    yield from render_item(key, item, depth, scrollable_frame)
+            group_frames: Dict[str, customtkinter.CTkFrame] = {}
+            for key, item, depth, group in items:
+                if depth != 0:
+                    continue
+                parent = scrollable_frame
+                if group is not None:
+                    if group not in group_frames:
+                        if not self._will_render(key):
+                            continue
+                        group_frames[group] = self._create_group(scrollable_frame, group, len(group_frames))
+                    parent = group_frames[group]
+                    self._group_of[key] = group
+                    for descendant in self._descendants(key):
+                        self._group_of[descendant] = group
+                yield from render_item(key, item, depth, parent)
 
         # rendered by finish_rendering() or render_some()
         self._render_steps = render_all()
+
+    def _will_render(self, key: str) -> bool:
+        """Whether render_item would render key (top-level), for creating groups only when needed."""
+        if self._should_omit_item_for_profile(key):
+            return False
+        return (not self.hide_invisible) or self.malcolm_config.is_item_visible(key)
+
+    def _descendants(self, key: str) -> List[str]:
+        result = []
+        for child_key in self._children_map.get(key, []):
+            result.append(child_key)
+            result.extend(self._descendants(child_key))
+        return result
+
+    def _create_group(self, parent: customtkinter.CTkFrame, menu_key: str, index: int) -> customtkinter.CTkFrame:
+        """A labeled group for the settings under one of the tab's sub-menus. Returns the frame its
+        settings go in. The heading is dimmed while the sub-menu doesn't apply."""
+        menu_item = self.malcolm_config.get_menu_item(menu_key)
+        frame = customtkinter.CTkFrame(
+            parent,
+            fg_color=self._section_bg_color(index),
+            bg_color=self._resolve_parent_bg_color(parent, self._tab_bg),
+            border_color=self._section_border_color(index),
+            border_width=PANEL_BORDER_WIDTH,
+            corner_radius=CONTAINER_CORNER_RADIUS,
+        )
+        frame.pack(fill="x", padx=6, pady=(10, 4))
+        heading = customtkinter.CTkLabel(
+            frame,
+            text=(menu_item.label if menu_item else menu_key),
+            font=("Helvetica", 13, "bold"),
+            anchor="w",
+        )
+        heading.pack(fill="x", padx=12, pady=(8, 0))
+        content = customtkinter.CTkFrame(frame, **LAYOUT_FRAME)
+        content.pack(fill="x", padx=4, pady=(0, 6))
+        # the frame's color, for the corners of what's rendered in it
+        content.configure(fg_color=self._section_bg_color(index))
+        self._groups[menu_key] = (frame, heading)
+        self._refresh_group(menu_key)
+        observe_visibility_while_alive(
+            self.malcolm_config, menu_key, heading, lambda _visible, k=menu_key: self._refresh_group(k)
+        )
+        return content
+
+    def _refresh_group(self, menu_key: str) -> None:
+        """Dim a group's heading while its sub-menu doesn't apply (its settings are greyed out too)."""
+        group = self._groups.get(menu_key)
+        if not group:
+            return
+        _frame, heading = group
+        try:
+            visible = self.malcolm_config.is_menu_item_visible(menu_key)
+            heading.configure(
+                text_color=(
+                    customtkinter.ThemeManager.theme["CTkLabel"]["text_color"] if visible else ("gray60", "gray45")
+                )
+            )
+        except Exception:
+            pass
 
     def _setup_item_visibility(self, key: str, widget_container: customtkinter.CTkFrame):
         """Setup visibility state and observers for an item."""
@@ -325,12 +405,16 @@ class BaseTab:
             self._update_widget_visibility(child_key)
             self._refresh_descendant_visibility(child_key)
 
-    def _get_tab_items_with_children(self) -> Tuple[List[Tuple[str, object, int]], Dict[str, List[str]]]:
+    def _get_tab_items_with_children(
+        self,
+    ) -> Tuple[List[Tuple[str, object, int, Optional[str]]], Dict[str, List[str]]]:
         """Get all ConfigItems with depth info and a map of which items have children.
 
         Returns:
             Tuple of (items_list, children_map) where:
-            - items_list: List of (key, item, depth) tuples in display order
+            - items_list: List of (key, item, depth, group) tuples in display order, where group is
+              the tab's sub-menu the item is under (None for settings directly on the tab); nested
+              sub-menus count as part of the sub-menu they're in
             - children_map: Dict mapping parent_key -> [child_keys] for ConfigItems only
         """
         from scripts.installer.core.menu_item import MenuItem
@@ -395,8 +479,8 @@ class BaseTab:
         # Collect items via recursive tree walk
         result = []
 
-        def walk(key: str, depth: int) -> None:
-            """Recursively walk tree and collect items with depth."""
+        def walk(key: str, depth: int, group: Optional[str] = None) -> None:
+            """Recursively walk tree and collect items with depth and group."""
             item = item_by_key.get(key)
             if not item:
                 return
@@ -407,11 +491,14 @@ class BaseTab:
                 return
 
             if not is_menu_item:
-                result.append((key, item, depth))
+                result.append((key, item, depth, group))
+            elif group is None and self.menu_item_key is not None:
+                # one of the tab's sub-menus: what's under it is shown as a group
+                group = key
 
             child_depth = depth if is_menu_item else depth + 1
             for child_key in _sorted_keys(all_children.get(key, [])):
-                walk(child_key, child_depth)
+                walk(child_key, child_depth, group)
 
         # Start from this tab's root, or from all top-level items when no root
         if self.menu_item_key is None:
@@ -509,6 +596,9 @@ class BaseTab:
         else:
             self._set_widget_state_recursive(container, "disabled")
         self._update_panel_style(key, is_visible)
+        if group := self._group_of.get(key):
+            # a sub-menu applies while anything under it does
+            self._refresh_group(group)
 
         # iso_only items get fully hidden/shown
         if item.metadata.get("iso_only"):
@@ -684,7 +774,8 @@ class BaseTab:
         if total_height <= 0:
             return
 
-        target_y = target.winfo_y()
+        # relative to the scrolled frame, since the target may be inside a group or container
+        target_y = (target.winfo_rooty() - inner_frame.winfo_rooty()) if inner_frame else target.winfo_y()
         # Small leading margin so the item isn't flush to the top edge
         fraction = max(0.0, min(1.0, (target_y - 20) / total_height))
         canvas.yview_moveto(fraction)

@@ -74,6 +74,9 @@ def _default_list_of_strings_reverse_transform(value: str) -> List[str]:
 
 # 1. Boolean transform logic (single config item only)
 _BOOLEAN_VARS = [
+    KEY_ENV_KEYCLOAK_SSL_VERIFY,
+    KEY_ENV_NGINX_LDAP_TLS_STUNNEL,
+    KEY_ENV_ROLE_BASED_ACCESS,
     KEY_ENV_ARKIME_ALLOW_WISE_CONFIG,
     KEY_ENV_ARKIME_AUTO_ANALYZE_PCAP_FILES,
     KEY_ENV_ARKIME_EXPOSE_WISE,
@@ -147,7 +150,6 @@ _STRING_VARS = [
     KEY_ENV_PROFILE_KEY,
     KEY_ENV_PUID,
     KEY_ENV_ZEEK_EXTRACTOR_MODE,
-    KEY_ENV_ZEEK_FILE_HTTP_SERVER_KEY,
     KEY_ENV_ZEEK_FILE_PRESERVATION,
     KEY_ENV_ZEEK_FILE_PRUNE_THRESHOLD_MAX_SIZE,
     KEY_ENV_ZEEK_FILE_PRUNE_THRESHOLD_TOTAL_DISK_USAGE_PERCENT,
@@ -155,6 +157,30 @@ _STRING_VARS = [
     KEY_ENV_ZEEK_INTEL_ITEM_EXPIRATION,
     KEY_ENV_ZEEK_INTEL_REFRESH_CRON_EXPRESSION,
 ]
+
+# 2a. Strings kept exactly as written: secrets and names, where something like "8675309" is a
+#     string that happens to be all digits, not a number (the default string reverse transform
+#     turns digit strings into ints, which a string setting then rejects on load)
+_VERBATIM_STRING_VARS = [
+    KEY_ENV_ARKIME_PASSWORD_SECRET,
+    KEY_ENV_ARKIME_WISE_CONFIG_PIN_CODE,
+    KEY_ENV_KC_BOOTSTRAP_ADMIN_PASSWORD,
+    KEY_ENV_KC_BOOTSTRAP_ADMIN_USERNAME,
+    KEY_ENV_KEYCLOAK_AUTH_REALM,
+    KEY_ENV_KEYCLOAK_AUTH_REDIRECT_URI,
+    KEY_ENV_KEYCLOAK_AUTH_URL,
+    KEY_ENV_KEYCLOAK_CLIENT_ID,
+    KEY_ENV_KEYCLOAK_CLIENT_SECRET,
+    KEY_ENV_NETBOX_TOKEN,
+    KEY_ENV_NGINX_REQUIRE_GROUP,
+    KEY_ENV_NGINX_REQUIRE_ROLE,
+    KEY_ENV_ZEEK_FILE_HTTP_SERVER_KEY,
+]
+
+
+def _verbatim_string_reverse_transform(value: Any) -> str:
+    return "" if value is None else str(value)
+
 
 # 3. List-of-strings transform logic
 _LIST_OF_STRING_VARS = [
@@ -173,9 +199,21 @@ class TransformHook:
     forward: Callable
     reverse: Optional[Callable] = None
     reverse_noop: bool = False
+    # the variable is only read here; something else writes it (e.g., the auth provisioning step
+    #   writes MALCOLM_USERNAME with the password hash), so the forward transform returns None
+    forward_noop: bool = False
 
 
 CUSTOM_TRANSFORM_HANDLERS: Dict[str, TransformHook] = {
+    KEY_ENV_MALCOLM_USERNAME: TransformHook(
+        forward=custom_transform_malcolm_username,
+        reverse=custom_reverse_transform_malcolm_username,
+        forward_noop=True,
+    ),
+    KEY_ENV_NGINX_AUTH_MODE: TransformHook(
+        forward=custom_transform_nginx_auth_mode,
+        reverse=custom_reverse_transform_nginx_auth_mode,
+    ),
     KEY_ENV_LOGSTASH_JAVA_OPTS: TransformHook(
         forward=custom_transform_logstash_java_opts,
         reverse=custom_reverse_transform_logstash_java_opts,
@@ -312,6 +350,8 @@ class EnvVariable:
     reverse_transform: Callable = field(default=bool_to_str)
     # when true, reverse import skips setting values from this env var
     reverse_noop: bool = False
+    # when true, generate_env_files never writes this env var (see TransformHook.forward_noop)
+    forward_noop: bool = False
     # Per-item authority tags. Default behavior (both empty) => authoritative for all mapped items.
     authoritative_items: List[str] = field(default_factory=list)
     derived_items: List[str] = field(default_factory=list)
@@ -404,6 +444,9 @@ class EnvMapper:
                                     elif map_key_constant_value in _LIST_OF_STRING_VARS:
                                         env_var_instance.transform = _default_list_of_strings_transform
                                         env_var_instance.reverse_transform = _default_list_of_strings_reverse_transform
+                                    elif map_key_constant_value in _VERBATIM_STRING_VARS:
+                                        env_var_instance.transform = _default_string_transform
+                                        env_var_instance.reverse_transform = _verbatim_string_reverse_transform
                                     elif map_key_constant_value in _STRING_VARS:
                                         env_var_instance.transform = _default_string_transform
                                         env_var_instance.reverse_transform = _default_string_reverse_transform
@@ -558,6 +601,28 @@ class EnvMapper:
             self.env_var_by_map_key[KEY_ENV_NETBOX_SSL_CERTIFICATE_VERIFICATION].config_items = [
                 KEY_CONFIG_ITEM_NETBOX_SSL_VERIFY
             ]
+            self.env_var_by_map_key[KEY_ENV_NETBOX_TOKEN].config_items = [KEY_CONFIG_ITEM_NETBOX_TOKEN]
+
+            # Authentication and authorization
+            for env_key, item_key in (
+                (KEY_ENV_MALCOLM_USERNAME, KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME),
+                (KEY_ENV_NGINX_AUTH_MODE, KEY_CONFIG_ITEM_AUTH_MODE),
+                (KEY_ENV_NGINX_LDAP_TLS_STUNNEL, KEY_CONFIG_ITEM_AUTH_LDAP_START_TLS),
+                (KEY_ENV_KEYCLOAK_AUTH_REALM, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REALM),
+                (KEY_ENV_KEYCLOAK_AUTH_REDIRECT_URI, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REDIRECT_URI),
+                (KEY_ENV_KEYCLOAK_AUTH_URL, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_URL),
+                (KEY_ENV_KEYCLOAK_SSL_VERIFY, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_SSL_VERIFY),
+                (KEY_ENV_KEYCLOAK_CLIENT_ID, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_ID),
+                (KEY_ENV_KEYCLOAK_CLIENT_SECRET, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_SECRET),
+                (KEY_ENV_KC_BOOTSTRAP_ADMIN_USERNAME, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_USER),
+                (KEY_ENV_KC_BOOTSTRAP_ADMIN_PASSWORD, KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD),
+                (KEY_ENV_NGINX_REQUIRE_GROUP, KEY_CONFIG_ITEM_AUTH_REQUIRE_GROUP),
+                (KEY_ENV_NGINX_REQUIRE_ROLE, KEY_CONFIG_ITEM_AUTH_REQUIRE_ROLE),
+                (KEY_ENV_ROLE_BASED_ACCESS, KEY_CONFIG_ITEM_AUTH_ROLE_BASED_ACCESS),
+                (KEY_ENV_ARKIME_PASSWORD_SECRET, KEY_CONFIG_ITEM_AUTH_ARKIME_PASSWORD_SECRET),
+                (KEY_ENV_ARKIME_WISE_CONFIG_PIN_CODE, KEY_CONFIG_ITEM_AUTH_ARKIME_WISE_PIN),
+            ):
+                self.env_var_by_map_key[env_key].config_items = [item_key]
 
             # Nginx
             self.env_var_by_map_key[KEY_ENV_NGINX_SSL].config_items = [KEY_CONFIG_ITEM_NGINX_SSL]
@@ -790,6 +855,8 @@ class EnvMapper:
             env_var_instance.reverse_transform = hook.reverse
         if hook.reverse_noop:
             env_var_instance.reverse_noop = True
+        if hook.forward_noop:
+            env_var_instance.forward_noop = True
 
     def get_env_variable(self, map_key_constant_value: str) -> Optional[EnvVariable]:
         """

@@ -229,11 +229,11 @@ class TestValidationRequired(unittest.TestCase):
         ):
             self.assertTrue(self.cfg.is_item_visible(key), key)
             self.assertEqual(self.cfg.get_value(key), "", key)
-        self.assertEqual(validate_required(self.cfg), [])
+        self.assertEqual(validate_required(self.cfg, include_admin_account=False), [])
 
         # setting just one of them is fine too
         self.cfg.set_value(KEY_CONFIG_ITEM_PCAP_DIR, "/data/pcap")
-        self.assertEqual(validate_required(self.cfg), [])
+        self.assertEqual(validate_required(self.cfg, include_admin_account=False), [])
 
     # ---------------------- Index/Snapshot directories ----------------------
     def test_index_dirs_optional_when_not_using_defaults_for_malcolm_local(self):

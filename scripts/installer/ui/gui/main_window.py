@@ -203,28 +203,7 @@ class MainWindow:
         )
         self._logo_label.pack(side="left", padx=(10, 15))
 
-        # Profile name and subtitle
-        text_frame = customtkinter.CTkFrame(header_frame, **LAYOUT_FRAME)
-        text_frame.pack(side="left", fill="y", padx=5)
-
-        title_label = customtkinter.CTkLabel(
-            text_frame,
-            text=f"{profile_display_name(self.selected_profile)} Configuration",
-            font=("Helvetica", 18, "bold"),
-            anchor="w",
-        )
-        title_label.pack(anchor="w", pady=(15, 0))
-
-        subtitle_label = customtkinter.CTkLabel(
-            text_frame,
-            text="Network Traffic Analysis Tool Suite",
-            font=("Helvetica", 12),
-            text_color="gray",
-            anchor="w",
-        )
-        subtitle_label.pack(anchor="w")
-
-        # Appearance toggle on right
+        # Appearance toggle on right (packed before the text, so a long subtitle can't push it off)
         appearance_frame = customtkinter.CTkFrame(header_frame, **LAYOUT_FRAME)
         appearance_frame.pack(side="right", padx=10)
 
@@ -246,6 +225,35 @@ class MainWindow:
         )
         appearance_switch.pack(side="left")
         appearance_switch.select() if self._is_dark_mode() else appearance_switch.deselect()
+
+        # Profile name and subtitle
+        text_frame = customtkinter.CTkFrame(header_frame, **LAYOUT_FRAME)
+        text_frame.pack(side="left", fill="both", expand=True, padx=5)
+
+        title_label = customtkinter.CTkLabel(
+            text_frame,
+            text=self._header_title(),
+            font=("Helvetica", 18, "bold"),
+            anchor="w",
+        )
+        title_label.pack(anchor="w", pady=(15, 0))
+        self._title_label = title_label
+
+        subtitle_label = customtkinter.CTkLabel(
+            text_frame,
+            text=getattr(self.malcolm_config, "context_note", None) or "Network Traffic Analysis Tool Suite",
+            font=("Helvetica", 12),
+            text_color="gray",
+            anchor="w",
+            justify="left",
+            wraplength=560,
+        )
+        subtitle_label.pack(anchor="w")
+        self._subtitle_label = subtitle_label
+
+    def _header_title(self) -> str:
+        kind = "Authentication" if getattr(self.malcolm_config, "auth_only", False) else "Configuration"
+        return f"{profile_display_name(self.selected_profile)} {kind}"
 
     def _is_dark_mode(self) -> bool:
         """Return True if the current appearance mode is dark."""
@@ -1044,6 +1052,12 @@ class MainWindow:
         """Swap tab view back to configuration tabs (used on validation re-entry)."""
         if main_menu_keys is not None:
             self.main_menu_keys = main_menu_keys
+        if getattr(self, "_subtitle_label", None) is not None:
+            self._subtitle_label.configure(
+                text=getattr(self.malcolm_config, "context_note", None) or "Network Traffic Analysis Tool Suite"
+            )
+        if getattr(self, "_title_label", None) is not None:
+            self._title_label.configure(text=self._header_title())
         self.phase = "config"
         self.result = False
         self._rebuild_tab_view()

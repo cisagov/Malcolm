@@ -79,6 +79,7 @@ KEY_CONFIG_ITEM_NETBOX_LOGSTASH_AUTO_CREATE_PREFIX = "netboxLogstashAutoCreatePr
 KEY_CONFIG_ITEM_NETBOX_AUTO_POPULATE_SUBNET_FILTER = "netboxAutoPopulateSubnetFilter"
 KEY_CONFIG_ITEM_NETBOX_SITE_NAME = "netboxSiteName"
 KEY_CONFIG_ITEM_NETBOX_URL = "netboxUrl"
+KEY_CONFIG_ITEM_NETBOX_TOKEN = "netboxToken"
 KEY_CONFIG_ITEM_NETBOX_SSL_VERIFY = "netboxSslVerify"
 
 # Network options
@@ -118,6 +119,10 @@ KEY_CONFIG_ITEM_SYSLOG_UDP_PORT = "syslogUdpPort"
 
 # OpenSearch options
 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE = "opensearchPrimaryMode"
+KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME = "opensearchPrimaryUsername"
+KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD = "opensearchPrimaryPassword"
+KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME = "opensearchSecondaryUsername"
+KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD = "opensearchSecondaryPassword"
 KEY_CONFIG_ITEM_OS_MEMORY = "osMemory"
 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL = "opensearchPrimaryUrl"
 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY = "opensearchPrimarySslVerify"
@@ -168,6 +173,50 @@ KEY_CONFIG_ITEM_ZEEK_INTEL_CRON_EXPRESSION = "zeekIntelCronExpression"
 KEY_CONFIG_ITEM_ZEEK_INTEL_ITEM_EXPIRATION = "zeekIntelItemExpiration"
 KEY_CONFIG_ITEM_ZEEK_INTEL_LIVE = "zeekIntelLive"
 KEY_CONFIG_ITEM_ZEEK_INTEL_OFFLINE = "zeekIntelOffline"
+
+# authentication and authorization
+KEY_CONFIG_ITEM_AUTH_MODE = "authMode"
+KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME = "authAdminUsername"
+KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD = "authAdminPassword"
+KEY_CONFIG_ITEM_AUTH_LDAP_START_TLS = "authLdapStartTls"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REALM = "authKeycloakRealm"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REDIRECT_URI = "authKeycloakRedirectUri"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_URL = "authKeycloakUrl"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_SSL_VERIFY = "authKeycloakSslVerify"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_ID = "authKeycloakClientId"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_SECRET = "authKeycloakClientSecret"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_USER = "authKeycloakBootstrapUser"
+KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD = "authKeycloakBootstrapPassword"
+KEY_CONFIG_ITEM_AUTH_REQUIRE_GROUP = "authRequireGroup"
+KEY_CONFIG_ITEM_AUTH_REQUIRE_ROLE = "authRequireRole"
+KEY_CONFIG_ITEM_AUTH_ROLE_BASED_ACCESS = "authRoleBasedAccess"
+KEY_CONFIG_ITEM_AUTH_ARKIME_PASSWORD_SECRET = "authArkimePasswordSecret"
+KEY_CONFIG_ITEM_AUTH_ARKIME_WISE_PIN = "authArkimeWisePin"
+KEY_CONFIG_ITEM_AUTH_LDAP_SERVER_TYPE = "authLdapServerType"
+# OpenSearch Alerting email sender account (stored in the OpenSearch keystore)
+KEY_CONFIG_ITEM_AUTH_EMAIL_SENDER = "authEmailSender"
+KEY_CONFIG_ITEM_AUTH_EMAIL_USERNAME = "authEmailUsername"
+KEY_CONFIG_ITEM_AUTH_EMAIL_PASSWORD = "authEmailPassword"
+# one-shot requests to replace what the auth provisioning step generated
+KEY_CONFIG_ITEM_AUTH_REGENERATE = "authRegenerate"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_WEBCERTS = "authRegenerateWebCerts"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_FWCERTS = "authRegenerateFwCerts"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_LOCALOS = "authRegenerateLocalOpenSearch"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_POSTGRES = "authRegeneratePostgres"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_NETBOX = "authRegenerateNetBox"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_KEYCLOAKDB = "authRegenerateKeycloakDb"
+KEY_CONFIG_ITEM_AUTH_REGENERATE_VALKEY = "authRegenerateValkey"
+
+# a settings file's "regenerate" list names these (the auth provisioning steps' keys)
+REGENERATE_ITEM_KEYS_BY_TARGET = {
+    "webcerts": KEY_CONFIG_ITEM_AUTH_REGENERATE_WEBCERTS,
+    "fwcerts": KEY_CONFIG_ITEM_AUTH_REGENERATE_FWCERTS,
+    "localos": KEY_CONFIG_ITEM_AUTH_REGENERATE_LOCALOS,
+    "postgres": KEY_CONFIG_ITEM_AUTH_REGENERATE_POSTGRES,
+    "netbox": KEY_CONFIG_ITEM_AUTH_REGENERATE_NETBOX,
+    "keycloakdb": KEY_CONFIG_ITEM_AUTH_REGENERATE_KEYCLOAKDB,
+    "valkey": KEY_CONFIG_ITEM_AUTH_REGENERATE_VALKEY,
+}
 
 
 def get_configuration_item_keys_dict():

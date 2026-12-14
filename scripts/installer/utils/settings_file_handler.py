@@ -5,6 +5,21 @@
 
 """Read and write settings (JSON/YAML) for MalcolmConfig and InstallContext."""
 
+from scripts.installer.core.config_item import is_not_exported
+from scripts.installer.utils.identity_files import collect_identity
+from scripts.installer.utils.settings_crypto import (
+    CRYPTOGRAPHY_MISSING,
+    cryptography_available,
+    decrypt_settings,
+    encrypt_settings,
+    is_encrypted_settings,
+)
+from scripts.installer.utils.settings_scope import SettingsScope, filter_env_text, item_in_scope
+from scripts.installer.configs.constants.configuration_item_keys import (
+    KEY_CONFIG_ITEM_AUTH_REGENERATE,
+    REGENERATE_ITEM_KEYS_BY_TARGET,
+)
+import base64
 import os
 import json
 import datetime
@@ -62,11 +77,18 @@ class SettingsFileHandler:
         """
         self.malcolm_config = malcolm_config
         self.install_context = install_context or InstallContext()
+        # from the last load_from_file: the .env backup ("raw", limited to the scope) and the
+        #   identity files (only from an encrypted file, and only for scopes that include auth)
+        self.loaded_raw: Optional[Dict[str, Any]] = None
+        self.loaded_identity: Optional[Dict[str, Any]] = None
+        self.loaded_encrypted = False
 
     def load_from_file(
         self,
         settings_file_path: str,
         config_only: Optional[bool] = False,
+        password: Optional[str] = None,
+        scope: SettingsScope = SettingsScope.ALL,
     ) -> Dict[str, List[str]]:
         """Load configuration from JSON/YAML settings file.
 
@@ -76,6 +98,9 @@ class SettingsFileHandler:
 
         Args:
             settings_file_path: Path to the settings file (JSON or YAML)
+            config_only: Skip the installation section
+            password: Password for an encrypted settings file
+            scope: Which part of the configuration to import (settings outside it are ignored)
 
         Returns:
             Dictionary with keys 'missing_configuration' and 'missing_installation'
@@ -95,6 +120,12 @@ class SettingsFileHandler:
         if not isinstance(settings_data, dict):
             raise FileOperationError(f"Settings file must contain a dictionary/object at root level: {settings_file_path}")
 
+        self.loaded_encrypted = is_encrypted_settings(settings_data)
+        if self.loaded_encrypted:
+            settings_data = decrypt_settings(settings_data, password)
+        self.loaded_raw = None
+        self.loaded_identity = None
+
         missing_items = {"missing_configuration": [], "missing_installation": []}
 
         format_version = (settings_data.get("metadata") or {}).get("format_version", 1)
@@ -111,14 +142,27 @@ class SettingsFileHandler:
             configuration_section = settings_data.get("configuration", {})
             if isinstance(configuration_section, dict):
                 missing_items["missing_configuration"] = self._load_configuration_section(
-                    configuration_section, settings_path.name
+                    configuration_section, settings_path.name, scope
                 )
             raw_section = settings_data.get("raw", {})
             if isinstance(raw_section, dict) and raw_section:
-                self._load_raw_section(raw_section)
+                self.loaded_raw = self._scoped_raw(raw_section, scope)
+                if self.loaded_raw:
+                    self._load_raw_section(self.loaded_raw)
+            if ("regenerate" in settings_data) and scope.includes_auth:
+                self._load_regenerate_list(settings_data.get("regenerate"), settings_path.name)
+
+        if scope.includes_auth and isinstance(settings_data.get("identity"), dict) and settings_data["identity"]:
+            if self.loaded_encrypted:
+                self.loaded_identity = settings_data["identity"]
+            else:
+                InstallerLogger.warning(
+                    f"Ignoring the identity files in {settings_path.name}: "
+                    "they're only used from an encrypted settings file"
+                )
 
         # process installation section
-        if not config_only:
+        if (not config_only) and scope.includes_config:
             installation_section = settings_data.get("installation", {})
             if isinstance(installation_section, dict):
                 missing_items["missing_installation"] = self._load_installation_section(installation_section)
@@ -131,12 +175,27 @@ class SettingsFileHandler:
         file_format: str = "auto",
         config_only: Optional[bool] = False,
         include_raw_envs: Optional[bool] = True,
-    ) -> None:
+        scope: SettingsScope = SettingsScope.ALL,
+        password: Optional[str] = None,
+        include_identity: bool = True,
+        malcolm_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Save current configuration to JSON/YAML settings file.
 
         Args:
             settings_file_path: Path where to save the settings file
             file_format: Format to use ('json', 'yaml', or 'auto' to detect from extension)
+            config_only: Leave out the installation section
+            include_raw_envs: Include the .env backup ("raw")
+            scope: Which part of the configuration to export
+            password: Encrypt the file with this password (needs the cryptography package; without
+                      it the file is written unencrypted, with a warning)
+            include_identity: For an encrypted export whose scope includes auth, also include the
+                              identity files from malcolm_path (certificates, users, accounts)
+            malcolm_path: The Malcolm directory the identity files are read from
+
+        Returns:
+            {"encrypted": bool, "identity_files": int}
 
         Raises:
             FileOperationError: If file cannot be written
@@ -151,14 +210,32 @@ class SettingsFileHandler:
                 file_format = "json"
 
         # build settings structure
-        settings_data = self._build_settings_data(include_installation_items=not config_only)
+        settings_data = self._build_settings_data(
+            include_installation_items=(not config_only) and scope.includes_config, scope=scope
+        )
+        settings_data["metadata"]["scope"] = scope.value
 
         if (
             include_raw_envs
             and (raw_env_dir := (self.malcolm_config.config_dir_written or self.malcolm_config.config_dir_loaded))
             and os.path.isdir(raw_env_dir)
         ):
-            settings_data["raw"] = base64_encode_files_in_dir(raw_env_dir, "*.env")
+            settings_data["raw"] = self._scoped_raw(base64_encode_files_in_dir(raw_env_dir, "*.env"), scope)
+
+        result = {"encrypted": False, "identity_files": 0}
+        if password and not cryptography_available():
+            InstallerLogger.warning(f"{CRYPTOGRAPHY_MISSING}; writing {settings_path.name} unencrypted instead")
+            password = None
+        if password:
+            if include_identity and scope.includes_auth and malcolm_path:
+                settings_data["identity"] = collect_identity(malcolm_path)
+                result["identity_files"] = len(settings_data["identity"])
+            settings_data = encrypt_settings(settings_data, password)
+            result["encrypted"] = True
+        elif scope.includes_auth:
+            InstallerLogger.warning(
+                f"{settings_path.name} isn't encrypted, and it holds passwords and other secrets in plain text"
+            )
 
         # write to file
         try:
@@ -172,9 +249,12 @@ class SettingsFileHandler:
                 with open(settings_path, "w") as f:
                     json.dump(settings_data, f, indent=2, sort_keys=True)
 
-            InstallerLogger.debug(f"Settings saved to {settings_file_path} {config_only=}")
+            if result["encrypted"] or scope.includes_auth:
+                os.chmod(settings_path, 0o600)
+            InstallerLogger.debug(f"Settings saved to {settings_file_path} {config_only=} {scope=} {result=}")
         except Exception as e:
             raise FileOperationError(f"Failed to write settings file {settings_file_path}: {e}")
+        return result
 
     def generate_default_export_filename(self, file_format: str = "json") -> str:
         """Generate a default export filename with timestamp.
@@ -252,7 +332,28 @@ class SettingsFileHandler:
         except Exception as e:
             raise FileOperationError(f"Failed to parse settings file {settings_path}: {e}")
 
-    def _load_configuration_section(self, configuration_section: Dict[str, Any], file_name: str = "") -> List[str]:
+    def _scoped_raw(self, raw_section: Dict[str, Any], scope: SettingsScope) -> Dict[str, Any]:
+        """The raw section's .env files, limited to the variables in scope."""
+        if scope == SettingsScope.ALL:
+            return raw_section
+        env_mapper = self.malcolm_config.get_env_mapper()
+        scoped = {}
+        for file_name, encoded in raw_section.items():
+            try:
+                text = base64.b64decode(str(encoded)).decode("utf-8")
+            except Exception:
+                continue
+            filtered = filter_env_text(text, os.path.basename(file_name), scope, env_mapper)
+            if filtered is not None:
+                scoped[file_name] = base64.b64encode(filtered.encode("utf-8")).decode("ascii")
+        return scoped
+
+    def _load_configuration_section(
+        self,
+        configuration_section: Dict[str, Any],
+        file_name: str = "",
+        scope: SettingsScope = SettingsScope.ALL,
+    ) -> List[str]:
         """Load configuration section and apply to MalcolmConfig (inside a bulk_load).
 
         Args:
@@ -266,6 +367,8 @@ class SettingsFileHandler:
 
         # apply settings to MalcolmConfig (normalization and validation are done by MalcolmConfig)
         for key, value in configuration_section.items():
+            if not item_in_scope(key, scope):
+                continue
             if self.malcolm_config.get_item(key) is not None:
                 # the sentinel means the exported value was empty, i.e., the item's default
                 self.malcolm_config.load_value(
@@ -279,10 +382,13 @@ class SettingsFileHandler:
 
         # identify configuration items absent from the settings file, which use defaults
         for item_key, item in self.malcolm_config.get_all_config_items().items():
-            if item_key not in configuration_section:
+            # write-only and one-shot items are never exported, so their absence isn't worth reporting
+            if (item_key not in configuration_section) and item_in_scope(item_key, scope) and not is_not_exported(item):
                 missing_configuration.append(item_key)
                 InstallerLogger.debug(
-                    f"Configuration item {item_key} not found in settings file, using default: {item.get_value()}"
+                    "Configuration item "
+                    f"{item_key} not found in settings file, using default: "
+                    f"{self.malcolm_config.loggable_value(item_key, item.get_value())}"
                 )
 
         return missing_configuration
@@ -358,7 +464,33 @@ class SettingsFileHandler:
             )
         return section
 
-    def _build_settings_data(self, include_installation_items: bool) -> Dict[str, Any]:
+    def _load_regenerate_list(self, targets: Any, file_name: str) -> None:
+        """A settings file's "regenerate" list (e.g., ["webcerts", "postgres"]) asks this run to replace
+        those generated certificates or passwords, like the one-shot authRegenerate* settings. It's
+        honored on import and never exported, so re-importing an exported file regenerates nothing.
+        Listing internal passwords counts as agreeing to replace ones a database may already use."""
+        if not isinstance(targets, list):
+            InstallerLogger.warning(f'Ignoring "regenerate" in {file_name}: it should be a list')
+            return
+        requested = False
+        for target in targets:
+            item_key = REGENERATE_ITEM_KEYS_BY_TARGET.get(str(target).strip().lower())
+            if item_key is None:
+                InstallerLogger.warning(
+                    f'Unknown "regenerate" entry in {file_name}: {target} '
+                    f"(expected one of {', '.join(REGENERATE_ITEM_KEYS_BY_TARGET)})"
+                )
+                continue
+            self.malcolm_config.load_value(item_key, True, LoadSource.SETTINGS_FILE, detail=f"{file_name} regenerate")
+            requested = True
+        if requested:
+            self.malcolm_config.load_value(
+                KEY_CONFIG_ITEM_AUTH_REGENERATE, True, LoadSource.SETTINGS_FILE, detail=f"{file_name} regenerate"
+            )
+
+    def _build_settings_data(
+        self, include_installation_items: bool, scope: SettingsScope = SettingsScope.ALL
+    ) -> Dict[str, Any]:
         """Build the settings data structure for saving.
 
         Args:
@@ -379,6 +511,11 @@ class SettingsFileHandler:
 
         # add ALL configuration items from MalcolmConfig.items dictionary
         for key, item in self.malcolm_config.get_all_config_items().items():
+            # a write-only item's value is a new secret to store (e.g., an administrator password,
+            #   kept only as a hash), and a one-shot item is a request for one run (e.g., regenerate
+            #   a certificate); neither is part of the configuration, but either can be imported
+            if is_not_exported(item) or not item_in_scope(key, scope):
+                continue
             value = item.get_value()
 
             # a blank the user chose is a real value for items that accept blanks

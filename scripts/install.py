@@ -4,7 +4,7 @@
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 
 import argparse
-import json
+import glob
 import os
 import pathlib
 import secrets
@@ -35,7 +35,6 @@ from scripts.malcolm_constants import (
     PROFILE_MALCOLM,
     PROFILE_HEDGEHOG,
     PresentationMode,
-    SettingsFileFormat,
 )
 
 from scripts.malcolm_common import (
@@ -43,8 +42,8 @@ from scripts.malcolm_common import (
     ClearScreen,
     DoDynamicImport,
     DotEnvDynamic,
-    DumpYaml,
     get_default_config_dir,
+    get_malcolm_dir,
     get_platform_name,
     IsDockerComposeFile,
     LoadYamlOrJson,
@@ -55,7 +54,6 @@ from scripts.malcolm_common import (
     YAMLDynamic,
 )
 from scripts.malcolm_utils import (
-    base64_encode_files_in_dir,
     ChownRecursive,
     get_main_script_dir,
     LoadFileIfJson,
@@ -73,11 +71,13 @@ from scripts.installer.configs.constants.installation_item_keys import *
 from scripts.installer.configs.constants.configuration_item_keys import *
 from scripts.installer.configs.constants.enums import InstallerResult, ControlFlow, SummaryChoice
 from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
+from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
 
 from scripts.installer.core.malcolm_config import LoadSource, MalcolmConfig
 from scripts.installer.core.install_context import InstallContext
 from scripts.installer.platforms.base import format_restart_notice
 from scripts.installer.core.validation import (
+    admin_account_issues,
     validate_required,
     format_validation_summary,
 )
@@ -90,6 +90,7 @@ from scripts.installer.ui.tui.tui_installer_ui import TUIInstallerUI
 
 from scripts.installer.utils.artifact_utils import decide_and_handle_artifacts
 from scripts.installer.utils.env_file_utils import write_configuration_files
+from scripts.installer.actions.auth_provisioning import compose_context_for, provision_auth_files
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.utils.host_memory_preflight import (
     host_memory_check_applies,
@@ -97,6 +98,9 @@ from scripts.installer.utils.host_memory_preflight import (
     low_memory_warning,
 )
 from scripts.installer.utils.settings_file_handler import SettingsFileHandler
+from scripts.installer.utils.identity_files import restore_identity
+from scripts.installer.utils.settings_crypto import is_encrypted_settings, read_password_file
+from scripts.installer.utils.settings_scope import SettingsScope, env_var_is_auth
 
 ###################################################################################################
 SCRIPT_NAME = os.path.basename(__file__)
@@ -345,7 +349,9 @@ def load_configuration_sources(
     settings_config_only: bool,
     env_dir: Optional[str],
     compose_file: Optional[str],
-) -> Optional[Dict[str, List[str]]]:
+    settings_password: Optional[str] = None,
+    settings_scope: SettingsScope = SettingsScope.ALL,
+) -> Tuple[Optional[Dict[str, List[str]]], Optional[SettingsFileHandler]]:
     """Load every configuration source as one operation.
 
     Precedence, highest first (see LoadSource): values determined by the command line, the imported
@@ -361,16 +367,25 @@ def load_configuration_sources(
         settings_config_only: Only import the configuration section of the settings file
         env_dir: Directory of existing .env files to load, if any
         compose_file: -f/--configure-file, if given
+        settings_password: Password for an encrypted settings file
+        settings_scope: Which part of the settings file to import (--settings-scope)
 
     Returns:
-        The settings file's missing-item report (None if no settings file). Exits on load failure.
+        (the settings file's missing-item report, the handler that loaded it), both None without a
+        settings file. The handler holds the file's .env backup and identity files for saving.
+        Exits on load failure.
     """
     missing_items = None
+    settings_handler = None
     with malcolm_config.bulk_load():
         if settings_file:
             try:
-                missing_items = SettingsFileHandler(malcolm_config, install_context).load_from_file(
-                    settings_file, config_only=settings_config_only
+                settings_handler = SettingsFileHandler(malcolm_config, install_context)
+                missing_items = settings_handler.load_from_file(
+                    settings_file,
+                    config_only=settings_config_only,
+                    password=settings_password,
+                    scope=settings_scope,
                 )
                 InstallerLogger.info(f"Successfully loaded settings from: {settings_file}") # fmt: skip
             except Exception as e:
@@ -380,6 +395,7 @@ def load_configuration_sources(
         if env_dir:
             try:
                 malcolm_config.load_from_env_files(env_dir)
+                malcolm_config.load_from_auth_files(get_malcolm_dir())
                 InstallerLogger.info(f"Loaded existing .env files from: {env_dir}") # fmt: skip
             except Exception as e:
                 InstallerLogger.error(f"Failed to load .env files from {env_dir}: {e}") # fmt: skip
@@ -393,7 +409,56 @@ def load_configuration_sources(
 
         handle_artifact_path_preseed_file(malcolm_config)
 
-    return missing_items
+    return missing_items, settings_handler
+
+
+SETTINGS_PASSWORD_ENV = "MALCOLM_SETTINGS_PASSWORD"
+
+
+def settings_password_from_args(parsed_args) -> Optional[str]:
+    """The settings file password from --settings-password-file or MALCOLM_SETTINGS_PASSWORD."""
+    if getattr(parsed_args, "settingsPasswordFile", None):
+        try:
+            return read_password_file(parsed_args.settingsPasswordFile) or None
+        except Exception as e:
+            InstallerLogger.error(f"Could not read the settings password file {parsed_args.settingsPasswordFile}: {e}")
+            sys.exit(1)
+    return os.environ.get(SETTINGS_PASSWORD_ENV) or None
+
+
+def settings_password_for_import(parsed_args, settings_file: Optional[str], ui_impl) -> Optional[str]:
+    """The password to decrypt settings_file, if it's encrypted: from the arguments or the
+    environment, or asked for when there's a user interface."""
+    if not settings_file:
+        return None
+    if password := settings_password_from_args(parsed_args):
+        return password
+    try:
+        data, _ = LoadYamlOrJson(settings_file)
+    except Exception:
+        return None  # the load reports the problem
+    if is_encrypted_settings(data) and (ui_impl is not None):
+        return ui_impl.ask_password(f"Password for the encrypted settings file {os.path.basename(settings_file)}")
+    return None
+
+
+def settings_password_for_export(parsed_args, ui_impl) -> Tuple[bool, Optional[str]]:
+    """(go ahead, password) for an export: the password from the arguments or the environment, or,
+    with a user interface, asked for (twice; blank exports unencrypted). A mismatch cancels."""
+    if password := settings_password_from_args(parsed_args):
+        return True, password
+    if ui_impl is None:
+        return True, None
+    password = ui_impl.ask_password(
+        "Password to encrypt the exported settings file (leave blank to save it unencrypted, with any "
+        "passwords in it in plain text)"
+    )
+    if not password:
+        return True, None
+    if ui_impl.ask_password("Password to encrypt the exported settings file (again)") != password:
+        ui_impl.display_error("The two passwords didn't match, so the settings file wasn't exported.")
+        return False, None
+    return True, password
 
 
 def handle_config_directories_gui_mode(
@@ -492,6 +557,34 @@ def handle_config_directories_gui_mode(
             root.destroy()
 
 
+def run_container_provisioning(malcolm_config, config_dir: str, parsed_args, platform_installer) -> None:
+    """The auth provisioning steps that run a tool in one of Malcolm's containers (e.g., storing an
+    email sender account in OpenSearch's keystore). Nothing happens unless one of them has work."""
+    compose_file = parsed_args.malcolmComposeFile or os.path.join(get_malcolm_dir(), "docker-compose.yml")
+
+    def context():
+        try:
+            return compose_context_for(
+                malcolm_config, config_dir, compose_file, platform_installer, debug=bool(parsed_args.debug)
+            )
+        except Exception as e:
+            InstallerLogger.debug(f"Could not set up the container runtime for the auth provisioning steps: {e}")
+            return None
+
+    provision_auth_files(malcolm_config, config_dir, phase='containers', compose_context=context)
+
+
+def auth_context_note(malcolm_config) -> str:
+    """For install.py --auth: the settings around authentication that it doesn't change."""
+    profile = malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE)
+    if profile == PROFILE_MALCOLM:
+        primary = malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE) or "opensearch-local"
+        netbox = malcolm_config.get_value(KEY_CONFIG_ITEM_NETBOX_MODE) or "disabled"
+        return f"Document store: {primary} · NetBox: {netbox} (change these with ./scripts/configure)"
+    url = malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL) or "not set"
+    return f"Malcolm's OpenSearch: {url} (change it with ./scripts/configure)"
+
+
 def run_interactive_configuration(ui_impl, malcolm_config, install_context, debug_mode: bool) -> bool:
     """Run the configuration menu until the required settings are filled in.
 
@@ -501,7 +594,9 @@ def run_interactive_configuration(ui_impl, malcolm_config, install_context, debu
         config_success = ui_impl.run_configuration_menu(
             malcolm_config,
             install_context,
-            main_menu_keys=MAIN_MENU_ITEM_KEYS,
+            main_menu_keys=(
+                [KEY_MENU_ITEM_AUTHENTICATION] if getattr(malcolm_config, "auth_only", False) else MAIN_MENU_ITEM_KEYS
+            ),
             debug_mode=debug_mode,
         )
         if not config_success:
@@ -529,16 +624,23 @@ def run_interactive_configuration(ui_impl, malcolm_config, install_context, debu
             return False
 
 
-def handle_config_export(parsed_args, malcolm_config, install_context):
+def handle_config_export(parsed_args, malcolm_config, install_context, ui_impl=None):
     """Handle configuration export if --export-config was specified.
+
+    Runs after the configuration is saved (or in place of saving, in a dry run), so the export's
+    .env backup and identity files are the ones just written.
 
     Args:
         parsed_args: Parsed command line arguments
         malcolm_config: MalcolmConfig instance with user's choices
         install_context: InstallContext instance with installation choices
+        ui_impl: User interface to ask for an encryption password (None: don't ask)
     """
     result = None
     if parsed_args.exportMalcolmConfigFile is not None:
+        go_ahead, password = settings_password_for_export(parsed_args, ui_impl)
+        if not go_ahead:
+            return None
         try:
             settings_handler = SettingsFileHandler(malcolm_config, install_context)
 
@@ -551,11 +653,24 @@ def handle_config_export(parsed_args, malcolm_config, install_context):
                 export_filename = parsed_args.exportMalcolmConfigFile
 
             # save settings to file
-            settings_handler.save_to_file(
-                export_filename, config_only=parsed_args.configOnly or install_context.config_only
+            saved = settings_handler.save_to_file(
+                export_filename,
+                config_only=parsed_args.configOnly or install_context.config_only,
+                scope=SettingsScope.parse(getattr(parsed_args, "settingsScope", None)),
+                password=password,
+                include_identity=not getattr(parsed_args, "exportWithoutIdentity", False),
+                malcolm_path=get_malcolm_dir(),
             )
             result = export_filename
-            InstallerLogger.info(f"Configuration exported successfully to: {export_filename}")
+            details = []
+            if saved.get("encrypted"):
+                details.append("encrypted")
+                if saved.get("identity_files"):
+                    details.append(f"with {saved['identity_files']} identity file(s)")
+            InstallerLogger.info(
+                f"Configuration exported successfully to: {export_filename}"
+                + (f" ({', '.join(details)})" if details else "")
+            )
 
         except Exception as e:
             InstallerLogger.error(
@@ -720,8 +835,11 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
 def show_host_memory_warning(malcolm_config, ui_impl, presentation_mode: PresentationMode) -> bool:
     """Warn before config export/write when this host is clearly too small for the full local stack.
 
-    Read-only: never changes settings. Skipped for Hedgehog and a remote primary OpenSearch.
+    Read-only: never changes settings. Skipped for Hedgehog, a remote primary OpenSearch, and when
+    only authentication is being configured (--auth).
     """
+    if getattr(malcolm_config, "auth_only", False):
+        return False
     if not host_memory_check_applies(
         malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE),
         malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE),
@@ -758,6 +876,16 @@ def main():
             parsed_args.configOnly = True
         if getattr(parsed_args, "gui", False):
             parsed_args.skipSplash = True
+        if getattr(parsed_args, "authOnly", False):
+            # configuring authentication alone: on the existing configuration, writing only its files
+            if parsed_args.use_defaults:
+                InstallerLogger.error("--auth works on the existing configuration, so it can't be used with --defaults")
+                sys.exit(2)
+            parsed_args.configOnly = True
+            parsed_args.skipSplash = True
+            parsed_args.settingsScope = SettingsScope.AUTH.value
+            if parsed_args.importMalcolmConfigFile is None:
+                parsed_args.loadExistingEnv = True
     except Exception as e:
         InstallerLogger.error(f"Failed to parse arguments: {e}")
         sys.exit(1)
@@ -959,6 +1087,13 @@ def main():
     else:
         dirs.output_dir = get_default_config_dir()
 
+    if getattr(parsed_args, "authOnly", False) and not glob.glob(os.path.join(dirs.output_dir, "*.env")):
+        InstallerLogger.error(
+            f"There's no Malcolm configuration in {dirs.output_dir} yet. Run ./scripts/configure first, "
+            "then ./scripts/auth_setup (or install.py --auth) to change its authentication."
+        )
+        sys.exit(1)
+
     # Handle config directory setup based on presentation mode
     env_dir_to_load = None
     if presentation_mode == PresentationMode.MODE_GUI:
@@ -1010,14 +1145,19 @@ def main():
             sys.exit(1)
 
     # load the imported settings file, existing .env and compose files, and ISO defaults together
-    missing_items = load_configuration_sources(
+    missing_items, settings_handler = load_configuration_sources(
         malcolm_config,
         install_context,
         imported_config_file,
         bool(parsed_args.configOnly or install_context.config_only),
         env_dir_to_load,
         parsed_args.malcolmComposeFile,
+        settings_password=settings_password_for_import(parsed_args, imported_config_file, ui_impl),
+        settings_scope=SettingsScope.parse(getattr(parsed_args, "settingsScope", None)),
     )
+    if getattr(parsed_args, "authOnly", False):
+        malcolm_config.enable_auth_only(auth_context_note(malcolm_config))
+
     if missing_items:
         # report settings file items that weren't in the file
         if missing_items["missing_configuration"]:
@@ -1061,10 +1201,6 @@ def main():
             # Surface unsupported local host memory before exporting or saving settings.
             show_host_memory_warning(malcolm_config, ui_impl, presentation_mode)
 
-            # Export configuration to malcolm config file if requested (no writes to env yet)
-            if parsed_args.exportMalcolmConfigFile is not None:
-                exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context)
-
             # Final summary and confirmation
             try:
                 choice = SummaryChoice.from_result(
@@ -1097,18 +1233,21 @@ def main():
 
     else:
         # Silent/non-interactive: enforce validation before proceeding
-        issues = validate_required(malcolm_config)
+        issues = validate_required(malcolm_config, include_admin_account=False)
         if issues:
             summary = format_validation_summary(issues)
             InstallerLogger.error(summary)
             sys.exit(2)
+        # without an administrator account the configuration is still saved; start() asks for one
+        if admin_issues := admin_account_issues(malcolm_config):
+            InstallerLogger.warning(
+                "No administrator account is configured ("
+                + "; ".join(f"{i.label}: {i.message}" for i in admin_issues)
+                + "). Malcolm will ask for one when it starts, or set one with ./scripts/auth_setup."
+            )
 
         # Surface unsupported local host memory before exporting or saving settings.
         show_host_memory_warning(malcolm_config, ui_impl, presentation_mode)
-
-        # Export configuration to malcolm config file if requested (no writes to env yet)
-        if parsed_args.exportMalcolmConfigFile is not None:
-            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context)
 
     # Generate configuration files after configuration steps complete
     InstallerLogger.info(
@@ -1121,19 +1260,22 @@ def main():
         # if we imported a configuration from a .json/.yaml file earlier, its "raw" section holds the
         # .env files it was exported from. restoring them preserves the user's other settings/comments
         # that are in the .env files but are not known by MalcolmConfig
-        raw_envs = None
-        if os.path.isfile(str(imported_config_file)):
-            imported_config_data, imported_config_format = LoadYamlOrJson(imported_config_file)
-            if isinstance(imported_config_data, dict) and isinstance(imported_config_data.get("raw"), dict):
-                raw_envs = imported_config_data["raw"]
+        raw_envs = settings_handler.loaded_raw if settings_handler else None
 
         # write the raw restore, the configuration, and any --extra settings all or nothing
         try:
+            env_mapper = malcolm_config.get_env_mapper()
             write_configuration_files(
                 malcolm_config,
                 dirs.output_dir,
                 raw_envs=raw_envs,
                 extras=getattr(parsed_args, "extraSettings", None),
+                # --auth writes only authentication's variables
+                env_var_filter=(
+                    (lambda file_name, variable: env_var_is_auth(file_name, variable, env_mapper))
+                    if malcolm_config.auth_only
+                    else None
+                ),
             )
         except Exception as e:
             InstallerLogger.error(f"Failed to save configuration to {dirs.output_dir}, no files were changed: {e}")
@@ -1147,9 +1289,38 @@ def main():
         pgid = malcolm_config.get_value(KEY_CONFIG_ITEM_PROCESS_GROUP_ID) or SYSTEM_INFO.get(
             "recommended_nonroot_gid", 0
         )
-        if needs_config_chown := (
+        needs_config_chown = bool(
             (SYSTEM_INFO.get('platform_name') in ("linux", "macos")) and (os.getuid() == 0) and puid and pgid
-        ):
+        )
+
+        # the identity files from an encrypted settings file (certificates, users, accounts) go in
+        #   before provisioning, so it sees them as present; regenerate requests still apply after
+        if settings_handler and settings_handler.loaded_identity:
+            try:
+                restored = restore_identity(
+                    settings_handler.loaded_identity,
+                    get_malcolm_dir(),
+                    owner=(int(puid), int(pgid)) if needs_config_chown else None,
+                )
+                InstallerLogger.info(f"Restored {len(restored)} identity file(s) from the settings file")
+            except Exception as e:
+                InstallerLogger.error(f"Could not restore the identity files from the settings file: {e}")
+
+        # certificates, internal passwords, etc. that the configuration needs and doesn't have yet
+        #   (files outside the config directory get their ownership set here; the config directory's
+        #   is set below)
+        provision_auth_files(
+            malcolm_config,
+            dirs.output_dir,
+            owner=(int(puid), int(pgid)) if needs_config_chown else None,
+        )
+
+        # for --configure (and --auth), the steps that run a tool in one of Malcolm's containers (the
+        #   OpenSearch keystore) run now, if its images are here; an install runs them afterward
+        if control_flow.is_config_only():
+            run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
+
+        if needs_config_chown:
             InstallerLogger.info(f"Setting ownership of {dirs.output_dir} directory to {puid}:{pgid}...")
             try:
                 ChownRecursive(dirs.output_dir, puid, pgid)
@@ -1163,25 +1334,18 @@ def main():
         except Exception:
             pass
 
-        # if we exported configuration to a file, update the "raw" section containing the base64-encoded
-        # .env files with these new/fresher .env files we just wrote out
-        if os.path.isfile(str(exported_config_file)):
-            exported_config_data, exported_config_format = LoadYamlOrJson(exported_config_file)
-            if (
-                isinstance(exported_config_data, dict)
-                and ("raw" in exported_config_data)
-                and exported_config_format != SettingsFileFormat.UNKNOWN
-            ):
-                exported_config_data["raw"] = base64_encode_files_in_dir(dirs.output_dir, "*.env")
-                if exported_config_data.get("raw"):
-                    if exported_config_format == SettingsFileFormat.YAML:
-                        DumpYaml(exported_config_data, exported_config_file)
-                    else:
-                        with open(exported_config_file, "w") as f:
-                            json.dump(exported_config_data, f, indent=2, sort_keys=True)
-                    InstallerLogger.info(
-                        f"Updated raw configuration in: {exported_config_file} ({exported_config_format.value})"
-                    )
+        # export the configuration just saved (its .env files and identity files), if asked to
+        if parsed_args.exportMalcolmConfigFile is not None:
+            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
+
+    elif control_flow.is_dry_run():
+        if settings_handler and settings_handler.loaded_identity:
+            for path in restore_identity(settings_handler.loaded_identity, get_malcolm_dir(), dry_run=True):
+                InstallerLogger.info(f"Dry run: would restore {path} from the settings file")
+        provision_auth_files(malcolm_config, dirs.output_dir, dry_run=True)
+        provision_auth_files(malcolm_config, dirs.output_dir, dry_run=True, phase='containers')
+        if parsed_args.exportMalcolmConfigFile is not None:
+            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
 
     # Run installation steps (dry-run skips body; config-only skips install steps)
     if control_flow.is_dry_run():
@@ -1224,6 +1388,10 @@ def main():
         )
     else:
         install_ok = run_installation()
+
+    # the authentication steps that need Malcolm's images (now installed)
+    if install_ok and not (control_flow.is_dry_run() or control_flow.is_config_only()):
+        run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
 
     # report final status according to control flow
     if control_flow.is_dry_run():
