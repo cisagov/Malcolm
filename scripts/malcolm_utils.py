@@ -1449,7 +1449,13 @@ def run_process(
     env=None,
     debug=False,
     logger=None,
+    redact_stdin=False,
 ):
+    """Run command, returning (exit code, output lines).
+
+    With debug, the command, its stdin (up to 80 characters) and its output are logged; pass
+    redact_stdin=True when stdin is a secret (a password, a token) to log only its length.
+    """
     retcode = -1
     output = []
     flat_command = list(flatten(get_iterable(command)))
@@ -1474,9 +1480,15 @@ def run_process(
             output.append("Command {} not found or unable to execute".format(flat_command))
 
     if debug:
+        if stdin and redact_stdin:
+            stdinStr = f"(<{len(stdin)} characters of input not shown>)"
+        elif stdin and isinstance(stdin, str):
+            stdinStr = "({})".format(stdin[:80] + bool(stdin[80:]) * '...')
+        else:
+            stdinStr = "()"
         dbgStr = "{}{} returned {}: {}".format(
             flat_command,
-            "({})".format(stdin[:80] + bool(stdin[80:]) * '...' if (stdin and isinstance(stdin, str)) else ""),
+            stdinStr,
             retcode,
             output,
         )
@@ -1488,7 +1500,9 @@ def run_process(
     if (retcode != 0) and retry and (retry > 0):
         # sleep then retry
         time.sleep(retrySleepSec)
-        return run_process(flat_command, stdout, stderr, stdin, retry - 1, retrySleepSec, cwd, env, debug, logger)
+        return run_process(
+            flat_command, stdout, stderr, stdin, retry - 1, retrySleepSec, cwd, env, debug, logger, redact_stdin
+        )
     else:
         return retcode, output
 

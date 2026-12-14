@@ -28,9 +28,11 @@ from scripts.malcolm_auth import (
     generate_transfer_client_certs,
     generate_web_certs,
     keystore_op,
+    keystore_settings,
     prepare_standalone_hedgehog,
     random_crypt_salt,
     replace_htpasswd_user,
+    service_running,
     set_admin_credentials,
     sha512_crypt,
     store_email_sender_credentials,
@@ -442,6 +444,7 @@ class TestKeystoreOp(AuthTestCase):
         self.keystore_dir = os.path.join(self.malcolm_path, 'opensearch')
         os.makedirs(self.keystore_dir)
         self.keystore = os.path.join(self.keystore_dir, 'opensearch.keystore')
+        self.write(os.path.join(self.config_dir, 'process.env'), 'PUID=1000\nPGID=1000\n')
         self.compose_file = os.path.join(self.malcolm_path, 'docker-compose.yml')
         self.write(
             self.compose_file,
@@ -467,53 +470,50 @@ class TestKeystoreOp(AuthTestCase):
         )
         self.calls = []
 
-    def _fake_run_process(self, running):
-        def fake(command, **kwargs):
-            self.calls.append((command, kwargs))
-            if 'ps' in command:
-                return 0, (['abc123'] if running else [])
-            with open(self.keystore, 'w') as f:
-                f.write('keystore')
-            return 0, ['ok']
+    def _fake_run_process(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        with open(self.keystore, 'w') as f:
+            f.write('keystore')
+        return 0, ['ok']
 
-        return fake
-
-    def test_exec_when_running(self):
-        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(True)):
-            success, results = keystore_op(self.ctx, 'opensearch', True, 'list')
+    def test_always_a_temporary_container(self):
+        # even with the service running, compose exec would replace the keystore symlink inside
+        # the container instead of changing the host file, so it's never used
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process):
+            success, results = keystore_op(self.ctx, 'opensearch', False, 'list')
         self.assertTrue(success)
         self.assertEqual(results, ['ok'])
-        command, kwargs = self.calls[-1]
-        self.assertEqual(command[:7], [('docker', 'compose'), '--profile', 'malcolm', '-f', self.compose_file, 'exec', '-u'])
-        self.assertEqual(command[-3:], ['opensearch', '/usr/share/opensearch/bin/opensearch-keystore', 'list'])
+        self.assertEqual(len(self.calls), 1)
+        command, kwargs = self.calls[0]
+        self.assertEqual(command[:3], ['docker', 'run', '--rm'])
+        self.assertNotIn('exec', command)
+        self.assertNotIn('-i', command)
+        self.assertEqual(command[command.index('--entrypoint') + 1], '/usr/share/opensearch/bin/opensearch-keystore')
+        self.assertEqual(command[command.index('-u') + 1], '1000:1000')
+        self.assertEqual(command[-2:], ['ghcr.io/idaholab/malcolm/opensearch:26.12.0', 'list'])
         self.assertEqual(kwargs['env']['TMPDIR'], '/tmp/malcolm-test')
 
-    def test_exec_with_stdin_is_noninteractive(self):
-        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(True)):
-            keystore_op(self.ctx, 'opensearch', True, 'add', 'k', '--stdin', stdin='value')
-        command, kwargs = self.calls[-1]
-        self.assertIn('-T', command)
-        self.assertEqual(kwargs['stdin'], 'value')
-
-    def test_run_when_stopped_drops_privileges(self):
-        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(False)):
-            success, _ = keystore_op(self.ctx, 'opensearch', True, 'create', stdin='N')
+    def test_drop_priv_and_stdin(self):
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process):
+            success, _ = keystore_op(self.ctx, 'opensearch', True, 'add', 'k', '--stdin', stdin='secret')
         self.assertTrue(success)
-        command, _ = self.calls[-1]
+        command, kwargs = self.calls[-1]
         self.assertEqual(command[:4], ['docker', 'run', '--rm', '-i'])
         self.assertIn('ghcr.io/idaholab/malcolm/opensearch:26.12.0', command)
         self.assertEqual(command[command.index('--entrypoint') + 1], '/usr/local/bin/docker-uid-gid-setup.sh')
         self.assertEqual(command[command.index('-u') + 1], 'root')
-        self.assertEqual(command[-2:], ['/usr/share/opensearch/bin/opensearch-keystore', 'create'])
+        self.assertEqual(command[-4:], ['/usr/share/opensearch/bin/opensearch-keystore', 'add', 'k', '--stdin'])
         self.assertIn(f'{os.path.realpath(self.keystore_dir)}:/usr/share/opensearch/config:rw', command)
+        # values go in on stdin and never show up in debug output
+        self.assertEqual(kwargs['stdin'], 'secret')
+        self.assertTrue(kwargs['redact_stdin'])
 
     def test_podman_keeps_user_namespace(self):
         self.ctx.docker_bin = 'podman'
-        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process(False)):
+        with mock.patch.object(malcolm_auth, 'run_process', side_effect=self._fake_run_process):
             keystore_op(self.ctx, 'opensearch', False, 'list')
         command = list(flatten(self.calls[-1][0]))
         self.assertEqual(command[command.index('--userns') + 1], 'keep-id')
-        self.assertEqual(command[command.index('--entrypoint') + 1], '/usr/share/opensearch/bin/opensearch-keystore')
 
     def test_no_bind_mount_fails(self):
         self.ctx.compose_yaml = {'services': {'opensearch': {'volumes': []}}}
@@ -522,23 +522,85 @@ class TestKeystoreOp(AuthTestCase):
         self.assertFalse(success)
         run.assert_not_called()
 
-    def test_email_sender_credentials(self):
-        listed = [
-            'keystore.seed',
-            'plugins.alerting.destination.email.alerts.username',
-            'plugins.alerting.destination.email.alerts.password',
-        ]
-        with mock.patch.object(malcolm_auth, 'keystore_op', return_value=(True, ['WARNING: x', *listed])) as op:
-            success, results = store_email_sender_credentials(self.ctx, 'alerts', 'user@example.com', 'secret')
-        self.assertTrue(success)
-        # warnings and keystore.* entries are filtered out of the listing
-        self.assertEqual(results, listed[1:])
-        add_calls = [c for c in op.call_args_list if c.args[3] == 'add']
-        self.assertEqual([c.kwargs['stdin'] for c in add_calls], ['user@example.com', 'secret'])
+    def test_no_image_fails(self):
+        self.write(self.compose_file, 'services:\n  opensearch:\n    image: example.org/something-else:1\n')
+        with mock.patch.object(malcolm_auth, 'run_process') as run:
+            success, _ = keystore_op(self.ctx, 'opensearch', True, 'list')
+        self.assertFalse(success)
+        run.assert_not_called()
 
-    def test_email_sender_credentials_missing_from_list(self):
-        with mock.patch.object(malcolm_auth, 'keystore_op', return_value=(True, ['keystore.seed'])):
-            success, _ = store_email_sender_credentials(self.ctx, 'alerts', 'user', 'secret')
+    def test_service_running(self):
+        with mock.patch.object(malcolm_auth, 'run_process', return_value=(0, ['ed524c75cd93', ''])) as run:
+            self.assertTrue(service_running(self.ctx, 'opensearch'))
+        self.assertEqual(run.call_args.args[0][-3:], ['ps', '-q', 'opensearch'])
+        with mock.patch.object(malcolm_auth, 'run_process', return_value=(0, ['', ''])):
+            self.assertFalse(service_running(self.ctx, 'opensearch'))
+        with mock.patch.object(malcolm_auth, 'run_process', return_value=(1, ['abc'])):
+            self.assertFalse(service_running(self.ctx, 'opensearch'))
+
+    def test_keystore_settings_filters_output(self):
+        # container chatter from docker-uid-gid-setup.sh and Java warnings, as seen with Malcolm stopped
+        output = [
+            'usermod: no changes',
+            'uid=1000(opensearch) gid=1000(opensearch) groups=1000(opensearch)',
+            'WARNING: A restricted method in java.lang.System has been called',
+            'keystore.seed',
+            'plugins.alerting.destination.email.sender.password',
+            'plugins.alerting.destination.email.sender.username',
+            '',
+        ]
+        with mock.patch.object(malcolm_auth, 'keystore_op', return_value=(True, output)):
+            success, names = keystore_settings(self.ctx)
+        self.assertTrue(success)
+        self.assertEqual(
+            names,
+            ['plugins.alerting.destination.email.sender.password', 'plugins.alerting.destination.email.sender.username'],
+        )
+
+
+class TestEmailSenderCredentials(unittest.TestCase):
+    USER_KEY = 'plugins.alerting.destination.email.alerts.username'
+    PASS_KEY = 'plugins.alerting.destination.email.alerts.password'
+
+    def _run(self, existing):
+        keystore = set(existing)
+        calls = []
+
+        def fake_op(ctx, service, drop_priv, *args, **kwargs):
+            calls.append((args, kwargs))
+            if args[0] == 'list':
+                return True, ['WARNING: x', 'keystore.seed', *sorted(keystore)]
+            if args[0] == 'remove':
+                keystore.discard(args[1])
+            if args[0] == 'add':
+                keystore.add(args[1])
+            return True, []
+
+        with mock.patch.object(malcolm_auth, 'keystore_op', side_effect=fake_op):
+            success, names = store_email_sender_credentials(None, 'alerts', 'user@example.com', 'secret')
+        return success, names, calls
+
+    def test_first_time_removes_nothing(self):
+        success, names, calls = self._run([])
+        self.assertTrue(success)
+        self.assertEqual(names, sorted([self.PASS_KEY, self.USER_KEY]))
+        self.assertEqual([c[0][0] for c in calls], ['create', 'list', 'add', 'add', 'list'])
+        self.assertEqual([c[1]['stdin'] for c in calls if c[0][0] == 'add'], ['user@example.com', 'secret'])
+
+    def test_existing_values_replaced(self):
+        success, _, calls = self._run([self.USER_KEY, self.PASS_KEY, 'other.setting'])
+        self.assertTrue(success)
+        self.assertEqual(
+            [c[0][:2] for c in calls if c[0][0] in ('remove', 'add')],
+            [('remove', self.USER_KEY), ('add', self.USER_KEY), ('remove', self.PASS_KEY), ('add', self.PASS_KEY)],
+        )
+
+    def test_missing_after_add_fails(self):
+        def fake_op(ctx, service, drop_priv, *args, **kwargs):
+            return True, ['keystore.seed'] if args[0] == 'list' else []
+
+        with mock.patch.object(malcolm_auth, 'keystore_op', side_effect=fake_op):
+            success, _ = store_email_sender_credentials(None, 'alerts', 'user', 'secret')
         self.assertFalse(success)
 
 

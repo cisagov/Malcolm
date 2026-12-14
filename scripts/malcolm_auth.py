@@ -638,12 +638,12 @@ def prepare_standalone_hedgehog(paths: AuthPaths) -> None:
 
 
 ###################################################################################################
-# OpenSearch keystore, written by running the service's keystore tool in a container
+# OpenSearch keystore, written by running the service's keystore tool in a temporary container
 
 
 @dataclass
 class ComposeContext:
-    """What keystore_op needs to know about the Malcolm deployment."""
+    """What the keystore functions need to know about the Malcolm deployment."""
 
     malcolm_path: str
     config_dir: str
@@ -658,14 +658,39 @@ class ComposeContext:
     tmp_dir: Optional[str] = None
     debug: bool = False
 
+    def env(self) -> Dict[str, str]:
+        os_env = os.environ.copy()
+        if self.tmp_dir:
+            os_env['TMPDIR'] = self.tmp_dir
+        return os_env
+
+
+def service_running(ctx: ComposeContext, service: str) -> bool:
+    """Whether service has a running container in this deployment."""
+    err, out = run_process(
+        [ctx.compose_bin, '--profile', ctx.compose_profile, '-f', ctx.compose_file, 'ps', '-q', service],
+        env=ctx.env(),
+        stderr=False,
+        debug=ctx.debug,
+    )
+    return (err == 0) and any(x for x in out)
+
 
 def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *keystore_args, **run_process_kwargs):
     """Run <service>-keystore (e.g., opensearch-keystore) with keystore_args.
 
-    If the service is running, the command runs in its container with compose exec; otherwise a
-    temporary container is started from the image named in the compose file. With drop_priv, a
-    temporary container starts as root and docker-uid-gid-setup.sh drops to PUID/PGID.
-    run_process_kwargs (e.g., stdin) are passed through to run_process.
+    The command always runs in a temporary container from the image named in the compose file, with
+    the host directory holding the keystore bind-mounted as the service's config directory, so the
+    host file is what gets changed. (Running it in the service's own container with compose exec
+    doesn't work: the keystore tool saves by moving a new file over config/<service>.keystore, which
+    replaces the symlink to persist/<service>.keystore instead of writing through it, so the change
+    stays in the container and the host file is untouched.) A running service only reads its
+    keystore when it starts.
+
+    With drop_priv, the container starts as root and docker-uid-gid-setup.sh drops to PUID/PGID;
+    otherwise it runs the keystore tool directly as PUID:PGID. run_process_kwargs (e.g., stdin) are
+    passed through to run_process; stdin is never shown in debug output, since it's how values are
+    added.
 
     Returns (success, output lines).
     """
@@ -679,10 +704,6 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
     # if we're using docker-uid-gid-setup.sh to drop privileges as we spin up a container
     docker_uid_gid_setup = "/usr/local/bin/docker-uid-gid-setup.sh"
 
-    os_env = os.environ.copy()
-    if ctx.tmp_dir:
-        os_env['TMPDIR'] = ctx.tmp_dir
-
     # find where the keystore file is bind-mounted into the service container (once and only
     # once). the bind mount needs to exist in the compose file and the local directory containing
     # the keystore file needs to exist (although the file itself might not yet).
@@ -693,6 +714,7 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
     volume_keystore = f"/usr/share/{service}/config/{service}.keystore"
     volume_keystore_dir = os.path.dirname(volume_keystore)
     uses_stdin = bool(run_process_kwargs.get('stdin'))
+    run_process_kwargs['redact_stdin'] = True
 
     try:
         local_keystore = LocalPathForContainerBindMount(
@@ -708,105 +730,66 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
         if (local_keystore is not None) and os.path.isdir(local_keystore_dir):
             local_keystore_pre_exists = os.path.isfile(local_keystore)
 
-            docker_cmd = None
+            # "grep" the image out of the service's image: value in the compose file
+            service_image = None
+            with open(ctx.compose_file, 'r') as f:
+                image_lines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
+            if (len(image_lines) > 0) and (len(image_lines[0]) > 0):
+                image_line_values = image_lines[0].split()
+                if len(image_line_values) > 1:
+                    service_image = image_line_values[1]
 
-            # determine if Malcolm is running; if so, we'll use compose exec; otherwise, we'll use docker run
-            err, out = run_process(
-                [ctx.compose_bin, '--profile', ctx.compose_profile, '-f', ctx.compose_file, 'ps', '-q', service],
-                env=os_env,
-                stderr=False,
-                debug=ctx.debug,
-            )
-            out[:] = [x for x in out if x]
-            if (err == 0) and (len(out) > 0):
-                # Malcolm is running, we can use an existing container
-                docker_cmd = [
-                    ctx.compose_bin,
-                    '--profile',
-                    ctx.compose_profile,
-                    '-f',
-                    ctx.compose_file,
-                    'exec',
-                    # if using stdin, indicate the container is "interactive", else noop
-                    '-T' if uses_stdin else '',
-                    # execute as UID:GID in the compose file
-                    '-u',
-                    f'{uid_gid["PUID"]}:{uid_gid["PGID"]}',
-                    # the work directory in the container is the directory to contain the keystore file
-                    '-w',
-                    volume_keystore_dir,
-                    service,
-                    keystore_bin_proc,
-                ]
+            if service_image is None:
+                raise Exception(f'Unable to identify docker image for {service} in {ctx.compose_file}')
 
-            else:
-                # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
+            docker_cmd = [
+                ctx.docker_bin,
+                'run',
+                # remove the container when complete
+                '--rm',
+                # if using podman, use --userns keep-id
+                ['--userns', 'keep-id'] if ctx.docker_bin.startswith('podman') else '',
+                # if using stdin, indicate the container is "interactive", else noop
+                '-i' if uses_stdin else '',
+                # if     drop_priv, docker-uid-gid-setup.sh drops privileges for the correct UID/GID
+                # if NOT drop_priv, enter with the keystore executable directly
+                '--entrypoint',
+                docker_uid_gid_setup if drop_priv else keystore_bin_proc,
+                '--env',
+                f'PUID={uid_gid["PUID"]}',
+                '--env',
+                f'DEFAULT_UID={uid_gid["PUID"]}',
+                '--env',
+                f'PGID={uid_gid["PGID"]}',
+                '--env',
+                f'DEFAULT_GID={uid_gid["PGID"]}',
+                '--env',
+                f'PUSER_CHOWN={volume_keystore_dir}',
+                # rw bind mount the local directory to contain the keystore file to the container directory
+                '-v',
+                f'{local_keystore_dir}:{volume_keystore_dir}:rw',
+                # the work directory in the container is the directory to contain the keystore file
+                '-w',
+                volume_keystore_dir,
+                # if     drop_priv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
+                # if NOT drop_priv, execute as UID:GID in the compose file
+                '-u',
+                'root' if drop_priv else f'{uid_gid["PUID"]}:{uid_gid["PGID"]}',
+                service_image,
+            ]
 
-                # "grep" the image out of the service's image: value in the compose file
-                service_image = None
-                with open(ctx.compose_file, 'r') as f:
-                    image_lines = [x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x]
-                if (len(image_lines) > 0) and (len(image_lines[0]) > 0):
-                    image_line_values = image_lines[0].split()
-                    if len(image_line_values) > 1:
-                        service_image = image_line_values[1]
+            if drop_priv:
+                # the keystore executable (docker-uid-gid-setup.sh was the entrypoint)
+                docker_cmd.append(keystore_bin_proc)
 
-                if service_image is not None:
-                    docker_cmd = [
-                        ctx.docker_bin,
-                        'run',
-                        # remove the container when complete
-                        '--rm',
-                        # if using podman, use --userns keep-id
-                        ['--userns', 'keep-id'] if ctx.docker_bin.startswith('podman') else '',
-                        # if using stdin, indicate the container is "interactive", else noop
-                        '-i' if uses_stdin else '',
-                        # if     drop_priv, docker-uid-gid-setup.sh drops privileges for the correct UID/GID
-                        # if NOT drop_priv, enter with the keystore executable directly
-                        '--entrypoint',
-                        docker_uid_gid_setup if drop_priv else keystore_bin_proc,
-                        '--env',
-                        f'PUID={uid_gid["PUID"]}',
-                        '--env',
-                        f'DEFAULT_UID={uid_gid["PUID"]}',
-                        '--env',
-                        f'PGID={uid_gid["PGID"]}',
-                        '--env',
-                        f'DEFAULT_GID={uid_gid["PGID"]}',
-                        '--env',
-                        f'PUSER_CHOWN={volume_keystore_dir}',
-                        # rw bind mount the local directory to contain the keystore file to the container directory
-                        '-v',
-                        f'{local_keystore_dir}:{volume_keystore_dir}:rw',
-                        # the work directory in the container is the directory to contain the keystore file
-                        '-w',
-                        volume_keystore_dir,
-                        # if     drop_priv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
-                        # if NOT drop_priv, execute as UID:GID in the compose file
-                        '-u',
-                        'root' if drop_priv else f'{uid_gid["PUID"]}:{uid_gid["PGID"]}',
-                        service_image,
-                    ]
+            if keystore_args:
+                docker_cmd.extend(list(keystore_args))
 
-                    if drop_priv:
-                        # the keystore executable (docker-uid-gid-setup.sh was the entrypoint)
-                        docker_cmd.append(keystore_bin_proc)
+            docker_cmd[:] = [x for x in docker_cmd if x]
 
-                else:
-                    raise Exception(f'Unable to identify docker image for {service} in {ctx.compose_file}')
-
-            if docker_cmd is not None:
-                if keystore_args:
-                    docker_cmd.extend(list(keystore_args))
-
-                docker_cmd[:] = [x for x in docker_cmd if x]
-
-                err, results = run_process(docker_cmd, env=os_env, debug=ctx.debug, **run_process_kwargs)
-                if (err != 0) or (not os.path.isfile(local_keystore)):
-                    raise Exception(f'Error processing command {service} keystore: {results}')
-
-            else:
-                raise Exception(f'Unable formulate keystore command for {service} in {ctx.compose_file}')
+            err, results = run_process(docker_cmd, env=ctx.env(), debug=ctx.debug, **run_process_kwargs)
+            if (err != 0) or (not os.path.isfile(local_keystore)):
+                raise Exception(f'Error processing command {service} keystore: {results}')
 
         else:
             raise Exception(f'Unable to identify a unique keystore file bind mount for {service} in {ctx.compose_file}')
@@ -815,14 +798,24 @@ def keystore_op(ctx: ComposeContext, service: str, drop_priv: bool = False, *key
         if err == 0:
             err = -1
 
-        if keystore_args and (str(keystore_args[0]).lower() in ('create', 'remove')) and local_keystore_pre_exists:
-            # don't be so whiny if the "create" failed just because it already existed or a 'remove'
-            #   failed on a nonexistent item
+        if keystore_args and (str(keystore_args[0]).lower() == 'create') and local_keystore_pre_exists:
+            # don't be so whiny if the "create" failed just because it already existed
             logging.info(e)
         else:
             logging.warning(e)
 
     return (err == 0), results
+
+
+# what a keystore setting name looks like (keystore list output also has warnings and container chatter)
+_KEYSTORE_SETTING_REGEX = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.\-]*$')
+
+
+def keystore_settings(ctx: ComposeContext, service: str = 'opensearch') -> Tuple[bool, List[str]]:
+    """List the settings in the service's keystore (keystore.seed excluded): (success, names)."""
+    success, results = keystore_op(ctx, service, True, 'list')
+    names = [x.strip() for x in results if x and _KEYSTORE_SETTING_REGEX.match(x.strip())]
+    return success, [x for x in names if x != 'keystore.seed']
 
 
 def store_email_sender_credentials(
@@ -833,19 +826,17 @@ def store_email_sender_credentials(
 ) -> Tuple[bool, List[str]]:
     """Store an OpenSearch Alerting email sender account in the OpenSearch keystore.
 
-    Creates the keystore if needed and replaces any previous values for this sender. Returns
-    (success, the keystore's listed entries).
+    Creates the keystore if needed and replaces any previous values for this sender. A running
+    OpenSearch uses the new values after it restarts. Returns (success, the keystore's settings).
     """
     username_key = f'plugins.alerting.destination.email.{sender}.username'
     password_key = f'plugins.alerting.destination.email.{sender}.password'
 
     keystore_op(ctx, 'opensearch', True, 'create', stdin='N')
-    keystore_op(ctx, 'opensearch', True, 'remove', username_key)
-    keystore_op(ctx, 'opensearch', True, 'add', username_key, '--stdin', stdin=username)
-    keystore_op(ctx, 'opensearch', True, 'remove', password_key)
-    keystore_op(ctx, 'opensearch', True, 'add', password_key, '--stdin', stdin=password)
-    success, results = keystore_op(ctx, 'opensearch', True, 'list')
-    results = [
-        x for x in results if x and (not x.upper().startswith('WARNING')) and (not x.upper().startswith('KEYSTORE'))
-    ]
-    return (success and (username_key in results) and (password_key in results)), results
+    _, existing = keystore_settings(ctx)
+    for key, value in ((username_key, username), (password_key, password)):
+        if key in existing:
+            keystore_op(ctx, 'opensearch', True, 'remove', key)
+        keystore_op(ctx, 'opensearch', True, 'add', key, '--stdin', stdin=value)
+    success, names = keystore_settings(ctx)
+    return (success and (username_key in names) and (password_key in names)), names

@@ -130,6 +130,7 @@ from scripts.malcolm_auth import (
     PASSWORD_MIN_LEN,
     prepare_standalone_hedgehog,
     remove_received_client_certs,
+    service_running,
     set_admin_credentials,
     store_email_sender_credentials,
     USERNAME_MAX_LEN,
@@ -1867,14 +1868,19 @@ def authSetup():
                         logging.error("Passwords do not match")
 
                     # store the account in the OpenSearch keystore (created if it doesn't exist yet)
+                    keystoreCtx = composeContext()
                     success, results = store_email_sender_credentials(
-                        composeContext(), emailSender, emailUsername, emailPassword
+                        keystoreCtx, emailSender, emailUsername, emailPassword
                     )
                     if success:
                         logging.info(f"Email alert sender account variables stored: {', '.join(results)}")
+                        if service_running(keystoreCtx, 'opensearch'):
+                            DisplayMessage(
+                                'OpenSearch reads its keystore when it starts. Restart Malcolm to use the new email sender account.',
+                                defaultBehavior=defaultBehavior,
+                            )
                     else:
-                        logging.error("Failed to store email alert sender account variables:\n")
-                        logging.error("\n".join(results))
+                        logging.error("Failed to store email alert sender account variables (see the messages above)")
 
                 elif authItem[0] == 'keycloak':
                     with pushd(args.configDir):
