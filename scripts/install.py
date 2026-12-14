@@ -907,7 +907,6 @@ def main():
     else:
         control_flow = ControlFlow.INSTALL
 
-    exported_config_file = None
     imported_config_file = None
 
     if parsed_args.quiet:
@@ -1255,7 +1254,8 @@ def main():
         if not control_flow.should_write_files()
         else f"Configuration will be saved to {dirs.output_dir}"
     )
-    if control_flow.should_write_files():
+    def save_configuration() -> bool:
+        """Write the configuration and what authentication needs; False (logged) if it couldn't be saved."""
 
         # if we imported a configuration from a .json/.yaml file earlier, its "raw" section holds the
         # .env files it was exported from. restoring them preserves the user's other settings/comments
@@ -1279,8 +1279,7 @@ def main():
             )
         except Exception as e:
             InstallerLogger.error(f"Failed to save configuration to {dirs.output_dir}, no files were changed: {e}")
-            InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Configuration could not be saved.")
-            sys.exit(1)
+            return False
 
         # Adjust ownership if running as root
         puid = malcolm_config.get_value(KEY_CONFIG_ITEM_PROCESS_USER_ID) or SYSTEM_INFO.get(
@@ -1315,11 +1314,6 @@ def main():
             owner=(int(puid), int(pgid)) if needs_config_chown else None,
         )
 
-        # for --configure (and --auth), the steps that run a tool in one of Malcolm's containers (the
-        #   OpenSearch keystore) run now, if its images are here; an install runs them afterward
-        if control_flow.is_config_only():
-            run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
-
         if needs_config_chown:
             InstallerLogger.info(f"Setting ownership of {dirs.output_dir} directory to {puid}:{pgid}...")
             try:
@@ -1336,16 +1330,18 @@ def main():
 
         # export the configuration just saved (its .env files and identity files), if asked to
         if parsed_args.exportMalcolmConfigFile is not None:
-            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
+            handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
+        return True
 
-    elif control_flow.is_dry_run():
+
+    if control_flow.is_dry_run():
         if settings_handler and settings_handler.loaded_identity:
             for path in restore_identity(settings_handler.loaded_identity, get_malcolm_dir(), dry_run=True):
                 InstallerLogger.info(f"Dry run: would restore {path} from the settings file")
         provision_auth_files(malcolm_config, dirs.output_dir, dry_run=True)
         provision_auth_files(malcolm_config, dirs.output_dir, dry_run=True, phase='containers')
         if parsed_args.exportMalcolmConfigFile is not None:
-            exported_config_file = handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
+            handle_config_export(parsed_args, malcolm_config, install_context, ui_impl)
 
     # Run installation steps (dry-run skips body; config-only skips install steps)
     if control_flow.is_dry_run():
@@ -1377,21 +1373,47 @@ def main():
             return "Finished. Reboot this system before starting Malcolm."
         return "Finished. Click Close to finish up."
 
-    if (ui_impl is not None) and not (control_flow.is_dry_run() or control_flow.is_config_only()):
-        # the GUI shows activity while this runs (it can take a while); the terminal UIs just run it
-        install_ok = ui_impl.run_with_progress(
-            "Installing Malcolm",
-            run_installation,
-            "Installing Malcolm can take several minutes (installing Docker, loading or pulling container "
-            "images, and so on). Its progress is logged below.",
-            finished_text=finished_text,
-        )
-    else:
-        install_ok = run_installation()
+    saved = {"ok": True}
 
-    # the authentication steps that need Malcolm's images (now installed)
-    if install_ok and not (control_flow.is_dry_run() or control_flow.is_config_only()):
-        run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
+    def save_and_install():
+        # save the configuration (with certificates, passwords, ...), run the installation steps
+        #   (only the files they write, for --configure), then the authentication steps that need
+        #   Malcolm's images (e.g., OpenSearch's keystore)
+        saved["ok"] = save_configuration()
+        if not saved["ok"]:
+            return False
+        ok = run_installation()
+        if ok:
+            run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
+        return ok
+
+    if control_flow.is_dry_run():
+        install_ok = run_installation()
+    elif ui_impl is not None:
+        # the GUI shows activity while this runs (certificates, container images, ... can take a while);
+        #   the terminal UIs just run it
+        if control_flow.is_config_only():
+            install_ok = ui_impl.run_with_progress(
+                "Saving the Configuration",
+                save_and_install,
+                "Saving the configuration and creating what it needs (certificates, passwords, and so on) "
+                "can take a minute. Its progress is logged below.",
+                finished_text="Saved. Click Close to finish up.",
+            )
+        else:
+            install_ok = ui_impl.run_with_progress(
+                "Installing Malcolm",
+                save_and_install,
+                "Installing Malcolm can take several minutes (installing Docker, loading or pulling container "
+                "images, and so on). Its progress is logged below.",
+                finished_text=finished_text,
+            )
+    else:
+        install_ok = save_and_install()
+
+    if not saved["ok"]:
+        InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Configuration could not be saved.")
+        sys.exit(1)
 
     # report final status according to control flow
     if control_flow.is_dry_run():
