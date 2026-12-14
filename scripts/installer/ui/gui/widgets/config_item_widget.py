@@ -78,6 +78,9 @@ def _handle_set_value(widget, error_label, key, value, malcolm_config):
     return True
 
 
+# how often the UI checks whether a setting's action (e.g., a connection test) has finished
+_ACTION_POLL_MS = 100
+
 # how long typing has to pause before an entry's text is committed to the model
 _COMMIT_DELAY_MS = 800
 
@@ -483,17 +486,25 @@ def _create_password_entry(
                     widget._installer_commit()
             show_result("Testing…")
 
+            # the worker thread only runs the test: Tk isn't thread-safe (and calling it from
+            #   another thread fails outright when the main loop isn't running), so the UI thread
+            #   polls for the result and shows it
+            outcome = {}
+
             def work():
                 try:
-                    _succeeded, message = action["run"](malcolm_config, None)
+                    _succeeded, outcome["message"] = action["run"](malcolm_config, None)
                 except Exception as e:
-                    message = f"Error: {e}"
-                try:
-                    result_label.after(0, lambda: show_result(message))
-                except Exception:
-                    pass
+                    outcome["message"] = f"Error: {e}"
+
+            def poll():
+                if "message" in outcome:
+                    show_result(outcome["message"])
+                elif widget_alive(result_label):
+                    result_label.after(_ACTION_POLL_MS, poll)
 
             threading.Thread(target=work, daemon=True).start()
+            result_label.after(_ACTION_POLL_MS, poll)
 
         action_button = customtkinter.CTkButton(
             container, text=action.get("label", "Run"), width=140, command=run_action
