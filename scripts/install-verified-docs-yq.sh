@@ -13,7 +13,7 @@ fi
 destination="$1"
 script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # Kept in sync with Dockerfile assignments by scripts/update_pins.py.
-YQ_VERSION="4.54.3"
+YQ_VERSION="4.55.1"
 manifest="${2:-$script_dir/../shared/pins/binaries.sha256}"
 release_url="${3:-https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}}"
 
