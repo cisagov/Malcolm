@@ -45,7 +45,7 @@ ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="bda86147b9170d2bf1a502633f05fb990df8963220
 ENV NETBOX_DEVICETYPE_LIBRARY_URL="https://codeload.github.com/netbox-community/devicetype-library/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_COMMIT}"
 
 # pip for NetBox's venv, installed from its PyPI wheel (verified against binaries.sha256)
-ENV NETBOX_PIP_VERSION="26.3"
+ENV NETBOX_PIP_VERSION="26.3.1"
 ENV NETBOX_PIP_URL="https://files.pythonhosted.org/packages/py3/p/pip/pip-${NETBOX_PIP_VERSION}-py3-none-any.whl"
 
 ARG NETBOX_DEVICETYPE_LIBRARY_IMPORT_PATH="/opt/netbox-devicetype-library-import"
