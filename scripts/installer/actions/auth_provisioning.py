@@ -210,8 +210,22 @@ def _ldap_conf(paths: AuthPaths, config) -> List[str]:
     return [paths.ldap_conf]
 
 
-def _admin_username_setting(config) -> str:
-    return config.get_value(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME) or ''
+def _admin_username_given(config) -> bool:
+    """Whether the administrator username came from somewhere (a settings file, the .env files, the
+    user) rather than being the setting's default."""
+    loaded_from = getattr(config, 'loaded_from', None)
+    item = config.get_item(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME) if hasattr(config, 'get_item') else None
+    return bool((loaded_from and loaded_from(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME)) or (item and item.is_modified))
+
+
+def _admin_username_setting(config, paths: Optional[AuthPaths] = None) -> str:
+    """The administrator username to use. A username that's only the setting's default (e.g., from a
+    settings file that doesn't name one) leaves an existing account's name as it is, rather than
+    renaming the account to the default."""
+    configured = config.get_value(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME) or ''
+    if (paths is not None) and not _admin_username_given(config):
+        return admin_username(paths) or configured
+    return configured
 
 
 def _admin_password_setting(config) -> str:
@@ -220,12 +234,12 @@ def _admin_password_setting(config) -> str:
 
 def _admin_account_pending(paths: AuthPaths, config) -> bool:
     # a new password, or a new username (which keeps the stored password)
-    username = _admin_username_setting(config)
+    username = _admin_username_setting(config, paths)
     return bool(username) and (bool(_admin_password_setting(config)) or (username != admin_username(paths)))
 
 
 def _admin_account(paths: AuthPaths, config) -> List[str]:
-    username = _admin_username_setting(config)
+    username = _admin_username_setting(config, paths)
     if password := _admin_password_setting(config):
         set_admin_credentials(paths, username, password=password)
     else:

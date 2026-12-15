@@ -289,6 +289,10 @@ def handle_config_directories_tui_mode(
                     )
             if decision:
                 env_dir_to_load = dirs.input_dir
+            elif importing_configs and (decision is None):
+                # the imported settings file decides (a scope-limited one loads the existing files
+                #   beneath it later), so there's nothing to report here
+                InstallerLogger.debug("Not loading existing .env files here: a settings file is being imported")
             else:
                 InstallerLogger.info("Skipping load of existing .env files.") # fmt: skip
         else:
@@ -1061,10 +1065,22 @@ def main():
         InstallerLogger.error(f"Failed to spawn installation context: {e}")
         sys.exit(1)
 
-    # Early artifact resolution/handling (fast-path); exits early when handled
-    handled, sel_m, sel_i, sel_path, cfg_override = decide_and_handle_artifacts(
-        parsed_args, ui_impl, malcolm_config, control_flow, ORIG_PATH
-    )
+    # Early artifact resolution/handling (fast-path); exits early when handled. Extracting a Malcolm
+    #   tarball or loading an images archive is part of installing, so a configuration-only run
+    #   (--configure, including --auth and --configure --dry-run) leaves them alone, even when one
+    #   is found next to the installer (e.g., an archive built in a development checkout)
+    if parsed_args.configOnly:
+        named = [str(x) for x in (parsed_args.mfile, parsed_args.ifile) if x and os.path.isfile(str(x))]
+        if named:
+            InstallerLogger.warning(
+                f"Ignoring {', '.join(os.path.basename(x) for x in named)}: --configure only configures Malcolm "
+                "(run the installer without it to extract a Malcolm tarball or load container images)"
+            )
+        handled, sel_m, sel_i, sel_path, cfg_override = False, None, None, None, None
+    else:
+        handled, sel_m, sel_i, sel_path, cfg_override = decide_and_handle_artifacts(
+            parsed_args, ui_impl, malcolm_config, control_flow, ORIG_PATH
+        )
     if handled:
         if sel_path and os.path.isdir(sel_path):
             new_installer_py = os.path.join(sel_path, os.path.join('scripts', SCRIPT_NAME))
@@ -1151,6 +1167,22 @@ def main():
         if not success:
             InstallerLogger.error("Failed to setup configuration directories.")
             sys.exit(1)
+
+    # a settings file limited to one scope (--settings-scope auth or config) changes only that scope:
+    #   everything else comes from the existing configuration, loaded beneath the file, so it's
+    #   written back as it was and provisioning acts on the real values rather than defaults
+    if (
+        (parsed_args.importMalcolmConfigFile is not None)
+        and (SettingsScope.parse(getattr(parsed_args, "settingsScope", None)) != SettingsScope.ALL)
+        and (env_dir_to_load is None)
+    ):
+        for candidate in (dirs.output_dir, dirs.input_dir):
+            if candidate and glob.glob(os.path.join(candidate, "*.env")):
+                env_dir_to_load = candidate
+                InstallerLogger.info(
+                    f"Keeping the settings outside the settings file's scope from the existing configuration in {candidate}"
+                )
+                break
 
     # load the imported settings file, existing .env and compose files, and ISO defaults together
     missing_items, settings_handler = load_configuration_sources(
@@ -1246,8 +1278,11 @@ def main():
             summary = format_validation_summary(issues)
             InstallerLogger.error(summary)
             sys.exit(2)
-        # without an administrator account the configuration is still saved; start() asks for one
-        if admin_issues := admin_account_issues(malcolm_config):
+        # without an administrator account the configuration is still saved; start() asks for one.
+        #   A run limited to the configuration scope leaves authentication alone, so it doesn't warn.
+        if (SettingsScope.parse(getattr(parsed_args, "settingsScope", None)) != SettingsScope.CONFIG) and (
+            admin_issues := admin_account_issues(malcolm_config)
+        ):
             InstallerLogger.warning(
                 "No administrator account is configured ("
                 + "; ".join(f"{i.label}: {i.message}" for i in admin_issues)

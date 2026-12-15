@@ -341,7 +341,7 @@ PYCODE
 
   chown -R root:root ./config/includes.chroot/usr/share/images \
                      ./config/includes.chroot/usr/share/icons \
-                     /etc/xdg/autostart
+                     ./config/includes.chroot/etc/xdg/autostart
 
   mkdir -p ./config/includes.installer
   cp -v ./config/includes.binary/install/* ./config/includes.installer/
