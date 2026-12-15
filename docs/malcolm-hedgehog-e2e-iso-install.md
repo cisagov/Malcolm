@@ -124,6 +124,8 @@ The panel bordering the top of the Malcolm desktop is home to a number of useful
 
 ![Malcolm Desktop](./images/screenshots/malcolm_desktop.png)
 
+The **Configure Malcolm** 🔳 icon opens the [configuration](#MalcolmConfig), and its menu has two more items: **System Quickstart**, for the [hostname, time sync, and SSH access](#MalcolmTimeSync), and **Transfer Client Certificates**, for [sending client certificates to a Hedgehog Linux sensor or receiving them from Malcolm](#HedgehogCommConfig).
+
 ### <a name="NetConf"></a>Configure Network Interfaces
 
 The Malcolm base operating system does not use Dynamic Host Configuration Protocol (DHCP) to assign IP addresses to any ethernet interfaces by default. To configure DHCP for network interfaces intended for access and management, click the icon for the NetworkManager applet in the system tray and select **Auto Ethernet**:
@@ -160,7 +162,7 @@ All network interfaces intended for **capture only** should have their method se
 
 ### <a name="MalcolmTimeSync"></a> Configure Hostname, Time Sync, and SSH Access
 
-If users wish to change Malcolm's hostname or configure system time synchronization, they can open a terminal (the icon immediately to the right of the **Applications** menu icon at the top of the Malcolm desktop) and run `system-quickstart` then enter the user (if the user is part of the `sudo` group) or `root` password.
+If users wish to change Malcolm's hostname or configure system time synchronization, they can choose **System Quickstart** from the menu of the **Configure Malcolm** 🔳 icon in the top panel, or open a terminal (the icon immediately to the right of the **Applications** menu icon at the top of the Malcolm desktop) and run `system-quickstart`, then enter the user (if the user is part of the `sudo` group) or `root` password.
 
 Here users can configure Malcolm to keep its time synchronized with either an NTP server (using the NTP protocol), another [Malcolm]({{ site.github.repository_url }}) aggregator or another HTTP/HTTPS server. On the next dialog, choose the time synchronization method to configure.
 
@@ -483,7 +485,7 @@ Set **Primary OpenSearch/Elasticsearch Username** and **Primary OpenSearch/Elast
 
  The test needs Malcolm up and the service account already created; if they aren't yet, save the configuration anyway and run the test later with `./scripts/auth_setup`.
 
-In order for a Hedgehog Linux sensor to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders when its configuration was saved. Malcolm can facilitate the secure transfer of these to a sensor running Hedgehog with `./scripts/transfer_certs`, which is run on both systems (the **Transfer Client Certificates** item in the desktop's applications menu does the same).
+In order for a Hedgehog Linux sensor to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders when its configuration was saved. Malcolm can facilitate the secure transfer of these to a sensor running Hedgehog with `./scripts/transfer_certs`, which is run on both systems (the **Transfer Client Certificates** item in the menu of the **Configure Malcolm** 🔳 icon in the top panel, or in the desktop's applications menu, does the same).
 
 On the Hedgehog sensor, run `./scripts/transfer_certs` and press **OK** when prompted to run `./scripts/transfer_certs` on Malcolm.
 
