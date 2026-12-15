@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Transfer Client Certificates
-Exec=tilix -e /bin/bash -l -c "cd ~/Malcolm && /usr/bin/python3 ~/Malcolm/scripts/control.py --transfer-certs"
+Exec=tilix --title="Transfer Client Certificates" --maximize -e /bin/bash -l -c "cd ~/Malcolm && /usr/bin/python3 ~/Malcolm/scripts/control.py --transfer-certs"
 Comment=Send (Malcolm) or receive (Hedgehog) client certificates for log forwarding
 Terminal=false
 Type=Application
