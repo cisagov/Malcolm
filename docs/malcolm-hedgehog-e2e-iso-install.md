@@ -182,23 +182,19 @@ This same utility can be used to enable SSH password authentication. *(Caution: 
 
 The first time the Malcolm base operating system boots the **Malcolm Configuration** wizard will start automatically. This same configuration script can be run again later by running [`./scripts/configure`](malcolm-config.md#ConfigAndTuning) from the Malcolm installation directory, or clicking the **Configure Malcolm** 🔳 icon in the top panel.
 
-> **TODO (screenshot):** The GUI **Malcolm Configuration** window as it opens on first boot.
+![Malcolm configuration UI](./images/screenshots/malcolm-configure-gui-initial.png)
 
 On the ISO's desktop, the configuration script opens in a graphical user interface (GUI), which this document shows. The same settings are available in dialog-based ("DUI") and terminal-based ("TUI") interfaces, which can be forced by running `install.py` with the `--dui` or `--tui` flag (see the [Ubuntu installation example](ubuntu-install-example.md#UIOpts) for the TUI).
 
-The settings are arranged in tabs: **Analysis**, **Enrichment**, **Network**, **Storage**, **Runtime** (which starts with the **Run Profile**), **Authentication**, and, on an ISO installation, **Malcolm OS/Platform** for settings of the installed operating system. Within a tab, related settings are grouped, and settings that depend on another one appear under it. The search box at the top of the window (**Ctrl+F**) finds a setting or section by name. For the most part, each setting corresponds to an [environment variable](malcolm-config.md#MalcolmConfigEnvVars) stored in the [`./config`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config) directory, used by Malcolm to determine runtime behavior.
-
-> **TODO (screenshot):** The GUI configuration window showing its tabs, on the **Analysis** tab with its groups (Arkime, Zeek, Suricata, …).
+The settings are arranged in tabs: **Analysis**, **Enrichment**, **Network**, **Storage**, **Runtime** (which starts with the **Run Profile**), **Authentication**, and, on an ISO installation, **Malcolm OS/Platform**. Within a tab, related settings are grouped, and settings that depend on another one appear under it. The search box at the top of the window (**Ctrl+F**) finds a setting or section by name. For the most part, each setting corresponds to an [environment variable](malcolm-config.md#MalcolmConfigEnvVars) stored in the [`./config`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config) directory, used by Malcolm to determine runtime behavior.
 
 For some settings, additional settings become available when that setting is enabled. For example, choosing a **File Extraction Mode** other than `none` (under **Analysis**, in the **Zeek** group) exposes the settings related to that feature:
 
-> **TODO (screenshot):** The **Zeek** group with **File Extraction Mode** set to `interesting`, showing the file preservation, threshold, HTTP server and Strelka settings that appear under it.
+![Malcolm configuration with expanded settings section](./images/screenshots/malcolm-configure-gui-file-extraction-expanded.png)
 
 Once the desired Malcolm configuration options have been selected, click **Save & Continue** to proceed to the **Review** tab, which summarizes the configuration. Click **Save Configuration** to write the changed configuration to the corresponding [environment variable](malcolm-config.md#MalcolmConfigEnvVars) files, or **Back to Settings** to make more changes. If a setting needs attention, the installer highlights it instead of continuing.
 
-> **TODO (screenshot):** The **Review** tab with **Save Configuration** and **Back to Settings**.
-
-### <a name="MalcolmConfigItems"></a> Malcolm Configuration Menu Items
+![Malcolm configuration review](./images/screenshots/malcolm-configure-gui-review.png)
 
 * **Container Runtime**
     - When deployed locally (i.e., not via Kubernetes), Malcolm can run under [Docker](https://docs.docker.com/get-started/docker-overview/) or [Podman](https://podman.io/). However, for brevity's sake, the term "Docker" is used throughout this documentation. It should be noted that if rootless Podman is used, Malcolm itself cannot perform [traffic capture on local network interfaces](live-analysis.md#LocalPCAP), although it can accept network traffic metadata forwarded from a [a network sensor appliance](live-analysis.md#Hedgehog).
@@ -390,8 +386,7 @@ Once the desired Malcolm configuration options have been selected, click **Save 
 
 Authentication is set up on the last tab of the [configuration](#MalcolmConfig), **Authentication**, before the configuration is saved. These settings can be changed again later by running [`./scripts/auth_setup`](authsetup.md#AuthSetup) from the Malcolm installation directory, which shows only the authentication settings and leaves the rest of the configuration as it is.
 
-> **TODO (screenshot):** GUI **Authentication** tab for the Malcolm profile (method `basic`, administrator username and both password boxes, and the **Arkime**, **Email Alert Sender** and **Regenerate Certificates or Passwords** groups).
-
+![Malcolm configuration for authentication](./images/screenshots/malcolm-configure-gui-auth-setup.png)
 
 * **Authentication Method**
     - Choose **basic**, to use [TLS-encrypted HTTP basic](authsetup.md#AuthBasicAccountManagement) authentication (default); **ldap** [Lightweight Directory Access Protocol (LDAP)](authsetup.md#AuthLDAP) authentication; **keycloak** to use [authentication managed by Malcolm's embedded Keycloak](authsetup.md#AuthKeycloakEmbedded) instance;  **keycloak_remote** to use [authentication managed by a remote Keycloak](authsetup.md#AuthKeycloakRemote) instance; or, **no_authentication** to disable authentication (not recommended). The settings for the chosen method appear under it.
