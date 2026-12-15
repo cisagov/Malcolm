@@ -188,6 +188,7 @@ function BadTelemetry() {
     echo '127.0.0.1 detectportal.prod.mozaws.net' >> /etc/hosts
     echo '127.0.0.1 fonts.googleapis.com' >> /etc/hosts
     echo '127.0.0.1 incoming.telemetry.mozilla.org' >> /etc/hosts
+    echo '127.0.0.1 message.getcroc.com' >> /etc/hosts
     echo '127.0.0.1 prod.detectportal.prod.cloudops.mozgcp.net' >> /etc/hosts
     echo '127.0.0.1 safebrowsing-cache.google.com' >> /etc/hosts
     echo '127.0.0.1 safebrowsing.clients.google.com' >> /etc/hosts
