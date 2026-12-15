@@ -181,3 +181,57 @@ def test_cancelling_the_prompt_transfers_nothing(malcolm_dir, monkeypatch):
     monkeypatch.setattr(control, 'AskForStrings', Mock(side_effect=control.DialogCanceledException))
     assert control.transferCerts() == 1
     assert not FakeProcess.calls
+
+
+# ---------------------------------------------------------------------------------------------
+# combined operations: --auth / --transfer-certs with --start / --restart
+
+
+def _operations(monkeypatch, auth=0, transfer=0, **flags):
+    calls = []
+    defaults = dict(
+        cmdNetboxFetchPluginRequirements=False,
+        cmdAuthSetup=False,
+        cmdTransferCerts=False,
+        cmdRestart=False,
+        cmdStop=False,
+        cmdWipe=False,
+        cmdStart=False,
+        cmdLogs=False,
+        cmdStatus=False,
+        cmdPrintURLs=False,
+        quiet=True,
+        netboxBackupFile=None,
+        netboxRestoreFile=None,
+    )
+    control.args = SimpleNamespace(**{**defaults, **flags})
+    monkeypatch.setattr(control, 'runAuthInstaller', lambda: calls.append('auth') or auth)
+    monkeypatch.setattr(control, 'transferCerts', lambda: calls.append('transfer') or transfer)
+    monkeypatch.setattr(control, 'stop', lambda wipe=False: calls.append('stop'))
+    monkeypatch.setattr(control, 'start', lambda: calls.append('start'))
+    return calls
+
+
+def test_auth_comes_before_restarting(malcolm_dir, monkeypatch):
+    calls = _operations(monkeypatch, cmdAuthSetup=True, cmdTransferCerts=True, cmdRestart=True)
+    control.runRequestedOperations()
+    assert calls == ['auth', 'transfer', 'stop', 'start']
+
+
+@pytest.mark.parametrize('flags', [{'cmdStart': True}, {'cmdRestart': True}, {'cmdTransferCerts': True}])
+def test_a_failed_auth_ends_the_run(malcolm_dir, monkeypatch, flags):
+    calls = _operations(monkeypatch, auth=3, cmdAuthSetup=True, **flags)
+    with pytest.raises(SystemExit) as exit_info:
+        control.runRequestedOperations()
+    assert exit_info.value.code == 3
+    # nothing after it ran: no transfer, and Malcolm wasn't stopped or started
+    assert calls == ['auth']
+
+
+@pytest.mark.parametrize('flags', [{'cmdStart': True}, {'cmdRestart': True}])
+def test_a_failed_transfer_ends_the_run(malcolm_dir, monkeypatch, flags):
+    calls = _operations(monkeypatch, transfer=1, cmdTransferCerts=True, **flags)
+    with pytest.raises(SystemExit) as exit_info:
+        control.runRequestedOperations()
+    assert exit_info.value.code == 1
+    assert calls == ['transfer']

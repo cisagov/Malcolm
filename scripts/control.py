@@ -1362,6 +1362,7 @@ def transferCerts():
                         [txRxScript, '-s', values[0], '-r', values[1], '-o', authPaths.filebeat_certs_dir],
                         'ssl-client-receive',
                     )
+            return 1
 
     except DialogCanceledException:
         return 1
@@ -1369,6 +1370,60 @@ def transferCerts():
     finally:
         if MainDialog:
             ClearScreen()
+
+
+###################################################################################################
+# Run the operations the command line asked for, in order
+def runRequestedOperations():
+    global args
+
+    # download NetBox plugin requirements (first, so a restart in the same command picks them up)
+    if args.cmdNetboxFetchPluginRequirements:
+        netboxFetchPluginRequirements()
+
+    # configure Malcolm authentication, then transfer client certificates for log forwarding.
+    #   These come before stopping Malcolm, and a failure ends the run with its exit code: a
+    #   change that didn't go through isn't followed by a (re)start that looks like it did, and
+    #   --restart doesn't take Malcolm down for nothing.
+    if args.cmdAuthSetup:
+        authResult = runAuthInstaller()
+        if authResult != 0:
+            logging.error(f"Configuring authentication failed (exit code {authResult})")
+            sys.exit(authResult)
+
+    if args.cmdTransferCerts:
+        transferResult = transferCerts()
+        if transferResult != 0:
+            logging.error(f"Transferring client certificates failed (exit code {transferResult})")
+            sys.exit(transferResult)
+
+    # stop Malcolm (and wipe data if requested)
+    if args.cmdRestart or args.cmdStop or args.cmdWipe:
+        stop(wipe=args.cmdWipe)
+
+    # start Malcolm
+    if args.cmdStart or args.cmdRestart:
+        start()
+
+    # tail Malcolm logs
+    if ((not args.quiet) and (args.cmdStart or args.cmdRestart)) or args.cmdLogs:
+        logs()
+
+    # display Malcolm status
+    if args.cmdStatus:
+        status()
+
+    # display Malcolm URLS
+    if args.cmdPrintURLs:
+        printURLs()
+
+    # backup NetBox files
+    if args.netboxBackupFile is not None:
+        print(f"NetBox configuration database saved to {netboxBackup(args.netboxBackupFile)}")
+
+    # restore NetBox files
+    if args.netboxRestoreFile is not None:
+        netboxRestore(args.netboxRestoreFile)
 
 
 ###################################################################################################
@@ -1792,50 +1847,7 @@ def main():
         checkEnvFilesAndValues()
         checkWiseFile()
 
-        # download NetBox plugin requirements (first, so a restart in the same command picks them up)
-        if args.cmdNetboxFetchPluginRequirements:
-            netboxFetchPluginRequirements()
-
-        # stop Malcolm (and wipe data if requested)
-        if args.cmdRestart or args.cmdStop or args.cmdWipe:
-            stop(wipe=args.cmdWipe)
-
-        # configure Malcolm authentication; on its own, its exit code is this script's
-        if args.cmdAuthSetup:
-            authResult = runAuthInstaller()
-            if (authResult != 0) and not (args.cmdTransferCerts or args.cmdStart or args.cmdRestart):
-                sys.exit(authResult)
-
-        # transfer client certificates for log forwarding
-        if args.cmdTransferCerts:
-            transferResult = transferCerts()
-            if (transferResult != 0) and not (args.cmdStart or args.cmdRestart):
-                sys.exit(transferResult)
-
-        # start Malcolm
-        if args.cmdStart or args.cmdRestart:
-            start()
-
-        # tail Malcolm logs
-        if ((not args.quiet) and (args.cmdStart or args.cmdRestart)) or args.cmdLogs:
-            logs()
-
-        # display Malcolm status
-        if args.cmdStatus:
-            status()
-
-        # display Malcolm URLS
-        if args.cmdPrintURLs:
-            printURLs()
-
-        # backup NetBox files
-        if args.netboxBackupFile is not None:
-            print(f"NetBox configuration database saved to {netboxBackup(args.netboxBackupFile)}")
-
-        # restore NetBox files
-        if args.netboxRestoreFile is not None:
-            netboxRestore(args.netboxRestoreFile)
-
+        runRequestedOperations()
 
 if __name__ == '__main__':
     main()
