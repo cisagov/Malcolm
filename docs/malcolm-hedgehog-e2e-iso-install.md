@@ -453,30 +453,23 @@ The sections above for [**Configuring Malcolm**](#MalcolmConfig) and the [**Malc
 * Several configuration items deal with how Hedgehog Linux components communicate with the remote Malcolm aggregator:
     * **Primary Document Store**
         * The [document store type](opensearch-instances.md#OpenSearchInstance) (either `opensearch-remote` or `elasticsearch-remote`) of the Malcolm aggregator
+        ![Hedgehog configuration runtime tab](./images/screenshots/hedgehog-configure-gui-document-store.png)
     * **Remote Malcolm Hostname or IP**
         * Specifying the IP address or hostname of the Malcolm aggregator here will automatically populate the following items (or, they can be set or overridden individually):
             * **Primary OpenSearch/Elasticsearch URL**
                 * The URL of the remote OpenSearch/Elasticsearch instance to be used as the data store (e.g., `https://malcolm.example.org:9200` or `https://service.whatever.org/elasticsearch/`)
+                ![Hedgehog configuration network tab](./images/screenshots/hedgehog-configure-gui-network.png)
             * **Logstash Host**
                 * The IP address or hostname of the Malcolm aggregator, a colon (`:`), and the Logstash port (5044). If the sensor is capturing locally but *not* forwarding to a Malcolm aggregator, explicitly set this to `disabled`.
             * **Arkime WISE URL**
                 * The URL for the Malcolm aggregator's [Arkime WISE](arkime.md#ArkimeWISE) service. If the sensor is capturing locally but *not* forwarding to a Malcolm aggregator, explicitly set this to `disabled`.
+                ![Hedgehog configuration analysis tab](./images/screenshots/hedgehog-configure-gui-analysis.png)
             * **Malcolm Reachback ACL**
                 * A list of IP addresses used to populate a firewall access control list (ACL) for hosts allowed to connect back to the sensor for retrieving session payloads from its PCAP files (over port `8005/tcp`) for display in Arkime viewer and for downloading files (over port `8006/tcp`) [extracted and preserved by Zeek](file-scanning.md#ZeekFileExtraction). Minimally, this list should include the IP address of the Malcolm aggregator. This is only automatically populated from **Remote Malcolm Hostname or IP** if its value is an IP address.
+                ![Hedgehog reachback ACL configuration](./images/screenshots/hedgehog-configure-gui-reachback-acl.png)
     * **NetBox Site Name**
         * This site name will be associated with the traffic captured on this sensor and used for NetBox enrichment lookups performed by the Malcolm aggregator.
-
-
-![Hedgehog configuration network tab](./images/screenshots/hedgehog-configure-gui-network.png)
-
-![Hedgehog configuration runtime tab](./images/screenshots/hedgehog-configure-gui-document-store.png)
-
-![Hedgehog configuration analysis tab](./images/screenshots/hedgehog-configure-gui-analysis.png)
-
-![Hedgehog configuration enrichment tab](./images/screenshots/hedgehog-configure-gui-enrichment.png)
-
-![Hedgehog reachback ACL configuration](./images/screenshots/hedgehog-configure-gui-reachback-acl.png)
-
+        ![Hedgehog configuration enrichment tab](./images/screenshots/hedgehog-configure-gui-enrichment.png)
 
 * Hedgehog Linux uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to a Malcolm aggregator's [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to insertion into its [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the **Forward …** options on the **Malcolm OS/Platform** tab:
 
