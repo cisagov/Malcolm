@@ -32,6 +32,11 @@ project_root = os.path.abspath(os.path.join(script_dir, ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
+# before anything imports a third-party module: use the modules in the Malcolm directory's .venv
+from malcolm_utils import add_local_venv
+
+LOCAL_VENV_SITE_PACKAGES, LOCAL_VENV_PROBLEM = add_local_venv(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
 from malcolm_constants import (
     CONTAINER_RUNTIME_KEY,
     PROFILE_HEDGEHOG,
@@ -1604,6 +1609,10 @@ def main():
         set_traceback_limit=True,
         logfmt='%(message)s',
     )
+    if LOCAL_VENV_PROBLEM:
+        logging.warning(LOCAL_VENV_PROBLEM)
+    elif LOCAL_VENV_SITE_PACKAGES:
+        logging.debug(f"Using Python modules from {LOCAL_VENV_SITE_PACKAGES}")
     logging.debug(os.path.join(ScriptPath, ScriptName))
     logging.debug(f"Arguments: {sys.argv[1:]}")
     logging.debug(f"Arguments: {args}")

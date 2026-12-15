@@ -779,8 +779,10 @@ Run the [authentication setup](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSe
 During this step:
 
 - Verify the authentication method
-- Do **not** regenerate self-signed certificates unless you intentionally want to replace them (including on any sensors previously communicating with this Malcolm instance)
-- Do **not** overwrite existing passwords unless you intentionally want to reset them
+- Leave **Regenerate Certificates or Passwords** unselected unless you intentionally want to replace self-signed certificates (including on any sensors previously communicating with this Malcolm instance) or reset internal passwords
+- Leave **Administrator Password** blank to keep the current administrator password
+
+Saving creates any certificates or passwords that are missing and keeps the ones that exist.
 
 The goal is to preserve your existing authentication material while ensuring the upgraded installation is configured correctly.
 

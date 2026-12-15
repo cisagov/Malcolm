@@ -35,7 +35,7 @@ from shutil import move as sh_move, which as sh_which, copyfile as sh_copyfile
 from subprocess import PIPE, Popen
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
-from typing import Optional
+from typing import Optional, Tuple
 
 try:
     import rapidjson
@@ -952,6 +952,64 @@ def isprivateip(value):
 
 ###################################################################################################
 # return the primary IP (the one with a default route) on the local box
+def add_local_venv(base_path: str) -> Tuple[Optional[str], Optional[str]]:
+    """Let scripts use the Python modules installed in <base_path>/.venv.
+
+    Puts that virtual environment's site-packages on sys.path, ahead of the system's (and processes
+    its .pth files), so the venv needn't be activated, and it works under sudo. A venv made by a
+    different Python version is skipped, since its compiled modules can't load in this one.
+
+    Returns (the site-packages directory added, why the venv was skipped); both are None when there's
+    no .venv or this Python is the venv's own. Uses only the standard library, so it can run before
+    anything else is imported.
+    """
+    venv = os.path.join(base_path, '.venv')
+    venv_cfg = os.path.join(venv, 'pyvenv.cfg')
+    if not os.path.isfile(venv_cfg):
+        return None, None
+    try:
+        if os.path.samefile(sys.prefix, venv):
+            return None, None
+    except OSError:
+        pass
+
+    this_version = f'{sys.version_info[0]}.{sys.version_info[1]}'
+    venv_version = None
+    try:
+        with open(venv_cfg) as f:
+            for line in f:
+                key, _, value = line.partition('=')
+                if key.strip() in ('version', 'version_info'):
+                    venv_version = '.'.join(value.strip().split('.')[:2])
+                    break
+    except OSError:
+        pass
+    if venv_version and (venv_version != this_version):
+        return None, (
+            f'not using {venv}: it was made by Python {venv_version}, and this is Python {this_version} '
+            f'({sys.executable}); recreate it with "{sys.executable} -m venv --clear {venv}" and reinstall its modules'
+        )
+
+    if sys.platform.startswith('win'):
+        site_packages = os.path.join(venv, 'Lib', 'site-packages')
+    else:
+        site_packages = os.path.join(venv, 'lib', f'python{this_version}', 'site-packages')
+    if not os.path.isdir(site_packages):
+        return None, f'not using {venv}: it has no {site_packages}'
+
+    if site_packages not in sys.path:
+        # ahead of the system's site-packages, but after the standard library
+        position = next(
+            (i for i, p in enumerate(sys.path) if os.path.basename(p) in ('site-packages', 'dist-packages')),
+            len(sys.path),
+        )
+        sys.path.insert(position, site_packages)
+    import site
+
+    site.addsitedir(site_packages)
+    return site_packages, None
+
+
 def get_primary_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(0)

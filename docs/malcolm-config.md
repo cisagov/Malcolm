@@ -74,7 +74,7 @@ Although the configuration script automates many of the following configuration 
         + `FILEBEAT_SYSLOG_TCP_FORMAT` and `FILEBEAT_SYSLOG_UDP_FORMAT` - one of `auto`, `rfc3164`, or `rfc5424`, to specify the allowed format for syslog messages over TCP and/or UDP, respectively (default `auto`)
         + `FILEBEAT_SYSLOG_TCP_MAX_MESSAGE_SIZE` and `FILEBEAT_SYSLOG_UDP_MAX_MESSAGE_SIZE` - defines the maximum message size of the message received over TCP and/or UDP, respectively (default: `10KiB` for UDP, `20MiB` for TCP)
         + `FILEBEAT_SYSLOG_TCP_MAX_CONNECTIONS` - specifies the maximum current number of TCP connections for syslog messages
-        + `FILEBEAT_SYSLOG_TCP_SSL` - if set to `true`, syslog messages over TCP will require the use of TLS. When [`./scripts/auth_setup`](authsetup.md#AuthSetup) is run, self-signed certificates are generated which may be used by remote log forwarders. Located in the `filebeat/certs/` directory, the certificate authority and client certificate and key files should be copied to the host on which the forwarder is running and used when defining its settings for connecting to Malcolm.
+        + `FILEBEAT_SYSLOG_TCP_SSL` - if set to `true`, syslog messages over TCP will require the use of TLS. When Malcolm's [configuration](authsetup.md#AuthSetup) is first saved, self-signed certificates are generated which may be used by remote log forwarders. Located in the `filebeat/certs/` directory, the certificate authority and client certificate and key files should be copied to the host on which the forwarder is running and used when defining its settings for connecting to Malcolm.
 * **`filescan.env`**, **`filescan-secret.env`**, and **`pipeline.env`** - Settings related to [scanning of automatically-extracted files observed in traffic](file-scanning.md#ZeekFileExtraction) using [Strelka](https://target.github.io/strelka/#/) (see also **`zeek.env`** below)
     - `CLAMD_…` - variables used to managed the [ClamAV](https://www.clamav.net/) server to which Strelka can submit files for scanning
     - `FILESCAN_HTTP_SERVER_ENABLE` - if set to `true`, the directory containing [Zeek-extracted files](file-scanning.md#ZeekFileExtraction) will be served over HTTP at `./extracted-files/` (e.g., **https://localhost/extracted-files/** if connecting locally)
@@ -388,7 +388,7 @@ jq -f "${JQ_FILE}" "${SETTINGS_FILE}" | sponge "${SETTINGS_FILE}"
 rm -f "${SETTINGS_FILE}" "${JQ_FILE}"
 ```
 
-Similarly, [authentication](authsetup.md#AuthSetup)-related settings can also be set noninteractively by using the [command-line arguments](authsetup.md#CommandLineConfig) for `./scripts/auth_setup`.
+[Authentication](authsetup.md#AuthSetup)-related settings are part of these settings files too. Options such as `--settings-scope`, `--settings-password-file`, and `--auth` (which `./scripts/auth_setup` uses) control what a settings file covers, encrypt it, or limit a run to the authentication settings; see [**Settings files and scripted setup**](authsetup.md#CommandLineConfig).
 
 ## <a name="DiskUsage"></a>Managing disk usage
 

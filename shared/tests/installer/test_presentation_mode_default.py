@@ -25,7 +25,6 @@ def env(monkeypatch):
         install, "gui_display_problem", lambda open_display=True: None if state["display"] else "no display"
     )
     monkeypatch.setattr(install, "python_dialog_available", lambda: state["dialog"])
-    monkeypatch.setattr(install, "_ensure_venv_site_packages", lambda: None)
     return state
 
 

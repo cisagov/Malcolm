@@ -391,7 +391,6 @@ function InstallMalcolm {
 if [[ $- == *i* ]] && [[ -d ~/Malcolm ]] &&  [[ ! -f ~/Malcolm/.configured ]]; then
     pushd ~/Malcolm >/dev/null 2>&1
     ./scripts/install.py --configure
-    ./scripts/auth_setup
     popd >/dev/null 2>&1
     clear
     cat << 'EOT'
@@ -404,6 +403,7 @@ To start, stop, restart, etc. Malcolm:
    - logs          (monitor Malcolm logs)
    - wipe          (stop Malcolm and clear its database)
    - auth_setup    (change authentication-related settings)
+   - transfer_certs  (send or receive client certificates for log forwarding)
 
 Malcolm services can be accessed at https://<IP or hostname>/
 

@@ -22,6 +22,14 @@ if "scripts" not in sys.modules:
 
 sys.dont_write_bytecode = True
 
+# before anything imports a third-party module: use the modules in the Malcolm directory's .venv
+#   (e.g., the GUI's, or all of them where the system's Python doesn't have them)
+from scripts.malcolm_utils import add_local_venv
+
+LOCAL_VENV_SITE_PACKAGES, LOCAL_VENV_PROBLEM = add_local_venv(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+)
+
 from scripts.malcolm_constants import (
     DEFAULT_INDEX_DIR,
     DEFAULT_INDEX_SNAPSHOT_DIR,
@@ -767,17 +775,6 @@ def python_dialog_available() -> bool:
         return False
 
 
-def _ensure_venv_site_packages():
-    """Add the local .venv site-packages to sys.path (it isn't on the path under sudo)."""
-    import glob
-
-    repo_root = os.path.realpath(os.path.join(SCRIPT_PATH, ".."))
-    pattern = os.path.join(repo_root, ".venv", "lib", "python*", "site-packages")
-    for sp in glob.glob(pattern):
-        if sp not in sys.path:
-            sys.path.insert(0, sp)
-
-
 def terminal_splash_wanted(parsed_args: argparse.Namespace, presentation_mode: PresentationMode, on_terminal: bool) -> bool:
     """Whether to show the terminal splash: only for the TUI/DUI, on a terminal, unless skipped."""
     return (
@@ -805,7 +802,6 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
             return PresentationMode.MODE_DUI
         raise RuntimeError("DUI mode was requested but python-dialog is not available")
 
-    _ensure_venv_site_packages()
     if parsed_args.gui:
         # asked for explicitly: only the libraries are checked; Tk reports any display problem
         problem = gui_library_problem()
@@ -915,6 +911,11 @@ def main():
     # Set up debug logging if --debug flag was provided
     if parsed_args.debug:
         InstallerLogger.set_debug_enabled(True)
+
+    if LOCAL_VENV_PROBLEM:
+        InstallerLogger.warning(LOCAL_VENV_PROBLEM)
+    elif LOCAL_VENV_SITE_PACKAGES:
+        InstallerLogger.debug(f"Using Python modules from {LOCAL_VENV_SITE_PACKAGES}")
 
     try:
         presentation_mode = determine_presentation_mode(parsed_args)

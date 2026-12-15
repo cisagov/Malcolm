@@ -20,8 +20,8 @@ Usually, Hedgehog Linux is configured to [communicate with a Malcolm aggregator]
     * Set **NetBox Mode** to **Disabled**.
     * Set **Capture Live Network Traffic** to **Yes**.
     * **Capture Live Network Traffic Settings**:
-        - Set **Analyze Live Traffic with Suricata** to **Yes** to record Suricata alerts in [EVE JSON format](https://docs.suricata.io/en/latest/output/eve/eve-json-format.html).
-        - Set **Analyze Live Traffic with Zeek** to **Yes** to generate Zeek logs according to the **Zeek Analysis Settings** found on the main menu.
+        - Set **Capture Live Traffic with Suricata** to **Yes** to record Suricata alerts in [EVE JSON format](https://docs.suricata.io/en/latest/output/eve/eve-json-format.html).
+        - Set **Capture Live Traffic with Zeek** to **Yes** to generate Zeek logs according to the **Zeek Analysis Settings** found on the main menu.
         - Set **Capture Live Traffic with Arkime** to **No**, as Arkime `capture` *requires* a connection to a remote data store.
         - Set *either* **Capture Live Traffic with netsniff-ng** or **Capture Live Traffic with tcpdump** to **Yes** to generate PCAP files of observed network traffic. netsniff-ng performs slightly better than tcpdump for high-performance sniffing on high-speed interfaces; otherwise, it does not matter which is used.
         - Set **Capture Interface(s)** and **Capture Filter** (if needed) as usual.

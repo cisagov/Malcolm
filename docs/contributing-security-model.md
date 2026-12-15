@@ -291,7 +291,7 @@ A report in this area is more likely to describe a vulnerability if it identifie
 
 ### <a name="SecretPlaceholders"></a>Placeholders in the repository
 
-**Credential-looking values in Malcolm's configuration files are generally build-time placeholders, not deployed secrets.** `auth_setup` requires the operator to supply real values, and container entrypoint scripts substitute them into configuration files at startup, before the service reads them.
+**Credential-looking values in Malcolm's configuration files are generally build-time placeholders, not deployed secrets.** Malcolm's configuration requires the operator to supply real values (or generates them), and container entrypoint scripts substitute them into configuration files at startup, before the service reads them.
 
 `arkime/etc/config.ini` is the clearest example: `passwordSecret` in the repository is replaced from `ARKIME_PASSWORD_SECRET` by `docker_entrypoint.sh` at container start. A report treating the repository value as live will not reproduce.
 

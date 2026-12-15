@@ -182,204 +182,21 @@ This same utility can be used to enable SSH password authentication. *(Caution: 
 
 The first time the Malcolm base operating system boots the **Malcolm Configuration** wizard will start automatically. This same configuration script can be run again later by running [`./scripts/configure`](malcolm-config.md#ConfigAndTuning) from the Malcolm installation directory, or clicking the **Configure Malcolm** 🔳 icon in the top panel.
 
-![Malcolm Configuration on first boot](./images/screenshots/malcolm_first_boot_config.png)
+> **TODO (screenshot):** The GUI **Malcolm Configuration** window as it opens on first boot.
 
-The configuration script's dialog- and terminal-based user interfaces identical configuration workflows with only slightly different presentations. This document will use the terminal-based ("TUI") interface, which can be forced by running `install.py` with the `--tui` flag, as opposed to the dialog-based ("DUI") interface, which can be forced with the `--dui` flag.
+On the ISO's desktop, the configuration script opens in a graphical user interface (GUI), which this document shows. The same settings are available in dialog-based ("DUI") and terminal-based ("TUI") interfaces, which can be forced by running `install.py` with the `--dui` or `--tui` flag (see the [Ubuntu installation example](ubuntu-install-example.md#UIOpts) for the TUI).
 
-Users will first be presented with a Malcolm logo splash screen unless the `--skip-splash` flag is specified.
-```
-user@host:~/Malcolm$ ./scripts/configure
+The settings are arranged in tabs: **Analysis**, **Enrichment**, **Network**, **Storage**, **Runtime** (which starts with the **Run Profile**), **Authentication**, and, on an ISO installation, **Malcolm OS/Platform** for settings of the installed operating system. Within a tab, related settings are grouped, and settings that depend on another one appear under it. The search box at the top of the window (**Ctrl+F**) finds a setting or section by name. For the most part, each setting corresponds to an [environment variable](malcolm-config.md#MalcolmConfigEnvVars) stored in the [`./config`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config) directory, used by Malcolm to determine runtime behavior.
 
-                                                     Welcome To
+> **TODO (screenshot):** The GUI configuration window showing its tabs, on the **Analysis** tab with its groups (Arkime, Zeek, Suricata, …).
 
- ██████   ██████        █████        ████              ██████████████     █████     ████              ██████   ██████
-░░██████ ██████       ███░░░███     ░░███             ░░███░░░░░░░░░██   ███  ██   ░░███             ░░██████ ██████ 
- ░███░█████░███      ███   ░░███     ░███              ░███        ░░   █████████   ░███              ░███░█████░███ 
- ░███░░███ ░███     █████████████    ░███              ░███             ████ ████   ░███              ░███░░███ ░███ 
- ░███ ░░░  ░███    ░███░░░░░░░███    ░███              ░███             ████ ████   ░███              ░███ ░░░  ░███ 
- ░███      ░███    ░███      ░███    ░███              ░███             █ ███████   ░███              ░███      ░███ 
- ░███      ░███    ░███      ░███    ░███              ░███         ██  ██████ ██   ░███              ░███      ░███ 
- █████     █████   █████     █████   ██████████████    ██████████████    ███████    ██████████████    █████     █████
-░░░░░     ░░░░░   ░░░░░     ░░░░░   ░░░░░░░░░░░░░░    ░░░░░░░░░░░░░░      █████    ░░░░░░░░░░░░░░    ░░░░░     ░░░░░ 
+For some settings, additional settings become available when that setting is enabled. For example, choosing a **File Extraction Mode** other than `none` (under **Analysis**, in the **Zeek** group) exposes the settings related to that feature:
 
-                                       v{{ site.malcolm.version }}. Press any key to continue...
-```
+> **TODO (screenshot):** The **Zeek** group with **File Extraction Mode** set to `interesting`, showing the file preservation, threshold, HTTP server and Strelka settings that appear under it.
 
-The items in the **Malcolm Configuration Menu** are arranged hierarchically, with the current setting displayed next to each option. For the most part, each option in the menu corresponds to an [environment variable](malcolm-config.md#MalcolmConfigEnvVars) stored in the [`./config`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config) directory, used by Malcolm to determine runtime behavior.
+Once the desired Malcolm configuration options have been selected, click **Save & Continue** to proceed to the **Review** tab, which summarizes the configuration. Click **Save Configuration** to write the changed configuration to the corresponding [environment variable](malcolm-config.md#MalcolmConfigEnvVars) files, or **Back to Settings** to make more changes. If a setting needs attention, the installer highlights it instead of continuing.
 
-```
---- Malcolm Configuration Menu ---
-Select an item number to configure, or an action:
-├── 1. Container Runtime (current: docker)
-│   ├── 2. Container Network Name (current: empty)
-│   ├── 3. Malcolm Restart Policy (current: No)
-│   ├── 4. Process Group ID (current: 1000)
-│   └── 5. Process User ID (current: 1000)
-├── 6. Run Profile (current: malcolm)
-│   ├── 7. Dark Mode for Dashboards (current: Yes)
-│   ├── 8. Extra Tags (current: [])
-│   ├── 9. Forward AIDE Results (current: No)
-│   ├── 10. Forward Audit Log (current: No)
-│   ├── 11. Forward CPU Utilization (current: No)
-│   ├── 12. Forward Disk Operation Statistics (current: No)
-│   ├── 13. Forward Disk Utilization (current: No)
-│   ├── 14. Forward Kernel Messages (current: No)
-│   ├── 15. Forward Logs to Remote Secondary Store (current: No)
-│   ├── 16. Forward Memory Utilization (current: No)
-│   ├── 17. Forward Network Activity (current: No)
-│   ├── 18. Forward Systemd Journal Logs (current: No)
-│   ├── 19. Forward Thermal Readings (current: No)
-│   ├── 20. Logstash Memory (current: 3g)
-│   ├── 21. Logstash Workers (current: 3)
-│   ├── 22. OpenSearch Memory (current: 31g)
-│   └── 23. Primary Document Store (current: opensearch-local)
-├── 24. Require HTTPS Connections (current: Yes)
-├── 25. IPv4 for nginx Resolver Directive (current: Yes)
-├── 26. IPv6 for nginx Resolver Directive (current: No)
-├── 27. Traefik Labels (current: No)
-├── 28. Use Default Storage Location (current: Yes)
-├── 29. Clean Up Artifacts (current: Yes)
-│   ├── 30. Arkime PCAP Management (current: Yes)
-│   │   └── 31. Delete PCAP Threshold (current: 5%)
-│   ├── 32. Delete Old Indices (current: Yes)
-│   │   ├── 33. Index Prune Threshold (current: 1T)
-│   │   └── 34. Prune Indices by Name (current: No)
-│   ├── 35. Prune Oldest Logs (current: No)
-│   └── 36. Prune Oldest PCAP (current: No)
-├── 37. Enable Arkime Index Management (current: No)
-├── 38. Enable Arkime Analysis (current: Yes)
-│   ├── 39. Allow Arkime WISE Configuration (current: No)
-│   └── 40. Enable Arkime WISE (current: Yes)
-├── 41. Enable Suricata Analysis (current: Yes)
-│   ├── 42. Enable Suricata Rule Updates (current: Yes)
-│   └── 43. Disabled Suricata SIDs (current: empty)
-├── 44. Enable Zeek Analysis (current: Yes)
-│   ├── 45. Enable Zeek ICS/OT Analyzers (current: Yes)
-│   │   └── 46. Enable Zeek ICS "Best Guess" (current: Yes)
-│   ├── 47. File Extraction Mode (current: interesting)
-│   │   ├── 48. Extracted File Percent Threshold (current: 0)
-│   │   ├── 49. Extracted File Size Threshold (current: 100G)
-│   │   ├── 50. File Preservation (current: quarantined)
-│   │   ├── 51. File scanning workers (current: 1)
-│   │   ├── 52. Enabled Strelka Scanners (current: default)
-│   │   ├── 53. Preserved Files HTTP Server (current: Yes)
-│   │   │   ├── 54. Downloaded Preserved File Password (current: ********)
-│   │   │   └── 55. Zip Downloads (current: Yes)
-│   │   ├── 56. Scan with Strelka (current: Yes)
-│   │   └── 57. Update Scan Rules (current: Yes)
-│   └── 58. Use Threat Feeds for Zeek Intelligence (current: Yes)
-│       ├── 59. Cron Expression for Threat Feed Updates (current: 0 0 * * *)
-│       ├── 60. Intel::item_expiration Timeout (current: -1min)
-│       ├── 61. Pull Threat Intelligence Feeds on Startup (current: Yes)
-│       └── 62. Threat Indicator "Since" Period (current: 24 hours ago)
-│       ├── 63. Use Intel on Live Traffic (current: Yes)
-│       └── 64. Use Intel on Uploaded PCAP (current: Yes)
-├── 65. Enrich with Reverse DNS Lookups (current: Yes)
-├── 66. Enrich with Manufacturer (OUI) Lookups (current: Yes)
-├── 67. Enrich with Frequency Scoring (current: Yes)
-├── 68. Enrich with Community ID (current: Yes)
-├── 69. NetBox Mode (current: Local)
-│   ├── 70. Auto-Create Subnet Prefixes (current: Yes)
-│   ├── 71. Auto-Populate NetBox Inventory (current: Yes)
-│   ├── 72. NetBox Enrichment (current: Yes)
-│   ├── 73. NetBox IP Autopopulation Filter (current: empty)
-│   └── 74. NetBox Site Name (current: Malcolm)
-├── 75. Expose Malcolm Service Ports (current: No)
-├── 76. Network Traffic Node Name (current: host)
-└── 77. Capture Live Network Traffic (current: Yes)
-    ├── 78. Analyze Live Traffic with Suricata (current: Yes)
-    ├── 79. Analyze Live Traffic with Zeek (current: Yes)
-    ├── 80. Capture Filter (current: empty)
-    ├── 81. Capture Interface(s) (current: eth0)
-    ├── 82. Capture Live Traffic with netsniff-ng (current: Yes)
-    ├── 83. Capture Live Traffic with tcpdump (current: No)
-    ├── 84. Gather Traffic Capture Statistics (current: Yes)
-    └── 85. Optimize Interface Settings for Capture (current: Yes)
-
---- Actions ---
-  s. Save and Continue
-  w. Where Is...? (search for settings)
-  x. Exit Installer
----------------------------------
-
-Enter item number or action: 
-```
-
-For some settings, additional sub-items will become available when that setting is enabled. For example, enabling **Zeek File Extraction** exposes the settings related to that feature:
-```
-├── 43. Enable Zeek Analysis (current: Yes)
-│   ├── 44. Enable Zeek ICS/OT Analyzers (current: No)
-│   ├── 45. File Extraction Mode (current: none)
-│   └── 46. Use Threat Feeds for Zeek Intelligence (current: Yes)
-…
-Enter item number or action: 45
-File Extraction Mode (current: none)
-1: none
-2: known
-3: mapped
-4: all
-5: interesting
-6: notcommtxt
-Enter choice number (none): 5
-```
-
-```
-…
-├── 43. Enable Zeek Analysis (current: Yes)
-│   ├── 44. Enable Zeek ICS/OT Analyzers (current: No)
-│   ├── 45. File Extraction Mode (current: interesting)
-│   │   ├── 46. Extracted File Percent Threshold (current: 0)
-│   │   ├── 47. Extracted File Size Threshold (current: 100G)
-│   │   ├── 48. File Preservation (current: quarantined)
-│   │   ├── 49. File scanning workers (current: 1)
-│   │   ├── 50. Preserved Files HTTP Server (current: Yes)
-│   │   │   ├── 51. Downloaded Preserved File Password (current: ********)
-│   │   │   └── 52. Zip Downloads (current: Yes)
-│   │   ├── 53. Scan with Strelka (current: Yes)
-│   │   └── 54. Update Scan Rules (current: Yes)
-│   └── 55. Use Threat Feeds for Zeek Intelligence (current: Yes)
-…
-Enter item number or action: 48
-File Preservation (current: quarantined)
-1: quarantined
-2: all
-3: none
-Enter choice number (quarantined): 1
-```
-
-Once the desired Malcolm configuration options have been selected, select **s** to save the settings and proceed to the final configuration summary for confirmation. Then, select **y** to write the changed configuration to the corresponding [environment variable](malcolm-config.md#MalcolmConfigEnvVars) files.
-
-
-```
-…
---- Actions ---
-  s. Save and Continue
-  w. Where Is...? (search for settings)
-  x. Exit Installer
----------------------------------
-
-Enter item number or action: s
-```
-
-```
-============================================================
-FINAL CONFIGURATION SUMMARY
-============================================================
-Configuration Only                                : Yes
-Configuration Directory                           : /home/user/Malcolm/config
-Container Runtime                                 : docker
-Run Profile                                       : malcolm
-Process UID/GID                                   : 1000/1000
-Container Restart Policy                          : unless-stopped
-Container Network                                 : default
-Default Storage Locations                         : Yes
-HTTPS/SSL                                         : Yes
-Node Name                                         : host
-============================================================
-
-Proceed with Malcolm installation using the above configuration? (y / N): y
-```
-
+> **TODO (screenshot):** The **Review** tab with **Save Configuration** and **Back to Settings**.
 
 ### <a name="MalcolmConfigItems"></a> Malcolm Configuration Menu Items
 
@@ -404,12 +221,12 @@ Proceed with Malcolm installation using the above configuration? (y / N): y
     - **Forward Logs to Remote Secondary Store**
         + Whether the primary OpenSearch instance is a locally maintained single-node instance or remote cluster, Malcolm can also be configured to forward logs to a secondary remote OpenSearch instance. See [OpenSearch and Elasticsearch instances](opensearch-instances.md#OpenSearchInstance) for more information about forwarding logs to another OpenSearch instance. If this option is enabled, sub-items will become available to configure the secondary document store type (`opensearch-remote` vs `elasticsearch-remote`) and URL.
     - **Forward …**
-        + Malcolm uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to its [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to indexing into the [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the remaining **Forward …** options under the **Run Profile** section.
+        + Malcolm uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to its [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to indexing into the [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the **Forward …** options on the **Malcolm OS/Platform** tab.
     - **Primary Document Store**
         + Malcolm's default standalone configuration is to use a local [OpenSearch](https://opensearch.org/) instance in a container to index and search network traffic metadata. See [OpenSearch and Elasticsearch instances](opensearch-instances.md#OpenSearchInstance) for more information about using a remote OpenSearch or Elasticsearch cluster instead. The **Primary Document Store** option allows the user to select `opensearch-local` (for Malcolm to maintain its own OpenSearch instance), `opensearch-remote`, or `elasticsearch-remote`. In the case of the `-remote` options, the user can also specify the corresponding URL for the remote instance.
     - **OpenSearch Memory** and **Logstash Memory**
         + Two of Malcolm's main components, OpenSearch and Logstash, require a substantial amount of memory. The configuration script will suggest defaults for these values based on the amount of physical memory the system has. The minimum recommended amount of system memory for Malcolm is 24 GB. Users should not use a value under 10 GB for OpenSearch and 2500 MB for Logstash.
-    - **Logstash Workers**
+    - **Logstash Workers (per pipeline)**
         + This setting is used to tune the performance and resource utilization of the `logstash` container: it represents the number of worker threads for each parsing/enrichment pipeline used by Logstash for log processing. The default is calculated based on the number of logical CPUs the system has. See [Tuning and Profiling Logstash Performance](https://www.elastic.co/guide/en/logstash/current/tuning-logstash.html), [`logstash.yml`](https://www.elastic.co/guide/en/logstash/current/logstash-settings-file.html) and [Multiple Pipelines](https://www.elastic.co/guide/en/logstash/current/multiple-pipelines.html).
 * **Require HTTPS Connections**
     - Malcolm uses [TLS](authsetup.md#TLSCerts) encryption for its web browser-accessible user interfaces. Setting **Y** for this option is almost always preferred. The only situation where **N** would be appropriate would be when running Malcolm behind a third-party reverse proxy (e.g., [Traefik](https://doc.traefik.io/traefik/) or [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy)) to handle the issuance of the certificates automatically and to broker the connections between clients and Malcolm. Reverse proxies such as these often implement the [ACME](https://datatracker.ietf.org/doc/html/rfc8555) protocol for domain name authentication and can be used to request certificates from certificate authorities such as [Let's Encrypt](https://letsencrypt.org/how-it-works/). In this configuration, the reverse proxy will be encrypting the connections instead of Malcolm. Users should ensure they understand these implications and ensure that external connections cannot reach ports over which Malcolm will be communicating without encryption, including verifying the local firewall configuration, when setting this to **N**.
@@ -423,8 +240,8 @@ Proceed with Malcolm installation using the above configuration? (y / N): y
     - Choose **Y** to expose the following sub-items used to [manage the data storage](malcolm-config.md#DiskUsage) used by Malcolm.
     - **Delete Old Indices** and **Index Prune Threshold**
         - Most of the configuration around OpenSearch [Index State Management](https://opensearch.org/docs/latest/im-plugin/ism/index/) and [Snapshot Management](https://opensearch.org/docs/latest/opensearch/snapshots/sm-dashboards/) can be done in OpenSearch Dashboards. In addition to (or instead of) the OpenSearch index state management operations, Malcolm can also be configured to delete the oldest network session metadata indices when the database exceeds a certain size to prevent filling up all available storage with OpenSearch indices.
-    - **Delete Old PCAP** and **Delete PCAP Threshold**
-        - Selecting **Y** allows Arkime to prune (delete) old PCAP files based on available disk space (see https://arkime.com/faq#pcap-deletion). When [Arkime PCAP-deletion](https://arkime.com/faq#pcap-deletion) is enabled, rkime will delete PCAP files when **free space** is lower than this threshold value, specified as integer gigabytes (e.g., `500`) or a percentage (e.g., `10%`)
+    - **Arkime PCAP Management** and **Delete PCAP Threshold**
+        - Selecting **Y** allows Arkime to prune (delete) old PCAP files based on available disk space (see https://arkime.com/faq#pcap-deletion). When [Arkime PCAP-deletion](https://arkime.com/faq#pcap-deletion) is enabled, Arkime will delete PCAP files when **free space** is lower than this threshold value, specified as integer gigabytes (e.g., `500`) or a percentage (e.g., `10%`)
 * **Enable Arkime Index Management**
     - Choose **Y** to expose to the following sub-items for [using ILM/ISM with Arkime](index-management.md#ArkimeIndexPolicies).
     - **History Retention (Weeks)**
@@ -446,7 +263,7 @@ Proceed with Malcolm installation using the above configuration? (y / N): y
 * **Enable Suricata Analysis**
     - This option is used to enable [Suricata](https://suricata.io/) (an IDS and threat detection engine) to analyze PCAP files uploaded to Malcolm via its upload web interface.
     - **Enable Suricata Rule Updates**
-        + If the Malcolm instance has Internet connectivity, select **Y** to [enable automatic updates](https://suricata-update.readthedocs.io/en/latest/) of the Suricata rules used by Malcolm. This setting also applies to the rules used for live analysis when **Analyze Live Traffic with Suricata** is enabled.
+        + If the Malcolm instance has Internet connectivity, select **Y** to [enable automatic updates](https://suricata-update.readthedocs.io/en/latest/) of the Suricata rules used by Malcolm. This setting also applies to the rules used for live analysis when **Capture Live Traffic with Suricata** is enabled.
     - **Disabled Suricata SIDs**
         + This value accepts a comma-separated list of rule SIDs with which to populate Suricata's [`disable.conf`](https://docs.suricata.io/en/latest/rule-management/suricata-update.html#controlling-which-rules-are-used), allowing users to turn off individual detection rules that are noisy, irrelevant, or causing false alarms without editing the rule files themselves.
 * **Enable Zeek Analysis**
@@ -550,9 +367,9 @@ Proceed with Malcolm installation using the above configuration? (y / N): y
     * Specifies the node name (usually the Malcolm instance's host name) to associate with network traffic metadata.
 * **Capture Live Network Traffic**
     - Malcolm itself can perform [live analysis](live-analysis.md#LocalPCAP) of traffic it sees on another network interface (ideally not the same one used for its management). Select **no** to this question in installations where Hedgehog Linux will be handling all network traffic capture. If users want Malcolm to observe and capture traffic instead of, or in addition to, a sensor running Hedgehog Linux, they should select **yes** and proceed to configure the following sub-items individually.
-    - **Analyze Live Traffic with Suricata**
+    - **Capture Live Traffic with Suricata**
         + Selecting **Y** will allow Malcolm itself to perform [live traffic analysis](live-analysis.md#LocalPCAP) using Suricata.
-    - **Analyze Live Traffic with Zeek**
+    - **Capture Live Traffic with Zeek**
         + Selecting **Y** will allow Malcolm itself to perform [live traffic analysis](live-analysis.md#LocalPCAP) using Zeek.
     - **Capture Filter**
         + If Malcolm is doing its own [live traffic analysis](live-analysis.md#LocalPCAP) as described above, users may optionally provide a capture filter. This filter will be used to limit what traffic the PCAP service ([netsniff-ng](http://netsniff-ng.org/) or [tcpdump](https://www.tcpdump.org/)) and the traffic analysis services ([Zeek](https://www.zeek.org/) and [Suricata](https://suricata.io/)) will see. Capture filters are specified using [Berkeley Packet Filter (BPF)](http://biot.com/capstats/bpf.html) syntax. For example, to indicate that Malcolm should ignore the ports it uses to communicate with Hedgehog Linux, users could specify `not port 5044 and not port 5045 and not port 8005 and not port 8006 and not port 9200`.
@@ -571,49 +388,34 @@ Proceed with Malcolm installation using the above configuration? (y / N): y
 
 ### <a name="MalcolmAuthSetup"></a> Setting up Authentication
 
-Once the [configuration](#MalcolmConfig) questions have been completed as described above, users can click the "play" icon (▷) in the panel at the top of the [desktop](#MalcolmDesktop) to start Malcolm. As authentication has not yet been configured, users will be prompted to do so. This authentication setup can be run again later by running [`./scripts/auth_setup`](authsetup.md#AuthSetup) from the Malcolm installation directory.
+Authentication is set up on the last tab of the [configuration](#MalcolmConfig), **Authentication**, before the configuration is saved. These settings can be changed again later by running [`./scripts/auth_setup`](authsetup.md#AuthSetup) from the Malcolm installation directory, which shows only the authentication settings and leaves the rest of the configuration as it is.
 
-![Setting up authentication on Malcolm's first run](./images/screenshots/auth_setup.png)
+> **TODO (screenshot):** GUI **Authentication** tab for the Malcolm profile (method `basic`, administrator username and both password boxes, and the **Arkime**, **Email Alert Sender** and **Regenerate Certificates or Passwords** groups).
 
-*The Configure Authentication dialog*
 
-As this is the first time setting up authentication, ensure the **all** option is selected and press **OK**.
+* **Authentication Method**
+    - Choose **basic**, to use [TLS-encrypted HTTP basic](authsetup.md#AuthBasicAccountManagement) authentication (default); **ldap** [Lightweight Directory Access Protocol (LDAP)](authsetup.md#AuthLDAP) authentication; **keycloak** to use [authentication managed by Malcolm's embedded Keycloak](authsetup.md#AuthKeycloakEmbedded) instance;  **keycloak_remote** to use [authentication managed by a remote Keycloak](authsetup.md#AuthKeycloakRemote) instance; or, **no_authentication** to disable authentication (not recommended). The settings for the chosen method appear under it.
+    - **Administrator Username** and **Administrator Password**
+        + These define the administrator account for [local account management](authsetup.md#AuthBasicAccountManagement). The password is typed twice and only a hash of it is stored, so it can't be shown again; leaving it blank later keeps the current one. The configuration can't be saved without an administrator account, even when LDAP or Keycloak is used for signing in, because Hedgehog Linux sensors use local accounts managed by it.
+    - **LDAP Server Type** and **Use StartTLS for LDAP**
+        + When using [LDAP authentication](authsetup.md#AuthLDAP), these specify Microsoft Active Directory compatibility (**winldap**) or generic LDAP compatibility (**openldap**, for OpenLDAP, glauth, etc.), and the [LDAP connection security](authsetup.md#AuthLDAPSecurity).
+    - **Keycloak …**, **Required Groups**, **Required Roles**, and **Role-Based Access Control**
+        + When using Keycloak, these configure it as Malcolm's provider of user authentication. See [**Configure authentication: Keycloak**](authsetup.md#AuthKeycloak) and [**Role-based access control**](authsetup.md#AuthKeycloakRBAC) for more information.
+* **Arkime**
+    - **Arkime Password Hash Secret**
+        + This value corresponds to the `passwordSecret` value in Arkime's [config.ini file](https://arkime.com/settings). Arkime uses this value to secure communication (specifically, the connection used when Arkime viewer retrieves a PCAP payload for display in its user interface) between Arkime viewers in instances of Malcolm and Hedgehog Linux. In other words, this value needs to be the same for the Malcolm instance and all of the instances of Hedgehog Linux forwarding Arkime sessions to that Malcolm instance. The same value should be set in the authentication settings of each Hedgehog Linux sensor.
+    - **Arkime WISE Config Code**
+        + The code required to change the configuration of Malcolm's [Arkime WISE](arkime.md#ArkimeWISE) service through its web interface.
+* **Email Alert Sender**
+    - Users may specify credentials for [Email Sender Accounts](alerting.md#AlertingEmail) to be used with OpenSearch Dashboards' alerting plugin. These are stored in the OpenSearch keystore when the configuration is saved and aren't shown again.
+* **Regenerate Certificates or Passwords**
+    - When the configuration is saved, Malcolm creates the self-signed [TLS certificates](authsetup.md#TLSCerts) for HTTPS access and for remote log forwarders (such as Hedgehog Linux or forwarders for other [third-party logs](third-party-logs.md)), and the internal passwords its components use with each other (PostgreSQL, NetBox, Valkey, OpenSearch, and Keycloak's database), if they don't exist yet. Existing ones are kept. Selecting this option lists them so that individual certificates or passwords can be replaced. Note that once NetBox data has been populated, replacing the NetBox or PostgreSQL passwords will make it impossible for Malcolm to access that existing data, and Malcolm asks for confirmation before doing so. Users should make a [backup](asset-interaction-analysis.md#NetBoxBackup) of NetBox data before regenerating these passwords.
 
-Users will be prompted to do the following:
+Credentials for a remote [OpenSearch or Elasticsearch](opensearch-instances.md#OpenSearchInstance) instance are set under **Primary Document Store** with the rest of its connection settings, and the API token for a remote NetBox instance under **NetBox Mode**.
 
-* **Select authentication method**
-    - Choose **basic**, to use [TLS-encrypted HTTP basic](authsetup.md#AuthBasicAccountManagement) authentication (default); **ldap** [Lightweight Directory Access Protocol (LDAP)](authsetup.md#AuthLDAP) authentication; **keycloak** to use [authentication managed by Malcolm's embedded Keycloak](authsetup.md#AuthKeycloakEmbedded) instance;  **keycloak_remote** to use [authentication managed by a remote Keycloak](authsetup.md#AuthKeycloakRemote) instance; or, **no_authentication** to disable authentication (not recommended)
-* **Select LDAP server compatibility type**
-    - This question allows users to specify Microsoft Active Directory compatibility (**winldap**) or generic LDAP compatibility (**openldap**, for OpenLDAP, glauth, etc.) when using [LDAP authentication](authsetup.md#AuthLDAP)
-* **Use StartTLS (rather than LDAPS) for LDAP connection security?**
-    - When using LDAP authentication, this question allows users to configure [LDAP connection security](authsetup.md#AuthLDAPSecurity)
-* **Store administrator username/password for local Malcolm access**
-    - This allows the user to specify the administrator credentials when using [local account management](authsetup.md#AuthBasicAccountManagement) (instead of LDAP) for authentication.
-* **(Re)generate self-signed certificates for HTTPS access**
-    - This generates the self-signed [TLS certificates](authsetup.md#TLSCerts) used for encrypting the connections between users' web browsers and Malcolm.
-* **(Re)generate self-signed certificates for a remote log forwarder**
-    - This generates the self-signed [TLS certificates](authsetup.md#TLSCerts) for communications from a remote log forwarder (such as Hedgehog Linux or forwarders for other [third-party logs](third-party-logs.md)).
-* **Configure Keycloak**
-    - Users may answer **Y** to configure [Keycloak](https://www.keycloak.org/) as Malcolm's provider of user authentication. See [**Configure authentication: Keycloak**](authsetup.md#AuthKeycloak) for more information.
-* **Configure Role-Based Access Control**
-    - If using Keycloak, users may enable role-based access control. See [**Role-based access control**](authsetup.md#AuthKeycloakRBAC) for more information.
-* **Store username/password for OpenSearch/Elasticsearch instance**
-    - Users should answer **N** if using Malcolm's local OpenSearch instance, or **Y** to specify credentials for a remote OpenSearch or Elasticsearch cluster (see [OpenSearch and Elasticsearch instances](opensearch-instances.md#OpenSearchInstance)).
-* **Store username/password for OpenSearch Alerting email sender account**
-    - Users may answer **Y** to specify credentials for [Email Sender Accounts](alerting.md#AlertingEmail) to be used with OpenSearch Dashboards' alerting plugin.
-* **(Re)generate internal passwords for NetBox**
-    - If users answered **Y** to "Should Malcolm run and maintain an instance of NetBox...?" during the configuration questions, they should also answer **Y** to this question the first time authentication is configured. Note that once NetBox data has been populated, regenerating these passwords will make it impossible for Malcolm to access that existing data. For this reason, subsequent operations to generate these passwords will warn the user: "Internal passwords for NetBox already exist. Overwriting them will break access to a populated NetBox database. Are you sure?" Users should use make a [backup](asset-interaction-analysis.md#NetBoxBackup) of NetBox data before regenerating these passwords.
-* **(Re)generate internal superuser passwords for PostgreSQL**
-    - Malcolm uses PostgreSQL to store the configuration and state of several components, including NetBox. Users should answer **Y** to this question the first time authentication is configured. The same warning described for the previous question applies here: users should not regenerate the internal superuser passwords for PostgreSQL without first backing up their existing NetBox configuration to restore again afterwards.
-* **(Re)generate internal passwords for Valkey**
-    - Malcolm uses Valkey to store session information for several components, including NetBox. Users should answer **Y** to this question the first time authentication is configured.
-* **Store password hash secret for Arkime viewer cluster**
-    - This value corresponds to the `passwordSecret` value in Arkime's [config.ini file](https://arkime.com/settings). Arkime uses this value to secure communication (specifically, the connection used when Arkime viewer retrieves a PCAP payload for display in its user interface) between Arkime viewers in instances of Malcolm and Hedgehog Linux. In other words, this value needs to be the same for the Malcolm instance and all of the instances of Hedgehog Linux forwarding Arkime sessions to that Malcolm instance. The corresponding value should be provided when running `auth_setup` on the Hedgehog Linux sensor.
-* **Transfer self-signed client certificates to a remote log forwarder**
-    - In order for a sensor running Hedgehog Linux to securely communicate with Malcolm, it needs a copy of the client certificates generated when "(Re)generate self-signed certificates for a remote log forwarder" was selected earlier. Malcolm can facilitate the secure transfer of these certificates. If users will be continuing on to configure a sensor running Hedgehog Linux, they should answer **Y** here. They will be prompted to "Run auth_setup on the sensor and select 'Receive client certificates from Malcolm'". Users should continue on with the instructions for [Hedgehog Linux Installation and Configuration](#HedgehogInstallAndConfig), then return here and press **Enter** once they have chosen the corresponding `auth_setup` operation [below](#HedgehogCommConfig). After that process is complete, users may press **OK** and Malcolm will continue to start up.
-    * ![SSL Certificate Transfer, Malcolm Side - 01](./images/screenshots/ssl-cert-transfer-01.png)
+Once the configuration has been saved, users can click the "play" icon (▷) in the panel at the top of the [desktop](#MalcolmDesktop) to start Malcolm.
 
-Once Malcolm has started, users forwarding data from Hedgehog Linux should create a service account for the sensor at `https://﹤Malcolm host or IP address﹥/auth`, signing in with the credentials set under **Store administrator username/password for local Malcolm access**. See [**Local account management**](authsetup.md#AuthBasicAccountManagement) for details. This step applies no matter which authentication method was selected above. Some Hedgehog Linux forwarding processes always connect to Malcolm over HTTP(s) basic authentication with this account, even when Malcolm uses LDAP or Keycloak for its users. The sensor will need this username and password when [configuring communication between Hedgehog and Malcolm](#HedgehogCommConfig).
+Once Malcolm has started, users forwarding data from Hedgehog Linux should create a service account for the sensor at `https://﹤Malcolm host or IP address﹥/auth`, signing in with the administrator account set above. See [**Local account management**](authsetup.md#AuthBasicAccountManagement) for details. This step applies no matter which authentication method was selected above. Some Hedgehog Linux forwarding processes always connect to Malcolm over HTTP(s) basic authentication with this account, even when Malcolm uses LDAP or Keycloak for its users. The sensor will need this username and password when [configuring communication between Hedgehog and Malcolm](#HedgehogCommConfig).
 
 ## <a name="HedgehogInstallAndConfig"></a> Hedgehog Linux Installation and Configuration
 
@@ -666,56 +468,37 @@ The sections above for [**Configuring Malcolm**](#MalcolmConfig) and the [**Malc
                 * A list of IP addresses used to populate a firewall access control list (ACL) for hosts allowed to connect back to the sensor for retrieving session payloads from its PCAP files (over port `8005/tcp`) for display in Arkime viewer and for downloading files (over port `8006/tcp`) [extracted and preserved by Zeek](file-scanning.md#ZeekFileExtraction). Minimally, this list should include the IP address of the Malcolm aggregator. This is only automatically populated from **Remote Malcolm Hostname or IP** if its value is an IP address.
     * **NetBox Site Name**
         * This site name will be associated with the traffic captured on this sensor and used for NetBox enrichment lookups performed by the Malcolm aggregator.
-* Some examples of these values:
+> **TODO (screenshot):** Hedgehog profile: the **Network** tab with **Remote Malcolm Hostname or IP** and **Logstash Host** filled in; the **Runtime** tab's **Document Store** group with **Primary Document Store** (`opensearch-remote`) and its URL; the **Analysis** tab's **Arkime WISE URL**; the **Enrichment** tab's **NetBox Mode** (`remote`) with **NetBox Site Name**; and the **Malcolm OS/Platform** tab's **Malcolm Reachback ACL**.
 
-```
---- Malcolm Configuration Menu ---
-…
-│   ├── 18. Logstash Host (current: malcolm.home.arpa:5044)
-│   ├── 19. Malcolm Reachback ACL (current: ['192.168.122.1', '192.168.122.5', '10.0.0.130'])
-│   └── 20. Primary Document Store (current: opensearch-remote)
-│       ├── 21. Primary OpenSearch/Elasticsearch URL (current: https://malcolm.home.arpa:9200)
-…
-├── 30. Enable Arkime Analysis (current: Yes)
-│   └── 31. Arkime WISE URL (current: https://malcolm.home.arpa/wise/)
-…
-├── 55. NetBox Mode (current: Remote)
-│   └── 56. NetBox Site Name (current: Remote Site ABC)
-…
-```
+* Hedgehog Linux uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to a Malcolm aggregator's [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to insertion into its [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the **Forward …** options on the **Malcolm OS/Platform** tab:
 
-* Hedgehog Linux uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to a Malcolm aggregator's [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to insertion into its [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the **Forward …** options under the **Run Profile** section:
+> **TODO (screenshot):** Hedgehog profile: the **Malcolm OS/Platform** tab with its **Forward …** options.
+
+The sensor's **Authentication** tab holds the rest of what it needs to communicate with Malcolm:
 
 
-```
---- Malcolm Configuration Menu ---
-…
-├── 6. Run Profile (current: hedgehog)
-…
-│   ├── 8. Forward AIDE Results (current: Yes)
-│   ├── 9. Forward Audit Log (current: Yes)
-│   ├── 10. Forward CPU Utilization (current: Yes)
-│   ├── 11. Forward Disk Operation Statistics (current: Yes)
-│   ├── 12. Forward Disk Utilization (current: Yes)
-│   ├── 13. Forward Kernel Messages (current: Yes)
-│   ├── 14. Forward Memory Utilization (current: Yes)
-│   ├── 15. Forward Network Activity (current: Yes)
-│   ├── 16. Forward Systemd Journal Logs (current: Yes)
-│   ├── 17. Forward Thermal Readings (current: Yes)
-…
-```
+* **Forward Network Logs to Malcolm** should be **Yes** for a sensor that forwards to a Malcolm aggregator (see [**Configuring Hedgehog for Standalone Use**](hedgehog-standalone.md) otherwise).
+* **Arkime Password Hash Secret**, in the **Arkime** group, should be the same value set on Malcolm [above](#MalcolmAuthSetup).
 
-When running `auth_setup` on Hedgehog Linux, users should also select **Store username/password for OpenSearch/Elasticsearch instance?** and enter the username and password of the service account created on Malcolm [above](#MalcolmAuthSetup). Hedgehog uses these credentials to run a communication test against the running Malcolm instance and tells the user whether they work. The test needs Malcolm up and the service account already created. If Malcolm is still waiting on the certificate transfer described below, finish that transfer first. Then, once Malcolm has started and the service account exists, run `auth_setup` on the sensor again and choose this option.
+> **TODO (screenshot):** GUI **Authentication** tab for the Hedgehog profile (**Forward Network Logs to Malcolm** and the **Arkime** group).
 
-The `auth_setup` script on Hedgehog Linux has a **Receive client certificates from Malcolm** option corresponding to Malcolm's **Transfer self-signed client certificates to a remote log forwarder** option described [above](#MalcolmAuthSetup). In order for a Hedgehog Linux to securely communicate with Malcolm, it needs the client certificates generated when users answered **Y** to **(Re)generate self-signed certificates for a remote log forwarder** during that setup. Malcolm can facilitate the secure transfer of these to a sensor running Hedgehog.
+Set **Primary OpenSearch/Elasticsearch Username** and **Primary OpenSearch/Elasticsearch Password**, under **Primary Document Store** next to the URL, to the username and password of the service account created on Malcolm [above](#MalcolmAuthSetup). (`./scripts/auth_setup` on the sensor shows them at the end of its authentication settings as well.) The **Test Connection** action there checks these credentials against the running Malcolm instance and tells the user whether they work.
 
-Select **Receive client certificates from Malcolm**, then press **OK** when prompted "Run auth_setup on Malcolm and select 'Transfer self-signed client certificates...'".
+> **TODO (screenshot):** GUI **Primary Document Store** group on the Hedgehog profile with the URL, username, both password boxes and a successful **Test Connection** result.
 
-![SSL Certificate Transfer, Hedgehog Side - 01](./images/screenshots/ssl-cert-transfer-03.png)
+ The test needs Malcolm up and the service account already created; if they aren't yet, save the configuration anyway and run the test later with `./scripts/auth_setup`.
 
-![SSL Certificate Transfer, Hedgehog Side - 02](./images/screenshots/ssl-cert-transfer-04.png)
+In order for a Hedgehog Linux sensor to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders when its configuration was saved. Malcolm can facilitate the secure transfer of these to a sensor running Hedgehog with `./scripts/transfer_certs`, which is run on both systems (the **Transfer Client Certificates** item in the desktop's applications menu does the same).
 
-[Return](#MalcolmAuthSetup) to the Malcolm instance where `auth_setup` is running (or re-run it if needed) and press **OK**. Users will see a message with the title **ssl-client-transmit** that looks like this:
+On the Hedgehog sensor, run `./scripts/transfer_certs` and press **OK** when prompted to run `./scripts/transfer_certs` on Malcolm.
+
+> **TODO (screenshot):** Hedgehog side: the "Run ./scripts/transfer_certs on Malcolm to send the client certificates" message (replaces ssl-cert-transfer-04.png).
+
+On Malcolm, run `./scripts/transfer_certs` and press **OK** at the "Run ./scripts/transfer_certs on the sensor" prompt.
+
+> **TODO (screenshot):** Malcolm side: the "Run ./scripts/transfer_certs on the sensor to receive the client certificates" message (replaces ssl-cert-transfer-01.png).
+
+ Malcolm generates a new client certificate and users will see a message with the title **ssl-client-transmit** that looks like this:
 
 ![SSL Certificate Transfer, Malcolm Side - 02](./images/screenshots/ssl-cert-transfer-02.png)
 
@@ -723,7 +506,7 @@ Note Malcolm's IP address (`192.168.122.5` in the screenshot above) and the sing
 
 ![SSL Certificate Transfer, Hedgehog Side - 03](./images/screenshots/ssl-cert-transfer-05.png)
 
-After a few seconds a progress bar will update and show the files have been 100% transferred. They are automatically saved into the `~/Malcolm/filebeat/certs` directory on the sensor.
+After a few seconds a progress bar will update and show the files have been 100% transferred. They are automatically saved into the `~/Malcolm/filebeat/certs` directory on the sensor, replacing any certificates received before.
 
 ![SSL Certificate Transfer, Hedgehog Side - 03](./images/screenshots/ssl-cert-transfer-07.png)
 

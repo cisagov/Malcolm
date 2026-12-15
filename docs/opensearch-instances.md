@@ -11,90 +11,78 @@ As an alternative to OpenSearch, Malcolm [may now be configured](https://github.
 
 The `OPENSEARCH_…` [environment variables in `opensearch.env`](malcolm-config.md#MalcolmConfigEnvVars) control whether Malcolm uses its own local OpenSearch instance (`opensearch-local`), a remote OpenSearch instance (`opensearch-remote`) or a remote Elasticsearch instance (`elasticsearch-remote`) as its primary data store. The configuration portion of Malcolm install script ([`./scripts/configure`](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig)) can help users configure these options.
 
-For example, to use the default standalone configuration, select `opensearch-local` for `Primary Document Store`:
+**Primary Document Store** is under **Runtime Settings** → **Document Store Settings** (on the **Runtime** tab, in the **Document Store** group, in the graphical interface). For example, to use the default standalone configuration, select `opensearch-local` for **Primary Document Store**:
 ```
 …
-├── 6. Run Profile (current: malcolm)
-…
-│   ├── 22. OpenSearch Memory (current: 31g)
-│   └── 23. Primary Document Store (current: opensearch-local)
-…
-```
-
-To use a remote OpenSearch cluster:
-
-```
-…
-├── 6. Run Profile (current: malcolm)
-…
-│   └── 22. Primary Document Store (current: opensearch-remote)
-│       ├── 23. Primary OpenSearch/Elasticsearch URL (current: https://malcolm.home.arpa:9200)
-│       └── 24. Verify SSL for Primary Document Store (current: No)
+├── 6. Runtime Settings
+│   ├── 7. Containers Settings
+│   ├── 8. Resources Settings
+│   └── 9. Document Store Settings
+│       ├── 10. Dark Mode for Dashboards (current: Yes)
+│       ├── 11. Forward Logs to Remote Secondary Store (current: No)
+│       └── 12. Primary Document Store (current: opensearch-local)
 …
 ```
 
-To use a remote Elasticsearch cluster and Kibana:
+To use a remote OpenSearch cluster, select `opensearch-remote`, then set its URL and the account Malcolm uses to connect to it (see [**Authentication and authorization for remote data store clusters**](#OpenSearchAuth) below):
 
 ```
 …
-├── 6. Run Profile (current: malcolm)
-…
-│   └── 22. Primary Document Store (current: elasticsearch-remote)
-│       ├── 23. Primary OpenSearch/Elasticsearch URL (current: https://elasticsearch.home.arpa:9200)
-│       └── 24. Verify SSL for Primary Document Store (current: No)
+│   └── 9. Document Store Settings
+│       ├── 10. Dark Mode for Dashboards (current: Yes)
+│       ├── 11. Forward Logs to Remote Secondary Store (current: No)
+│       └── 12. Primary Document Store (current: opensearch-remote)
+│           ├── 13. Primary OpenSearch/Elasticsearch URL (current: https://malcolm.home.arpa:9200)
+│           ├── 14. Primary OpenSearch/Elasticsearch Username (current: servicedb)
+│           ├── 15. Primary OpenSearch/Elasticsearch Password (current: ********)
+│           └── 16. Verify SSL for Primary Document Store (current: No)
 …
 ```
 
-Whether the primary data store is a locally maintained single-node instance or is a remote cluster, Malcolm can additionally be configured to forward logs to a secondary remote OpenSearch or Elasticsearch instance. The `OPENSEARCH_SECONDARY_…` [environment variables in `opensearch.env`](malcolm-config.md#MalcolmConfigEnvVars) control this behavior. Configuration of a remote secondary data store is similar to that of a remote primary data store:
-
+To use a remote Elasticsearch cluster and Kibana, select `elasticsearch-remote`, which also asks for the Kibana URL:
 
 ```
 …
+│   └── 9. Document Store Settings
+│       ├── 10. Dashboards/Kibana URL (current: https://kibana.home.arpa:5601)
+│       ├── 11. Forward Logs to Remote Secondary Store (current: No)
+│       └── 12. Primary Document Store (current: elasticsearch-remote)
+│           ├── 13. Primary OpenSearch/Elasticsearch URL (current: https://elasticsearch.home.arpa:9200)
+│           ├── 14. Primary OpenSearch/Elasticsearch Username (current: servicedb)
+│           ├── 15. Primary OpenSearch/Elasticsearch Password (current: ********)
+│           └── 16. Verify SSL for Primary Document Store (current: No)
+…
+```
+
+Whether the primary data store is a locally maintained single-node instance or is a remote cluster, Malcolm can additionally be configured to forward logs to a secondary remote OpenSearch or Elasticsearch instance. The `OPENSEARCH_SECONDARY_…` [environment variables in `opensearch.env`](malcolm-config.md#MalcolmConfigEnvVars) control this behavior. Configuration of a remote secondary data store is similar to that of a remote primary data store: enable **Forward Logs to Remote Secondary Store**, then select the **Secondary Document Store** type and set its URL and account:
+
+```
+…
+Enter item number or action: 11
+Forward Logs to Remote Secondary Store (current: No)
 Forward Logstash logs to a secondary remote document store? (y / N): y
-
-1: opensearch-remote - remote OpenSearch
-2: elasticsearch-remote - remote Elasticsearch
-Select secondary Malcolm document store: 1
-
-Enter secondary remote OpenSearch connection URL (e.g., https://192.168.1.123:9200) (): https://10.0.0.130:9200
-
-Require SSL certificate validation for communication with secondary remote OpenSearch instance? (y / N): n
-
-You must run auth_setup after configure to store data store connection credentials.
+…
+Enter item number or action: 12
+Secondary Document Store (current: empty)
+1: opensearch-remote
+2: elasticsearch-remote
+Enter choice number: 1
+…
+│   └── 9. Document Store Settings
+│       ├── 10. Dark Mode for Dashboards (current: Yes)
+│       ├── 11. Forward Logs to Remote Secondary Store (current: Yes)
+│       │   └── 12. Secondary Document Store (current: opensearch-remote)
+│       │       ├── 13. Secondary OpenSearch/Elasticsearch URL (current: https://10.0.0.130:9200)
+│       │       ├── 14. Secondary OpenSearch/Elasticsearch Username (current: remotedb)
+│       │       ├── 15. Secondary OpenSearch/Elasticsearch Password (current: ********)
+│       │       └── 16. Verify SSL for Secondary Document Store (current: No)
+│       └── 17. Primary Document Store (current: opensearch-local)
 …
 ```
 
 ## <a name="OpenSearchAuth"></a>Authentication and authorization for remote data store clusters
 
-In addition to setting the environment variables in [`opensearch.env`](malcolm-config.md#MalcolmConfigEnvVars) as described above, users must provide Malcolm with credentials for it to communicate with remote OpenSearch and Elasticsearch instances. These credentials are stored in the Malcolm installation directory as `.opensearch.primary.curlrc` and `.opensearch.secondary.curlrc` for the primary and secondary data store connections, respectively, and are bind-mounted into the containers that need to communicate with OpenSearch/Elasticsearch. These [cURL-formatted](https://everything.curl.dev/cmdline/configfile) config files can be generated for you by the [`auth_setup`](authsetup.md#AuthSetup) script as illustrated:
-
-```
-$ ./scripts/auth_setup 
-
-…
-
-Store username/password for primary remote OpenSearch/Elasticsearch instance? (y / N): y
-
-OpenSearch/Elasticsearch username: servicedb 
-servicedb password:
-servicedb password (again):
-
-Additional local accounts can be created at https://localhost/auth/ when Malcolm is running
-
-Require SSL certificate validation for OpenSearch/Elasticsearch communication? (Y / n): n
-
-Will Malcolm be using an existing remote primary or secondary OpenSearch instance? (y / N): y
-
-Store username/password for secondary remote OpenSearch/Elasticsearch instance?? (y / N): y
-
-OpenSearch/Elasticsearch username: remotedb
-remotedb password:
-remotedb password (again):
-
-Require SSL certificate validation for OpenSearch/Elasticsearch communication? (Y / n): n
-
-…
-```
+In addition to setting the environment variables in [`opensearch.env`](malcolm-config.md#MalcolmConfigEnvVars) as described above, users must provide Malcolm with credentials for it to communicate with remote OpenSearch and Elasticsearch instances. These credentials are stored in the Malcolm installation directory as `.opensearch.primary.curlrc` and `.opensearch.secondary.curlrc` for the primary and secondary data store connections, respectively, and are bind-mounted into the containers that need to communicate with OpenSearch/Elasticsearch. Malcolm writes these [cURL-formatted](https://everything.curl.dev/cmdline/configfile) config files from the **Primary OpenSearch/Elasticsearch Username** and **Primary OpenSearch/Elasticsearch Password** settings under **Primary Document Store** in its configuration (and the corresponding **Secondary** settings under **Secondary Document Store**), next to the URL and certificate validation settings described above. The **Test Connection** action there checks the credentials against the remote instance. These settings are part of the [authentication settings](authsetup.md#AuthSetup) as well, so `./scripts/auth_setup` lists them at the end and can change them without going through the rest of the configuration. The passwords are typed twice and shown masked.
 
 These files are created with permissions such that only the user account running Malcolm can access them:
 

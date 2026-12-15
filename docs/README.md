@@ -47,7 +47,7 @@ Malcolm can also easily be deployed locally on an ordinary consumer workstation 
                 - [System-wide required user groups and realm roles](authsetup.md#AuthKeycloakReqGroupsRoles)
                 - [Configuring Keycloak to pass groups and roles to Malcolm](authsetup.md#AuthKeycloakGroupsAndRolesConfig)
         + [TLS certificates](authsetup.md#TLSCerts)
-        + [Command-line arguments](authsetup.md#CommandLineConfig)
+        + [Settings files and scripted setup](authsetup.md#CommandLineConfig)
     - [Log Out of Malcolm](authsetup.md#LoggingOut)
     - [Platform-specific Configuration](host-config.md#HostSystemConfig)
         + [Linux host system configuration](host-config-linux.md#HostSystemConfigLinux)
