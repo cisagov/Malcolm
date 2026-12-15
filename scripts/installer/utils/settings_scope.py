@@ -43,8 +43,10 @@ def auth_item_keys() -> Set[str]:
         KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
         KEY_CONFIG_ITEM_NETBOX_TOKEN,
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+        KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
     )
 
@@ -54,6 +56,10 @@ def auth_item_keys() -> Set[str]:
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+        # whether a remote OpenSearch account's connection verifies the server's certificate goes into
+        #   its .curlrc file with the account (and the old auth_setup asked for it with the account)
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+        KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
         # whether a Hedgehog forwards its logs decides whether it has an account on a Malcolm at
         #   all, and auth provisioning acts on it, so it's configured and carried with authentication
         KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,

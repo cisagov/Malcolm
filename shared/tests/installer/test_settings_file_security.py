@@ -364,3 +364,69 @@ def test_identity_replaces_the_set(tmp_path):
     assert (tmp_path / 'filebeat/certs/ca.crt').read_bytes() == b'new ca'
     assert (tmp_path / 'filebeat/certs/client.crt').read_bytes() == b'new client'
     assert sorted(os.listdir(tmp_path / 'filebeat/certs')) == ['ca.crt', 'client.crt']
+
+
+# ---------------------------------------------------------------------------------------------
+# a remote OpenSearch account travels with its certificate check
+
+
+def test_auth_scope_carries_the_opensearch_certificate_check(tmp_path):
+    from scripts.installer.actions.auth_provisioning import provision_auth_files
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+        KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
+    )
+    from scripts.malcolm_auth import read_curlrc
+
+    def remote(cfg):
+        cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE, 'opensearch-remote')
+        cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL, 'https://opensearch.example.org:9200')
+        return cfg
+
+    assert item_in_scope(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY, SettingsScope.AUTH)
+    assert item_in_scope(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY, SettingsScope.AUTH)
+    assert not item_in_scope(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY, SettingsScope.CONFIG)
+
+    source = remote(MalcolmConfig())
+    source.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME, 'sensor')
+    source.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD, 'sensor-password')
+    source.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY, True)
+    settings_path = tmp_path / 'auth.json'
+    _save(source, settings_path, scope=SettingsScope.AUTH)
+    assert json.loads(settings_path.read_text())['configuration'][KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY] is True
+
+    # a target that doesn't verify certificates takes the account's check from the file
+    target = remote(MalcolmConfig())
+    assert target.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY) is False
+    SettingsFileHandler(target, InstallContext()).load_from_file(str(settings_path), scope=SettingsScope.AUTH)
+    assert target.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY) is True
+
+    config_dir = tmp_path / 'config'
+    config_dir.mkdir()
+    target.generate_env_files(str(config_dir))
+    provision_auth_files(target, str(config_dir), malcolm_path=str(tmp_path))
+    username, password, verify = read_curlrc(str(tmp_path / '.opensearch.primary.curlrc'))
+    assert (username, password, verify) == ('sensor', 'sensor-password', True)
+
+
+def test_auth_only_shows_the_certificate_check_with_the_account():
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+        KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+        KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
+    )
+    from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
+
+    cfg = MalcolmConfig()
+    cfg.enable_auth_only()
+    for key in (KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY, KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY):
+        assert cfg.get_item(key).ui_parent == KEY_MENU_ITEM_AUTHENTICATION
+    # right after the password
+    assert (
+        cfg.get_item(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY).sort_priority
+        == cfg.get_item(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD).sort_priority + 1
+    )

@@ -943,14 +943,17 @@ class MalcolmConfig(ObservableStoreMixin):
         """Set up for configuring authentication alone (install.py --auth).
 
         The credentials Malcolm uses to reach other services (a remote NetBox's token, remote
-        OpenSearch accounts) normally sit next to those services' URLs; for this run they move to the
-        end of the Authentication tab, the only tab shown.
+        OpenSearch accounts and whether their connections verify certificates) normally sit next to
+        those services' URLs; for this run they move to the end of the Authentication tab, the only
+        tab shown.
         """
         from scripts.installer.configs.constants.configuration_item_keys import (
             KEY_CONFIG_ITEM_NETBOX_TOKEN,
             KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
             KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
             KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
             KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
         )
         from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
@@ -961,8 +964,10 @@ class MalcolmConfig(ObservableStoreMixin):
             (
                 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
                 KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
                 KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
                 KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
                 KEY_CONFIG_ITEM_NETBOX_TOKEN,
             ),
             start=80,

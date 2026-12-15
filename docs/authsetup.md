@@ -49,7 +49,7 @@ When the configuration is saved, Malcolm creates whatever is still missing, and 
 * the internal passwords Malcolm's components use with each other (PostgreSQL, NetBox, Valkey, the local OpenSearch instance, and the database of the [embedded Keycloak](#AuthKeycloakEmbedded) instance if it's used)
 * a sample LDAP configuration file, `nginx/nginx_ldap.conf`, if [LDAP](#AuthLDAP) is used
 
-Credentials for services Malcolm connects to are configured next to those services' URLs: the account for a remote [OpenSearch or Elasticsearch instance](opensearch-instances.md#OpenSearchInstance) under **Primary Document Store** (or **Secondary Document Store**), and the API token for a remote [NetBox](asset-interaction-analysis.md#AssetInteractionAnalysis) instance under **NetBox Mode**. `./scripts/auth_setup` lists them at the end of its authentication settings, so they can be changed there as well.
+Credentials for services Malcolm connects to are configured next to those services' URLs: the account for a remote [OpenSearch or Elasticsearch instance](opensearch-instances.md#OpenSearchInstance) under **Primary Document Store** (or **Secondary Document Store**) along with whether to verify its certificate, and the API token for a remote [NetBox](asset-interaction-analysis.md#AssetInteractionAnalysis) instance under **NetBox Mode**. `./scripts/auth_setup` lists them at the end of its authentication settings, so they can be changed there as well.
 
 See [the **the end-to-end Malcolm installation example**](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) for a step-by-step guide to setting up authentication.
 
