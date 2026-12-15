@@ -429,7 +429,7 @@ Settings files are JSON or YAML. The authentication settings sit in the file's `
 
 The administrator password and the email sender account aren't in an exported file's `configuration` section, because Malcolm doesn't keep them in a form that can be read back. The file's backup of the `.env` files (its `raw` section) does hold the administrator password's stored hash and Malcolm's internal passwords, so an export that includes the authentication settings should be encrypted or kept private; an encrypted export's identity files also carry the OpenSearch keystore. These can still be given in a file being imported, as can a top-level `regenerate` list naming certificates or passwords to replace during that import: `webcerts`, `fwcerts`, `localos`, `postgres`, `netbox`, `keycloakdb`, and `valkey`. A `regenerate` list is never exported, so importing an exported file again doesn't replace anything.
 
-`./scripts/configure --auth` changes only the authentication settings of the existing configuration, like `./scripts/auth_setup`, and can be combined with `--non-interactive` and `--import-malcolm-config-file`:
+An imported file changes only the settings it includes; the rest keep their values from the existing configuration, so a file can hold just the settings to change. `./scripts/configure --auth` changes only the authentication settings of the existing configuration, like `./scripts/auth_setup`, and can be combined with `--non-interactive` and `--import-malcolm-config-file`:
 
 ```bash
 # export the current authentication settings without modifying anything in ./config/

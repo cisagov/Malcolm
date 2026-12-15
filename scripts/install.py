@@ -1158,19 +1158,18 @@ def main():
             InstallerLogger.error("Failed to setup configuration directories.")
             sys.exit(1)
 
-    # a settings file limited to one scope (--settings-scope auth or config) changes only that scope:
-    #   everything else comes from the existing configuration, loaded beneath the file, so it's
-    #   written back as it was and provisioning acts on the real values rather than defaults
-    if (
-        (parsed_args.importMalcolmConfigFile is not None)
-        and (SettingsScope.parse(getattr(parsed_args, "settingsScope", None)) != SettingsScope.ALL)
-        and (env_dir_to_load is None)
-    ):
+    # an imported settings file changes what it sets: everything it doesn't set (left out, as by a
+    #   file from an older Malcolm or a hand-written one, or outside its --settings-scope) keeps its
+    #   value from the existing configuration, loaded beneath the file, so it's written back as it
+    #   was and provisioning acts on the real values rather than defaults. A complete export sets
+    #   everything, so it isn't affected; to apply a file over the defaults instead, import it into
+    #   an empty configuration directory.
+    if (parsed_args.importMalcolmConfigFile is not None) and (env_dir_to_load is None):
         for candidate in (dirs.output_dir, dirs.input_dir):
             if candidate and glob.glob(os.path.join(candidate, "*.env")):
                 env_dir_to_load = candidate
                 InstallerLogger.info(
-                    f"Keeping the settings outside the settings file's scope from the existing configuration in {candidate}"
+                    f"Settings the imported file doesn't set keep their values from the existing configuration in {candidate}"
                 )
                 break
 
@@ -1191,7 +1190,11 @@ def main():
     if missing_items:
         # report settings file items that weren't in the file
         if missing_items["missing_configuration"]:
-            InstallerLogger.warning(f"Found {len(missing_items['missing_configuration'])} configuration items missing from settings file, using other sources or defaults") # fmt: skip
+            count = len(missing_items["missing_configuration"])
+            if env_dir_to_load:
+                InstallerLogger.info(f"{count} configuration item(s) aren't in the settings file; they keep their values from the existing configuration (or their defaults where it has none)") # fmt: skip
+            else:
+                InstallerLogger.warning(f"{count} configuration item(s) aren't in the settings file, so they use their defaults") # fmt: skip
             if parsed_args.debug:
                 for item_key in missing_items["missing_configuration"]:
                     item = malcolm_config.get_item(item_key)

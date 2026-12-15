@@ -364,7 +364,7 @@ Additional Configuration Options:
                         Extra environment variables to set (e.g., foobar.env:VARIABLE_NAME=value)
 ```
 
-Once Malcolm is configured correctly, the `--export-malcolm-config-file` option can be used to export the configuration to a file that can be used with `--import-malcolm-config-file` to restore it later or transfer it to another Malcolm instance for import.
+Once Malcolm is configured correctly, the `--export-malcolm-config-file` option can be used to export the configuration to a file that can be used with `--import-malcolm-config-file` to restore it later or transfer it to another Malcolm instance for import. An exported file includes every setting. A file that leaves some out (a hand-written one, or one exported by an older version of Malcolm) changes only what it includes: everything else keeps its value from the existing configuration in the configuration directory. To apply such a file over the defaults instead, import it into an empty configuration directory.
 
 To modify Malcolm settings programmatically in scripting, a tool like [`jq`](https://jqlang.org/) can be used with `--export-malcolm-config-file` and `--import-malcolm-config-file`, as illustrated here:
 ```bash

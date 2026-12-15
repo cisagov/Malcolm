@@ -134,7 +134,7 @@ def test_a_config_scope_import_keeps_authentication(malcolm_copy, tmp_path):
     assert not [key for key in json.loads(config_file.read_text())['configuration'] if key.startswith('auth')]
     output = _import(root, config_file, {'dashboardsDarkMode': False}, '--configure', '--settings-scope', 'config')
 
-    assert "outside the settings file's scope from the existing configuration" in output
+    assert "Settings the imported file doesn't set keep their values from the existing configuration" in output
     # nothing contradicting that, and no warning about authentication, which this run leaves alone
     assert 'Skipping load of existing .env files' not in output
     assert 'No administrator account is configured' not in output
@@ -182,3 +182,50 @@ def test_a_default_username_keeps_the_account(tmp_path):
     cfg.set_value(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME, 'analyst')
     provision_auth_files(cfg, str(config_dir), malcolm_path=str(tmp_path))
     assert admin_username(paths) == 'analyst'
+
+
+# ---------------------------------------------------------------------------------------------
+# full-scope imports: what the file doesn't set keeps its value too
+
+
+def _without_auth(path):
+    """The file as an older Malcolm would have exported it: no authentication settings."""
+    data = json.loads(path.read_text())
+    data['configuration'] = {key: value for key, value in data['configuration'].items() if not key.startswith('auth')}
+    data.pop('raw', None)
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_a_file_without_authentication_keeps_it(malcolm_copy, tmp_path):
+    root = malcolm_copy
+    _set_up_keycloak(root, tmp_path)
+
+    old_file = _without_auth(_export(root, tmp_path, 'old.json', '--configure', '--defaults'))
+    output = _import(root, old_file, {'dashboardsDarkMode': False}, '--configure')
+
+    assert "Settings the imported file doesn't set keep their values from the existing configuration" in output
+    assert _env(root, 'dashboards-helper.env', 'DASHBOARDS_DARKMODE') == 'false'
+    assert _env(root, 'auth-common.env', 'NGINX_AUTH_MODE') == 'keycloak'
+    assert _env(root, 'keycloak.env', 'KEYCLOAK_AUTH_URL') == 'https://malcolm.example.org/keycloak'
+    assert _env(root, 'arkime-secret.env', 'ARKIME_PASSWORD_SECRET') == 'Malcolm'
+    assert _account(root) == ('maltest', True)
+
+
+def test_what_the_file_sets_still_wins(malcolm_copy, tmp_path):
+    root = malcolm_copy
+    _set_up_keycloak(root, tmp_path)
+    complete = _export(root, tmp_path, 'complete.json', '--configure')
+    _import(root, complete, {'authMode': 'basic'}, '--configure')
+    assert _env(root, 'auth-common.env', 'NGINX_AUTH_MODE') == 'basic'
+
+
+def test_into_an_empty_configuration_it_uses_the_defaults(malcolm_copy, tmp_path):
+    root = malcolm_copy
+    # a file with no authentication settings, applied where there's no configuration yet
+    settings_file = tmp_path / 'old.json'
+    settings_file.write_text(json.dumps({'metadata': {'format_version': 1}, 'configuration': {'dashboardsDarkMode': False}}))
+    output = _install(root, '--configure', '--import-malcolm-config-file', str(settings_file))
+    assert "aren't in the settings file, so they use their defaults" in output
+    assert _env(root, 'dashboards-helper.env', 'DASHBOARDS_DARKMODE') == 'false'
+    assert _env(root, 'auth-common.env', 'NGINX_AUTH_MODE') == 'basic'
