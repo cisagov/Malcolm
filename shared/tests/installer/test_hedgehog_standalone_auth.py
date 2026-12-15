@@ -288,3 +288,62 @@ def test_dry_run_writes_nothing(malcolm_dir):
     assert {r.name: r.status for r in results}[STANDALONE_STEP] == ProvisionStatus.WOULD_CREATE
     assert not (tmp_path / '.opensearch.primary.curlrc').exists()
     assert not (tmp_path / 'filebeat' / 'certs').exists()
+
+
+# ---------------------------------------------------------------------------------------------
+# a sensor's stored account survives forwarding being turned off and on again
+
+
+def _loaded(config_dir, malcolm_path):
+    cfg = MalcolmConfig()
+    with cfg.bulk_load():
+        cfg.load_from_env_files(str(config_dir))
+        cfg.load_from_auth_files(str(malcolm_path))
+    return cfg
+
+
+def _standalone_sensor_with_an_account(malcolm_dir):
+    tmp_path, config_dir = malcolm_dir
+    cfg = _sensor(forward_logs=False)
+    cfg.generate_env_files(str(config_dir))
+    write_curlrc(str(tmp_path / '.opensearch.primary.curlrc'), 'sensor_svc', 'RealWorkingPassword')
+    return tmp_path, config_dir
+
+
+def test_the_account_is_kept_when_forwarding_comes_back(malcolm_dir):
+    tmp_path, config_dir = _standalone_sensor_with_an_account(malcolm_dir)
+    cfg = _loaded(config_dir, tmp_path)
+    # loaded even though its setting isn't showing while forwarding is off
+    assert cfg.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME) == 'sensor_svc'
+
+    cfg.set_value(KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS, True)
+    cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL, 'https://malcolm.example.org:9200')
+    provision_auth_files(cfg, str(config_dir), malcolm_path=str(tmp_path))
+    parsed = ParseCurlFile(str(tmp_path / '.opensearch.primary.curlrc'))
+    assert (parsed['user'], parsed['password']) == ('sensor_svc', 'RealWorkingPassword')
+
+
+def test_an_account_nothing_supplied_is_kept(malcolm_dir):
+    # e.g., a configuration that didn't load the stored account: blank isn't a request to clear it
+    tmp_path, config_dir = _standalone_sensor_with_an_account(malcolm_dir)
+    cfg = _sensor()
+    cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL, 'https://malcolm.example.org:9200')
+    provision_auth_files(cfg, str(config_dir), malcolm_path=str(tmp_path))
+    assert ParseCurlFile(str(tmp_path / '.opensearch.primary.curlrc'))['user'] == 'sensor_svc'
+
+
+def test_emptying_the_username_clears_the_account(malcolm_dir):
+    tmp_path, config_dir = _standalone_sensor_with_an_account(malcolm_dir)
+    cfg = _loaded(config_dir, tmp_path)
+    cfg.set_value(KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS, True)
+    cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL, 'https://malcolm.example.org:9200')
+    cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME, '')
+    provision_auth_files(cfg, str(config_dir), malcolm_path=str(tmp_path))
+    assert (tmp_path / '.opensearch.primary.curlrc').read_text() == ''
+
+
+def test_the_local_internal_account_is_not_a_setting(malcolm_dir):
+    tmp_path, config_dir = malcolm_dir
+    MalcolmConfig().generate_env_files(str(config_dir))  # Malcolm with its own OpenSearch
+    write_curlrc(str(tmp_path / '.opensearch.primary.curlrc'), 'malcolm_internal', 'generated')
+    assert _loaded(config_dir, tmp_path).get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME) == ''

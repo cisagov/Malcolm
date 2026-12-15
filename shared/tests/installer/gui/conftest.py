@@ -21,9 +21,14 @@ os.environ["XMODIFIERS"] = "@im=none"
 
 @pytest.fixture(scope="session")
 def tk_root():
+    import signal
+
     from scripts.installer.ui.gui.tk_root import new_root  # the installer's own root setup
 
+    # new_root makes Ctrl+C end the installer; keep pytest's own Ctrl+C handling for the test run
+    pytest_sigint = signal.getsignal(signal.SIGINT)
     window = new_root()
+    signal.signal(signal.SIGINT, pytest_sigint)
     yield window
     try:
         window.destroy()

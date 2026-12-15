@@ -211,11 +211,7 @@ def _ldap_conf(paths: AuthPaths, config) -> List[str]:
 
 
 def _admin_username_given(config) -> bool:
-    """Whether the administrator username came from somewhere (a settings file, the .env files, the
-    user) rather than being the setting's default."""
-    loaded_from = getattr(config, 'loaded_from', None)
-    item = config.get_item(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME) if hasattr(config, 'get_item') else None
-    return bool((loaded_from and loaded_from(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME)) or (item and item.is_modified))
+    return _setting_given(config, KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME)
 
 
 def _admin_username_setting(config, paths: Optional[AuthPaths] = None) -> str:
@@ -267,13 +263,27 @@ def _opensearch_account_settings(instance: str, config) -> Tuple[str, str, bool]
     )
 
 
+def _setting_given(config, key: str) -> bool:
+    """Whether a setting's value came from somewhere (a settings file, the existing files, the user)
+    rather than being its default."""
+    loaded_from = getattr(config, 'loaded_from', None)
+    item = config.get_item(key) if hasattr(config, 'get_item') else None
+    return bool((loaded_from and loaded_from(key)) or (item and item.is_modified))
+
+
 def _opensearch_account_pending(instance: str):
     def pending(paths: AuthPaths, config) -> bool:
         username, password, ssl_verify = _opensearch_account_settings(instance, config)
         stored_username, stored_password, stored_ssl_verify = read_curlrc(paths.opensearch_curlrc(instance))
         if not username:
-            # no account: clear one that's stored, otherwise nothing to do
-            return bool(stored_username)
+            # no account: a stored one is cleared only when the username was emptied (by the user, or
+            #   a settings file that sets it blank), not just because nothing supplied one
+            username_key = (
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME
+                if instance == 'primary'
+                else KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME
+            )
+            return bool(stored_username) and _setting_given(config, username_key)
         return (username, password, ssl_verify) != (stored_username, stored_password, stored_ssl_verify)
 
     return pending
@@ -430,6 +440,7 @@ PROVISION_STEPS: Tuple[ProvisionStep, ...] = (
         # the placeholders startup checks look for, and FILEBEAT_MAIN_LOGS and OPENSEARCH_URL (a full
         #   save writes those already; install.py --auth leaves OPENSEARCH_URL, a config setting, alone)
         missing=lambda paths, config: standalone_hedgehog_pending(paths),
+        verb=("Prepared", "prepare"),
         run=_standalone_hedgehog,
     ),
     ProvisionStep(

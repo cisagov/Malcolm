@@ -133,7 +133,7 @@ def build_arg_parser(parser: argparse.ArgumentParser) -> None:
     # add_test_args(parser)
 
 
-def create_ui_implementation(presentation_mode: PresentationMode, ui_mode_flag: UserInterfaceMode):
+def create_ui_implementation(presentation_mode: PresentationMode, ui_mode_flag: UserInterfaceMode, maximize: bool = False):
     """Create the appropriate UI implementation based on interface mode.
 
     Args:
@@ -151,7 +151,7 @@ def create_ui_implementation(presentation_mode: PresentationMode, ui_mode_flag: 
     elif presentation_mode == PresentationMode.MODE_GUI:
         from scripts.installer.ui.gui.gui_installer_ui import GUIInstallerUI
 
-        return GUIInstallerUI()
+        return GUIInstallerUI(maximize=maximize)
     elif presentation_mode == PresentationMode.MODE_SILENT:
         return None
     else:
@@ -503,7 +503,6 @@ def handle_config_directories_gui_mode(
         return True, None
 
     import customtkinter
-    import signal
     from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
     from scripts.installer.ui.gui.dialogs.config_ingest_dialog import show_load_settings_dialog
 
@@ -519,16 +518,7 @@ def handle_config_directories_gui_mode(
 
         root = new_root()
 
-    def signal_handler(sig, frame):
-        InstallerLogger.info("Installation cancelled by user (Ctrl+C)")
-        try:
-            root.quit()
-            root.destroy()
-        except Exception:
-            pass
-        sys.exit(1)
-
-    signal.signal(signal.SIGINT, signal_handler)
+    # Ctrl+C in the terminal ends the run (new_root set that up for the GUI's root)
     root.update()
 
     try:
@@ -1017,7 +1007,7 @@ def main():
     # create UI implementation early so we can use it for all user interactions
     try:
         InstallerLogger.start("Initializing User Interface") # fmt: skip
-        ui_impl = create_ui_implementation(presentation_mode, ui_mode_flag)
+        ui_impl = create_ui_implementation(presentation_mode, ui_mode_flag, maximize=bool(getattr(parsed_args, "maximize", False)))
         InstallerLogger.end("Initializing User Interface", InstallerResult.SUCCESS, "UI initialized") # fmt: skip
     except Exception as e:
         InstallerLogger.error(f"Failed to create UI implementation: {e}") # fmt: skip
@@ -1286,7 +1276,8 @@ def main():
             InstallerLogger.warning(
                 "No administrator account is configured ("
                 + "; ".join(f"{i.label}: {i.message}" for i in admin_issues)
-                + "). Malcolm will ask for one when it starts, or set one with ./scripts/auth_setup."
+                + "). Malcolm won't start without one: ./scripts/start asks for it when run from a terminal, "
+                + "or set one with ./scripts/auth_setup."
             )
 
         # Surface unsupported local host memory before exporting or saving settings.

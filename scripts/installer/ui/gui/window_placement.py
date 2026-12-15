@@ -105,6 +105,21 @@ def place_window(window, width: Optional[int] = None, height: Optional[int] = No
         pass  # placement is cosmetic; the window manager's choice is fine
 
 
+def maximize_window(window) -> None:
+    """Maximize window the way the platform does it: the zoomed state on Windows and macOS, the
+    -zoomed attribute on X11. Without a window manager that can, it fills the screen instead."""
+    import tkinter
+
+    try:
+        if sys.platform.startswith(("win", "darwin")):
+            window.state("zoomed")
+        else:
+            window.attributes("-zoomed", True)
+    except tkinter.TclError:
+        # tkinter's own wm_geometry: CTk's geometry() would apply its scaling to it
+        tkinter.Wm.wm_geometry(window, f"{window.winfo_screenwidth()}x{window.winfo_screenheight()}+0+0")
+
+
 def present_dialog(dialog, parent=None) -> None:
     """Show a dialog in front, focused and modal, whether or not its parent window is showing.
 

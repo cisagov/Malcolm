@@ -32,6 +32,7 @@ from scripts.malcolm_auth import (
     keystore_settings,
     prepare_standalone_hedgehog,
     random_crypt_salt,
+    read_curlrc,
     replace_htpasswd_user,
     service_running,
     set_admin_credentials,
@@ -673,3 +674,18 @@ class TestEmailSenderCredentials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCurlrcQuoting(AuthTestCase):
+    """Passwords with quotes and backslashes survive being read back and saved again."""
+
+    def test_round_trip(self):
+        curlrc = os.path.join(self.malcolm_path, 'test.curlrc')
+        for username in ('svc', 'u"ser'):
+            for password in ('secret"', '"leading', 'mid"dle', 'back\\slash', 'ends\\', '\\"both', '""', '"', 'with:colon'):
+                with self.subTest(username=username, password=password):
+                    write_curlrc(curlrc, username, password)
+                    for _ in range(3):  # as each save reads the account and writes it back
+                        stored_username, stored_password, _ = read_curlrc(curlrc)
+                        write_curlrc(curlrc, stored_username, stored_password)
+                    self.assertEqual(read_curlrc(curlrc)[:2], (username, password))

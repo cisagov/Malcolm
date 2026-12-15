@@ -53,3 +53,10 @@ def add_presentation_args(parser):
         default=False,
         help="Run in non-interactive mode for unattended installations (suppresses all user prompts)",
     )
+    mode_group.add_argument(
+        "--maximize",
+        dest="maximize",
+        action="store_true",
+        default=False,
+        help="Show the GUI's window maximized (the other interfaces ignore it)",
+    )

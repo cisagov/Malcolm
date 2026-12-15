@@ -1101,7 +1101,12 @@ def ParseCurlFile(curlCfgFileName):
             found = itemRegEx.match(line)
             if found is not None:
                 key = found.group(1)
-                value = UnescapeForCurl(found.group(4).lstrip('"').rstrip('"'))
+                # remove the one pair of quotes around a quoted value before unescaping it (stripping
+                #   every quote would take the escaped one off a value that ends in \")
+                raw_value = found.group(4) or ""
+                if (len(raw_value) >= 2) and raw_value.startswith('"') and raw_value.endswith('"'):
+                    raw_value = raw_value[1:-1]
+                value = UnescapeForCurl(raw_value)
                 if (key == "user") and (":" in value):
                     splitVal = value.split(":", 1)
                     result[key] = splitVal[0]

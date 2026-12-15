@@ -15,7 +15,7 @@ from scripts.malcolm_common import DialogCanceledException, UserInterfaceMode
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.gui.components.dialog import show_error_dialog, show_confirmation_dialog
-from scripts.installer.ui.gui.window_placement import place_window, present_dialog
+from scripts.installer.ui.gui.window_placement import maximize_window, place_window, present_dialog
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -27,13 +27,15 @@ if TYPE_CHECKING:
 class GUIInstallerUI(InstallerUI):
     """CustomTkinter-based GUI implementation for Malcolm installer."""
 
-    def __init__(self, ui_mode: UserInterfaceMode = UserInterfaceMode.InteractionGUI):
+    def __init__(self, ui_mode: UserInterfaceMode = UserInterfaceMode.InteractionGUI, maximize: bool = False):
         """Initialize the GUI interface.
 
         Args:
             ui_mode: The user interface mode (InteractionGUI for GUI)
+            maximize: Show the main window maximized (--maximize)
         """
         super().__init__(ui_mode)
+        self._maximize = maximize
         self._ui_calls = queue.Queue()  # calls from a background task to run on the Tk thread
         from scripts.installer.ui.gui.gui_preferences import saved_appearance_mode
 
@@ -491,6 +493,7 @@ class GUIInstallerUI(InstallerUI):
         if self._main_window is not None:
             # re-entry (e.g., after validation): back to the configuration tabs
             self._root.deiconify()
+            self._maximize_if_asked()
             self._main_window.load_config_phase(main_menu_keys)
 
         elif profile_was_chosen(malcolm_config):
@@ -509,10 +512,12 @@ class GUIInstallerUI(InstallerUI):
             )
             place_window(self._root, 900, 700)
             self._root.deiconify()
+            self._maximize_if_asked()
 
         else:
             place_window(self._root, 900, 700)
             self._root.deiconify()
+            self._maximize_if_asked()
             # State to track splash completion and pre-built main window
             splash_result = {"profile": None, "header_image": None, "complete": False}
             main_window_holder = {"window": None}
@@ -570,6 +575,18 @@ class GUIInstallerUI(InstallerUI):
             self._main_window.set_header_image(header_image)
         self._main_window.display()
         self._root.protocol("WM_DELETE_WINDOW", self._main_window._on_exit)
+        # building the main window sets its size, which can take a window out of maximized
+        self._maximize_if_asked()
+
+    def _maximize_if_asked(self) -> None:
+        """Maximize the main window when --maximize was given (it keeps its 900x700 size and place
+        to return to when the user restores it)."""
+        if self._maximize and (self._root is not None):
+            try:
+                self._root.update_idletasks()
+                maximize_window(self._root)
+            except Exception:
+                pass  # a window that can't be maximized is still usable at its normal size
 
     def gather_install_options(
         self,

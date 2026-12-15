@@ -1005,15 +1005,29 @@ class MalcolmConfig(ObservableStoreMixin):
                     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
                 ),
             ):
-                # only where an account is used: with a local primary OpenSearch the file holds the
-                #   internal account Malcolm generated, which isn't a setting
-                if not self.is_item_visible(username_key):
+                # with a local primary OpenSearch, the primary file holds the internal account Malcolm
+                #   generated, which isn't a setting. Any other stored account is loaded whether or not
+                #   its setting is showing right now (e.g., a Hedgehog's, while forwarding is off), so
+                #   it's in hand if the setting comes back rather than taken to be blank
+                if (instance == 'primary') and self._uses_local_primary_opensearch():
                     continue
                 file_name = f'.opensearch.{instance}.curlrc'
                 username, password, _ = read_curlrc(os.path.join(malcolm_path, file_name))
                 if username:
                     self.load_value(username_key, username, LoadSource.ENV_FILES, file_name)
                     self.load_value(password_key, password, LoadSource.ENV_FILES, file_name)
+
+    def _uses_local_primary_opensearch(self) -> bool:
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+        )
+        from scripts.installer.configs.constants.enums import SearchEngineMode
+        from scripts.malcolm_constants import PROFILE_HEDGEHOG
+
+        return (self.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE) != PROFILE_HEDGEHOG) and (
+            self.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE) == SearchEngineMode.OPENSEARCH_LOCAL.value
+        )
 
     def _collect_env_values(self, config_dir: str) -> Dict[str, str]:
         env_values: Dict[str, str] = {}
