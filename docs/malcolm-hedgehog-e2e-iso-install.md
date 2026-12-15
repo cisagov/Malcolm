@@ -465,35 +465,45 @@ The sections above for [**Configuring Malcolm**](#MalcolmConfig) and the [**Malc
                 * A list of IP addresses used to populate a firewall access control list (ACL) for hosts allowed to connect back to the sensor for retrieving session payloads from its PCAP files (over port `8005/tcp`) for display in Arkime viewer and for downloading files (over port `8006/tcp`) [extracted and preserved by Zeek](file-scanning.md#ZeekFileExtraction). Minimally, this list should include the IP address of the Malcolm aggregator. This is only automatically populated from **Remote Malcolm Hostname or IP** if its value is an IP address.
     * **NetBox Site Name**
         * This site name will be associated with the traffic captured on this sensor and used for NetBox enrichment lookups performed by the Malcolm aggregator.
-> **TODO (screenshot):** Hedgehog profile: the **Network** tab with **Remote Malcolm Hostname or IP** and **Logstash Host** filled in; the **Runtime** tab's **Document Store** group with **Primary Document Store** (`opensearch-remote`) and its URL; the **Analysis** tab's **Arkime WISE URL**; the **Enrichment** tab's **NetBox Mode** (`remote`) with **NetBox Site Name**; and the **Malcolm OS/Platform** tab's **Malcolm Reachback ACL**.
+
+
+![Hedgehog configuration network tab](./images/screenshots/hedgehog-configure-gui-network.png)
+
+![Hedgehog configuration runtime tab](./images/screenshots/hedgehog-configure-gui-document-store.png)
+
+![Hedgehog configuration analysis tab](./images/screenshots/hedgehog-configure-gui-analysis.png)
+
+![Hedgehog configuration enrichment tab](./images/screenshots/hedgehog-configure-gui-enrichment.png)
+
+![Hedgehog reachback ACL configuration](./images/screenshots/hedgehog-configure-gui-reachback-acl.png)
+
 
 * Hedgehog Linux uses [Fluent Bit](https://fluentbit.io/) to gather miscellaneous system resource metrics (CPU, network I/O, disk I/O, memory utilization, temperature, etc.) and the [Beats](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-input-tcp.html) protocol to forward these metrics to a Malcolm aggregator's [Logstash](https://www.elastic.co/products/logstash) service for further enrichment prior to insertion into its [OpenSearch](https://opensearch.org/) database. Metrics categories can be enabled/disabled with the **Forward …** options on the **Malcolm OS/Platform** tab:
 
-> **TODO (screenshot):** Hedgehog profile: the **Malcolm OS/Platform** tab with its **Forward …** options.
+![Hedgehog system metrics forwarding configuration](./images/screenshots/hedgehog-configure-gui-system-forwarding.png)
 
 The sensor's **Authentication** tab holds the rest of what it needs to communicate with Malcolm:
-
 
 * **Forward Network Logs to Malcolm** should be **Yes** for a sensor that forwards to a Malcolm aggregator (see [**Configuring Hedgehog for Standalone Use**](hedgehog-standalone.md) otherwise).
 * **Arkime Password Hash Secret**, in the **Arkime** group, should be the same value set on Malcolm [above](#MalcolmAuthSetup).
 
-> **TODO (screenshot):** GUI **Authentication** tab for the Hedgehog profile (**Forward Network Logs to Malcolm** and the **Arkime** group).
+![Hedgehog authentication configuration](./images/screenshots/hedgehog-configure-gui-auth.png)
 
 Set **Primary OpenSearch/Elasticsearch Username** and **Primary OpenSearch/Elasticsearch Password**, under **Primary Document Store** next to the URL, to the username and password of the service account created on Malcolm [above](#MalcolmAuthSetup). (`./scripts/auth_setup` on the sensor shows them at the end of its authentication settings as well.) The **Test Connection** action there checks these credentials against the running Malcolm instance and tells the user whether they work.
 
-> **TODO (screenshot):** GUI **Primary Document Store** group on the Hedgehog profile with the URL, username, both password boxes and a successful **Test Connection** result.
+![Hedgehog test connection to Malcolm](./images/screenshots/hedgehog-configure-gui-test-conn.png)
 
- The test needs Malcolm up and the service account already created; if they aren't yet, save the configuration anyway and run the test later with `./scripts/auth_setup`.
+The test needs Malcolm up and the service account already created; if they aren't yet, save the configuration anyway and run the test later with `./scripts/auth_setup`.
 
 In order for a Hedgehog Linux sensor to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders when its configuration was saved. Malcolm can facilitate the secure transfer of these to a sensor running Hedgehog with `./scripts/transfer_certs`, which is run on both systems (the **Transfer Client Certificates** item in the menu of the **Configure Malcolm** 🔳 icon in the top panel, or in the desktop's applications menu, does the same).
 
 On the Hedgehog sensor, run `./scripts/transfer_certs` and press **OK** when prompted to run `./scripts/transfer_certs` on Malcolm.
 
-> **TODO (screenshot):** Hedgehog side: the "Run ./scripts/transfer_certs on Malcolm to send the client certificates" message (replaces ssl-cert-transfer-04.png).
+![Hedgehog side of transfer certs](./images/screenshots/tx-rx-certs-hedgehog-side.png)
 
 On Malcolm, run `./scripts/transfer_certs` and press **OK** at the "Run ./scripts/transfer_certs on the sensor" prompt.
 
-> **TODO (screenshot):** Malcolm side: the "Run ./scripts/transfer_certs on the sensor to receive the client certificates" message (replaces ssl-cert-transfer-01.png).
+![Malcolm side of transfer certs](./images/screenshots/tx-rx-certs-hedgehog-side.png)
 
  Malcolm generates a new client certificate and users will see a message with the title **ssl-client-transmit** that looks like this:
 
