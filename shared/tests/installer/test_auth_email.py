@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 from scripts import malcolm_auth
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.actions import auth_provisioning
 from scripts.installer.actions.auth_provisioning import (
     ProvisionStatus,
@@ -157,6 +158,9 @@ def test_compose_context(tmp_path):
     compose_file = tmp_path / 'docker-compose.yml'
     compose_file.write_text('services:\n  opensearch:\n    image: ghcr.io/idaholab/malcolm/opensearch:26.12.1\n')
     cfg = MalcolmConfig()
+    # the runtime's default comes from MALCOLM_CONTAINER_RUNTIME (read when the installer's modules
+    #   are imported), so this test sets it rather than depending on the caller's environment
+    cfg.set_value(KEY_CONFIG_ITEM_RUNTIME_BIN, 'docker')
     with mock.patch('scripts.installer.actions.shared.discover_compose_command', return_value=['docker', 'compose']):
         ctx = compose_context_for(
             cfg, str(tmp_path / 'config'), str(compose_file), platform=None, malcolm_path=str(tmp_path)
