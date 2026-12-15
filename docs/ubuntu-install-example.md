@@ -212,7 +212,7 @@ After the installation has completed, it is recommended to **reboot the system**
 
 ## <a name="AuthSetup"></a>Configuring authentication
 
-[Authentication](authsetup.md#AuthSetup) is part of the configuration done above, in its last section (**Authentication Settings**): the configuration can't be saved without an administrator account, and saving it generated unique self-signed TLS certificates and Malcolm's internal passwords. Users may choose another username instead of `analyst` to log in to the Malcolm web interface. To change these settings later without going through the rest of the configuration, run `./scripts/auth_setup`:
+[Authentication](authsetup.md#AuthSetup) is part of the configuration done above, in its last section (**Authentication Settings**): the interactive interfaces won't save the configuration without an administrator account (a `--non-interactive` run saves it with a warning, and `./scripts/start` asks for the account), and saving it generated unique self-signed TLS certificates and Malcolm's internal passwords. Users may choose another username instead of `analyst` to log in to the Malcolm web interface. To change these settings later without going through the rest of the configuration, run `./scripts/auth_setup`:
 
 ```
 user@host:~/Malcolm$ ./scripts/auth_setup

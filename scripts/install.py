@@ -98,7 +98,7 @@ from scripts.installer.ui.tui.tui_installer_ui import TUIInstallerUI
 
 from scripts.installer.utils.artifact_utils import decide_and_handle_artifacts
 from scripts.installer.utils.env_file_utils import write_configuration_files
-from scripts.installer.actions.auth_provisioning import compose_context_for, provision_auth_files
+from scripts.installer.actions.auth_provisioning import ProvisionStatus, compose_context_for, provision_auth_files
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.utils.host_memory_preflight import (
     host_memory_check_applies,
@@ -565,9 +565,15 @@ def handle_config_directories_gui_mode(
             root.destroy()
 
 
-def run_container_provisioning(malcolm_config, config_dir: str, parsed_args, platform_installer) -> None:
+def failed_provisioning_steps(results) -> List[str]:
+    """The names of the auth provisioning steps that failed (each was logged when it failed)."""
+    return [r.name for r in (results or []) if r.status == ProvisionStatus.FAILED]
+
+
+def run_container_provisioning(malcolm_config, config_dir: str, parsed_args, platform_installer) -> List[str]:
     """The auth provisioning steps that run a tool in one of Malcolm's containers (e.g., storing an
-    email sender account in OpenSearch's keystore). Nothing happens unless one of them has work."""
+    email sender account in OpenSearch's keystore). Nothing happens unless one of them has work.
+    Returns the names of the steps that failed."""
     compose_file = parsed_args.malcolmComposeFile or os.path.join(get_malcolm_dir(), "docker-compose.yml")
 
     def context():
@@ -579,7 +585,9 @@ def run_container_provisioning(malcolm_config, config_dir: str, parsed_args, pla
             InstallerLogger.debug(f"Could not set up the container runtime for the auth provisioning steps: {e}")
             return None
 
-    provision_auth_files(malcolm_config, config_dir, phase='containers', compose_context=context)
+    return failed_provisioning_steps(
+        provision_auth_files(malcolm_config, config_dir, phase='containers', compose_context=context)
+    )
 
 
 def auth_context_note(malcolm_config) -> str:
@@ -1263,6 +1271,15 @@ def main():
         # that are in the .env files but are not known by MalcolmConfig
         raw_envs = settings_handler.loaded_raw if settings_handler else None
 
+        # the identity files from an encrypted settings file are checked before anything is written
+        if settings_handler and settings_handler.loaded_identity:
+            try:
+                restore_identity(settings_handler.loaded_identity, get_malcolm_dir(), dry_run=True)
+            except Exception as e:
+                saved["error"] = f"The settings file's identity files can't be used, no files were changed: {e}"
+                InstallerLogger.error(saved["error"])
+                return False
+
         # write the raw restore, the configuration, and any --extra settings all or nothing
         try:
             env_mapper = malcolm_config.get_env_mapper()
@@ -1279,7 +1296,8 @@ def main():
                 ),
             )
         except Exception as e:
-            InstallerLogger.error(f"Failed to save configuration to {dirs.output_dir}, no files were changed: {e}")
+            saved["error"] = f"Failed to save configuration to {dirs.output_dir}, no files were changed: {e}"
+            InstallerLogger.error(saved["error"])
             return False
 
         # Adjust ownership if running as root
@@ -1304,15 +1322,26 @@ def main():
                 )
                 InstallerLogger.info(f"Restored {len(restored)} identity file(s) from the settings file")
             except Exception as e:
-                InstallerLogger.error(f"Could not restore the identity files from the settings file: {e}")
+                # nothing is provisioned on top of an identity that didn't go in (restore_identity
+                #   replaces the files as a set, so the previous ones are still in place)
+                saved["error"] = (
+                    f"The configuration was saved to {dirs.output_dir}, but the identity files from the "
+                    f"settings file could not be restored (the existing ones were left as they were): {e}"
+                )
+                InstallerLogger.error(saved["error"])
+                return False
 
         # certificates, internal passwords, etc. that the configuration needs and doesn't have yet
         #   (files outside the config directory get their ownership set here; the config directory's
         #   is set below)
-        provision_auth_files(
-            malcolm_config,
-            dirs.output_dir,
-            owner=(int(puid), int(pgid)) if needs_config_chown else None,
+        provisioning_failures.extend(
+            failed_provisioning_steps(
+                provision_auth_files(
+                    malcolm_config,
+                    dirs.output_dir,
+                    owner=(int(puid), int(pgid)) if needs_config_chown else None,
+                )
+            )
         )
 
         if needs_config_chown:
@@ -1374,7 +1403,8 @@ def main():
             return "Finished. Reboot this system before starting Malcolm."
         return "Finished. Click Close to finish up."
 
-    saved = {"ok": True}
+    saved = {"ok": True, "error": None}
+    provisioning_failures: List[str] = []
 
     def save_and_install():
         # save the configuration (with certificates, passwords, ...), run the installation steps
@@ -1385,8 +1415,11 @@ def main():
             return False
         ok = run_installation()
         if ok:
-            run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
-        return ok
+            provisioning_failures.extend(
+                run_container_provisioning(malcolm_config, dirs.output_dir, parsed_args, platform_installer)
+            )
+        # a step that failed fails the run (the GUI shows it as failed, and the exit status is nonzero)
+        return ok and not provisioning_failures
 
     if control_flow.is_dry_run():
         install_ok = run_installation()
@@ -1413,7 +1446,17 @@ def main():
         install_ok = save_and_install()
 
     if not saved["ok"]:
-        InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Configuration could not be saved.")
+        InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, saved["error"] or "Configuration could not be saved.")
+        sys.exit(1)
+
+    if provisioning_failures:
+        InstallerLogger.end(
+            "INSTALLER",
+            InstallerResult.FAILURE,
+            f"The configuration was saved, but {'this step' if len(provisioning_failures) == 1 else 'these steps'} "
+            f"failed (see the messages above): {', '.join(provisioning_failures)}. Once the problem is corrected, "
+            "run ./scripts/auth_setup to complete them.",
+        )
         sys.exit(1)
 
     # report final status according to control flow

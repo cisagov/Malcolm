@@ -55,37 +55,64 @@ def collect_identity(malcolm_path: str) -> Dict[str, Dict[str, object]]:
     return identity
 
 
+def _decode_identity(identity: Dict[str, Dict[str, object]]) -> List[Tuple[str, bytes, int]]:
+    """(relative path, contents, mode) for every entry, or ValueError naming the first bad one."""
+    decoded: List[Tuple[str, bytes, int]] = []
+    for relative, entry in sorted((identity or {}).items()):
+        if not _allowed(str(relative)):
+            raise ValueError(f"settings file identity entry {relative!r} isn't an identity file")
+        try:
+            data = base64.b64decode(str(entry.get("data", "")), validate=True)
+            mode = int(entry.get("mode", 0o600)) & 0o777
+        except Exception as e:
+            raise ValueError(f"settings file identity entry {relative!r} can't be read ({e})") from e
+        decoded.append((str(relative), data, mode))
+    return decoded
+
+
 def restore_identity(
     identity: Dict[str, Dict[str, object]],
     malcolm_path: str,
     owner: Optional[Tuple[int, int]] = None,
     dry_run: bool = False,
 ) -> List[str]:
-    """Write the identity files from an imported settings file into malcolm_path.
+    """Write the identity files from an imported settings file into malcolm_path, as a set.
 
-    Only the paths identity files live at are accepted: an entry for any other path raises
-    ValueError before anything is written. Each file gets the mode it was exported with. Returns the
-    paths written (or, in a dry run, that would be).
+    Every entry is checked first (only the paths identity files live at are accepted, and each must
+    decode), and each file is written beside its destination before any destination is replaced,
+    so a bad entry or a failed write (e.g., a full disk) leaves the existing files as they were.
+    Each file gets the mode it was exported with. Returns the paths written (or, in a dry run, that
+    would be). Raises ValueError for a bad entry, OSError for a failed write.
     """
-    for relative in (identity or {}):
-        if not _allowed(str(relative)):
-            raise ValueError(f"settings file identity entry {relative!r} isn't an identity file")
-    written: List[str] = []
-    for relative, entry in sorted((identity or {}).items()):
-        path = os.path.join(malcolm_path, relative)
-        written.append(path)
-        if dry_run:
-            continue
-        data = base64.b64decode(str(entry.get("data", "")))
-        mode = int(entry.get("mode", 0o600)) & 0o777
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        # write privately first, then set the exported mode
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(path, mode)
-        if owner:
-            os.chown(path, int(owner[0]), int(owner[1]))
+    decoded = _decode_identity(identity)
+    written = [os.path.join(malcolm_path, relative) for relative, _, _ in decoded]
+    if dry_run:
+        return written
+
+    staged: List[Tuple[str, str]] = []
+    try:
+        for (relative, data, mode), path in zip(decoded, written):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            temp_path = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.restoring")
+            # write privately first, then set the exported mode
+            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            staged.append((temp_path, path))
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.chmod(temp_path, mode)
+            if owner:
+                os.chown(temp_path, int(owner[0]), int(owner[1]))
+    except BaseException:
+        for temp_path, _ in staged:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        raise
+
+    # renaming within a directory doesn't fail for want of space, so the set goes in whole
+    for temp_path, path in staged:
+        os.replace(temp_path, path)
     return written
 
 

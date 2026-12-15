@@ -308,3 +308,59 @@ def test_identity_refuses_other_paths(tmp_path, relative):
     with pytest.raises(ValueError):
         restore_identity(identity, str(tmp_path / 'target'))
     assert not (tmp_path / 'target').exists()
+
+
+def _existing_identity(target):
+    """An installation whose identity files a restore would replace."""
+    for relative, contents in (('filebeat/certs/ca.crt', b'old ca'), ('filebeat/certs/client.crt', b'old client')):
+        (target / relative).parent.mkdir(parents=True, exist_ok=True)
+        (target / relative).write_bytes(contents)
+
+
+def _entry(data: bytes):
+    return {'mode': 0o600, 'data': base64.b64encode(data).decode()}
+
+
+def test_identity_with_a_bad_entry_changes_nothing(tmp_path):
+    # a valid entry sorted ahead of one that can't be decoded
+    _existing_identity(tmp_path)
+    identity = {
+        'filebeat/certs/ca.crt': _entry(b'new ca'),
+        'filebeat/certs/client.crt': {'mode': 0o600, 'data': 'not base64!'},
+    }
+    with pytest.raises(ValueError):
+        restore_identity(identity, str(tmp_path))
+    assert (tmp_path / 'filebeat/certs/ca.crt').read_bytes() == b'old ca'
+    assert (tmp_path / 'filebeat/certs/client.crt').read_bytes() == b'old client'
+
+
+def test_identity_write_failure_changes_nothing(tmp_path):
+    # e.g., the disk fills up while writing the second file
+    _existing_identity(tmp_path)
+    identity = {'filebeat/certs/ca.crt': _entry(b'new ca'), 'filebeat/certs/client.crt': _entry(b'new client')}
+    real_fdopen = os.fdopen
+    calls = []
+
+    def failing_fdopen(fd, *args, **kwargs):
+        calls.append(fd)
+        if len(calls) == 2:
+            os.close(fd)
+            raise OSError(28, 'No space left on device')
+        return real_fdopen(fd, *args, **kwargs)
+
+    with mock.patch('scripts.installer.utils.identity_files.os.fdopen', failing_fdopen):
+        with pytest.raises(OSError):
+            restore_identity(identity, str(tmp_path))
+    assert (tmp_path / 'filebeat/certs/ca.crt').read_bytes() == b'old ca'
+    assert (tmp_path / 'filebeat/certs/client.crt').read_bytes() == b'old client'
+    # and nothing half-written is left behind
+    assert sorted(os.listdir(tmp_path / 'filebeat/certs')) == ['ca.crt', 'client.crt']
+
+
+def test_identity_replaces_the_set(tmp_path):
+    _existing_identity(tmp_path)
+    identity = {'filebeat/certs/ca.crt': _entry(b'new ca'), 'filebeat/certs/client.crt': _entry(b'new client')}
+    restore_identity(identity, str(tmp_path))
+    assert (tmp_path / 'filebeat/certs/ca.crt').read_bytes() == b'new ca'
+    assert (tmp_path / 'filebeat/certs/client.crt').read_bytes() == b'new client'
+    assert sorted(os.listdir(tmp_path / 'filebeat/certs')) == ['ca.crt', 'client.crt']
