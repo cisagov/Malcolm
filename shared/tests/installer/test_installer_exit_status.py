@@ -36,9 +36,26 @@ def malcolm_copy(tmp_path):
 
 def test_a_failed_provisioning_step_fails_the_run(malcolm_copy):
     root, stub_dir = malcolm_copy
-    env = dict(os.environ, PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}", PYTHONDONTWRITEBYTECODE='1')
+    # nothing from the caller's environment may point the installer at another Malcolm (e.g.,
+    #   MALCOLM_CONFIG_DIR is the default for both environment directories), and the copy's
+    #   directories are given explicitly too
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith('MALCOLM_')}
+    env.update(PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}", PYTHONDONTWRITEBYTECODE='1')
+    config_dir = root / 'config'
     result = subprocess.run(
-        [sys.executable, str(root / 'scripts' / 'install.py'), '--configure', '--defaults', '--non-interactive'],
+        [
+            sys.executable,
+            str(root / 'scripts' / 'install.py'),
+            '--configure',
+            '--defaults',
+            '--non-interactive',
+            '--environment-dir-input',
+            str(config_dir),
+            '--environment-dir-output',
+            str(config_dir),
+            '--compose-file',
+            str(root / 'docker-compose.yml'),
+        ],
         cwd=root,
         env=env,
         capture_output=True,
@@ -48,7 +65,7 @@ def test_a_failed_provisioning_step_fails_the_run(malcolm_copy):
     output = result.stdout + result.stderr
     assert result.returncode == 1, output
     # the configuration itself was saved, and the message says which steps to finish
-    assert (root / 'config' / 'auth-common.env').is_file()
-    assert 'The configuration was saved, but these steps failed' in output
-    assert 'self-signed HTTPS certificate' in output and 'log forwarder certificates' in output
-    assert './scripts/auth_setup' in output
+    assert (config_dir / 'auth-common.env').is_file(), output
+    assert 'The configuration was saved, but these steps failed' in output, output
+    assert 'self-signed HTTPS certificate' in output and 'log forwarder certificates' in output, output
+    assert './scripts/auth_setup' in output, output
