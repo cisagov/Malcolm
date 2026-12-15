@@ -40,6 +40,7 @@ def auth_item_keys() -> Set[str]:
     """Settings that belong to the AUTH scope."""
     from scripts.installer.configs.configuration_items.auth import ALL_AUTH_CONFIG_ITEMS_DICT
     from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
         KEY_CONFIG_ITEM_NETBOX_TOKEN,
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
@@ -53,6 +54,9 @@ def auth_item_keys() -> Set[str]:
         KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
         KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+        # whether a Hedgehog forwards its logs decides whether it has an account on a Malcolm at
+        #   all, and auth provisioning acts on it, so it's configured and carried with authentication
+        KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
     }
 
 

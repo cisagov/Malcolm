@@ -47,6 +47,8 @@ KEY_CONFIG_ITEM_PROCESS_GROUP_ID = "processGroupId"
 KEY_CONFIG_ITEM_PROCESS_USER_ID = "processUserId"
 
 # Filebeat options
+# whether a Hedgehog forwards the network logs it generates to Malcolm (off: a standalone sensor)
+KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS = "filebeatMainLogs"
 KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS = "filebeatTcpDefaults"
 KEY_CONFIG_ITEM_FILEBEAT_TCP_LOG_FORMAT = "filebeatTcpLogFormat"
 KEY_CONFIG_ITEM_FILEBEAT_TCP_PARSE_SOURCE_FIELD = "filebeatTcpParseSourceField"

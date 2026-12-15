@@ -83,6 +83,7 @@ _BOOLEAN_VARS = [
     KEY_ENV_ARKIME_INDEX_MANAGEMENT_ENABLED,
     KEY_ENV_ARKIME_INDEX_MANAGEMENT_HOT_WARM_ENABLED,
     KEY_ENV_ARKIME_MANAGE_PCAP_FILES,
+    KEY_ENV_FILEBEAT_MAIN_LOGS,
     KEY_ENV_FILEBEAT_TCP_LISTEN,
     KEY_ENV_FREQ_LOOKUP,
     KEY_ENV_LOGSTASH_OUI_LOOKUP,
@@ -546,6 +547,7 @@ class EnvMapper:
             self.env_var_by_map_key[KEY_ENV_FREQ_LOOKUP].config_items = [KEY_CONFIG_ITEM_AUTO_FREQ]
 
             # Filebeat
+            self.env_var_by_map_key[KEY_ENV_FILEBEAT_MAIN_LOGS].config_items = [KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS]
             self.env_var_by_map_key[KEY_ENV_FILEBEAT_TCP_LISTEN].config_items = [KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP]
             self.env_var_by_map_key[KEY_ENV_FILEBEAT_TCP_LOG_FORMAT].config_items = [
                 KEY_CONFIG_ITEM_FILEBEAT_TCP_LOG_FORMAT

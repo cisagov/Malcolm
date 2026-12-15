@@ -66,9 +66,18 @@ REMOTE_SEARCH_ENGINE_MODES = frozenset(
 )
 
 
-def primary_opensearch_account_used(profile, mode) -> bool:
+def primary_opensearch_account_used(profile, mode, forward_logs=True) -> bool:
     """A Hedgehog's primary is the Malcolm it forwards to; a Malcolm with a remote primary logs in
-    to it. A local primary OpenSearch uses an internal account Malcolm generates instead."""
+    to it. A local primary OpenSearch uses an internal account Malcolm generates instead. A sensor
+    that forwards nothing reaches no OpenSearch at all (auth provisioning writes the placeholder
+    .opensearch.primary.curlrc that startup still checks for).
+
+    Forwarding is only ever off on the Hedgehog profile (an invariant rule keeps it on for Malcolm),
+    but this answers no for either profile when it's off, so the GUI greys these settings out
+    instead of taking them to belong to the other profile and leaving them out of the tab.
+    """
+    if not forward_logs:
+        return False
     return (profile == PROFILE_HEDGEHOG) or (mode != SearchEngineMode.OPENSEARCH_LOCAL.value)
 
 
@@ -674,12 +683,21 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
-            condition=lambda mode: mode
-            in [
-                SearchEngineMode.OPENSEARCH_REMOTE.value,
-                SearchEngineMode.ELASTICSEARCH_REMOTE.value,
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
             ],
+            condition=lambda profile, mode, forward_logs: (
+                primary_opensearch_account_used(profile, mode, forward_logs)
+                and (
+                    mode
+                    in [
+                        SearchEngineMode.OPENSEARCH_REMOTE.value,
+                        SearchEngineMode.ELASTICSEARCH_REMOTE.value,
+                    ]
+                )
+            ),
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         )
     ),
@@ -705,13 +723,27 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
-            condition=lambda profile, mode: (
-                (profile == PROFILE_HEDGEHOG) or (mode != SearchEngineMode.OPENSEARCH_LOCAL.value)
-            ),
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
+            condition=primary_opensearch_account_used,
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         ),
         value=[
+            # a sensor that forwards nothing has no OpenSearch to reach (the auth provisioning step
+            #   clears OPENSEARCH_URL too, since install.py --auth doesn't write that variable)
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=[
+                    KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+                ],
+                condition=lambda profile, forward_logs: (profile == PROFILE_HEDGEHOG) and (not bool(forward_logs)),
+                default_value="",
+                only_if_unmodified=False,
+            ),
             # the Malcolm profile with local OpenSearch always uses its own OpenSearch
             ValueRule(
                 kind=RuleKind.INVARIANT,
@@ -725,32 +757,45 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 default_value=LOCAL_OPENSEARCH_URL,
                 only_if_unmodified=False,
             ),
-            # remote OpenSearch starts from the remote Malcolm host (the URL can be changed)
+            # remote OpenSearch starts from the remote Malcolm host (the URL can be changed); not on a
+            #   sensor that forwards nothing, which can still have that host for its reachback ACL.
+            #   Turning forwarding back on fills the URL in again from the host.
             ValueRule(
                 kind=RuleKind.CASCADE,
                 depends_on=[
                     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
                     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
                     KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST,
+                    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
                 ],
-                condition=lambda _profile, mode, malcolm_host: (
-                    bool(malcolm_host) and (mode == SearchEngineMode.OPENSEARCH_REMOTE.value)
+                condition=lambda _profile, mode, malcolm_host, forward_logs: (
+                    bool(malcolm_host) and (mode == SearchEngineMode.OPENSEARCH_REMOTE.value) and bool(forward_logs)
                 ),
-                default_value=lambda _profile, _mode, malcolm_host: f"https://{malcolm_host}:{SERVICE_PORT_OSMALCOLM}",
+                default_value=lambda _profile, _mode, malcolm_host, _forward_logs: (
+                    f"https://{malcolm_host}:{SERVICE_PORT_OSMALCOLM}"
+                ),
                 only_if_unmodified=False,
             ),
         ],
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
             condition=primary_opensearch_account_used,
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         )
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
             condition=primary_opensearch_account_used,
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         )
@@ -1865,6 +1910,25 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     # AUTHENTICATION DEPENDENCIES
     # -------------------------------------------------------------------------
+    # Whether this sensor forwards its logs to Malcolm. Hedgehog-only, and first on the tab: with
+    #   it off there's no Malcolm to have an account on, so the primary OpenSearch connection and
+    #   its account hide (they hang off it in the GUI) and auth provisioning writes the standalone
+    #   placeholders instead.
+    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_HEDGEHOG,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        ),
+        value=ValueRule(
+            # the Malcolm profile runs Filebeat for its own pipeline; only a sensor can opt out
+            kind=RuleKind.INVARIANT,
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            default_value=True,
+            only_if_unmodified=False,
+        ),
+    ),
     # The authentication method (and everything that depends on it) is Malcolm-only: a Hedgehog
     #   serves no web interface of its own. The method's settings are its children, like NetBox
     #   mode's: the GUI shows them in the method's expandable container (greyed out when they

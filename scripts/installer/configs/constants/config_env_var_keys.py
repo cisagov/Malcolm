@@ -41,6 +41,9 @@ KEY_ENV_ARKIME_INDEX_MANAGEMENT_SEGMENTS = (
 
 KEY_ENV_CONTAINER_RUNTIME_KEY = CONTAINER_RUNTIME_KEY
 
+KEY_ENV_FILEBEAT_MAIN_LOGS = (
+    "FILEBEAT_MAIN_LOGS"  # whether filebeat forwards the network traffic metadata logs it watches
+)
 KEY_ENV_FILEBEAT_TCP_LISTEN = "FILEBEAT_TCP_LISTEN"  # expose a filebeat TCP input listener
 KEY_ENV_FILEBEAT_TCP_LOG_FORMAT = (
     "FILEBEAT_TCP_LOG_FORMAT"  # log format expected for events sent to the filebeat TCP input listener

@@ -126,6 +126,7 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
             label: str,
             mode: str,
             valid_example: str = 'https://host:port',
+            blank_ok: bool = False,
         ):
             if _is_non_empty_str(url_value):
                 if mode not in local_modes:
@@ -139,7 +140,7 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
                         key_name,
                         f"Primary data store {mode} requires {local_url} for its {label} URL",
                     )
-            else:
+            elif not blank_ok:
                 add_issue(
                     key_name,
                     f"{label} URL cannot be blank ({local_url if mode == SearchEngineMode.OPENSEARCH_LOCAL.value else valid_example})",
@@ -172,6 +173,8 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
             KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
             "OpenSearch",
             primary_mode,
+            # a sensor that forwards nothing reaches no OpenSearch, and provisioning clears the URL
+            blank_ok=not malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL),
         )
 
         if profile == PROFILE_MALCOLM:

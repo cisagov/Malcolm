@@ -741,6 +741,20 @@ def prepare_standalone_hedgehog(paths: AuthPaths) -> None:
         raise RuntimeError('Unable to update standalone Hedgehog configuration')
 
 
+def standalone_hedgehog_pending(paths: AuthPaths) -> bool:
+    """Whether prepare_standalone_hedgehog has anything left to do: a client certificate file or
+    the primary curlrc's username is missing, or the .env files still forward logs or name an
+    OpenSearch URL."""
+    for filename in ('ca.crt', 'client.crt', 'client.key'):
+        if not os.path.isfile(os.path.join(paths.filebeat_certs_dir, filename)):
+            return True
+    curlrc = paths.opensearch_curlrc('primary')
+    if not (os.path.isfile(curlrc) and ParseCurlFile(curlrc)['user']):
+        return True
+    forwarding = str(_env_values(paths.env_file('filebeat.env')).get('FILEBEAT_MAIN_LOGS', '')).lower() != 'false'
+    return forwarding or bool(_env_values(paths.env_file('opensearch.env')).get('OPENSEARCH_URL'))
+
+
 ###################################################################################################
 # OpenSearch keystore, written by running the service's keystore tool in a temporary container
 

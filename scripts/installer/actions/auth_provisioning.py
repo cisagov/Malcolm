@@ -32,6 +32,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_AUTH_LDAP_START_TLS,
     KEY_CONFIG_ITEM_AUTH_MODE,
     KEY_CONFIG_ITEM_AUTH_REGENERATE,
+    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
     KEY_CONFIG_ITEM_NETBOX_MODE,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
@@ -67,14 +68,16 @@ from scripts.malcolm_auth import (
     generate_local_opensearch_credentials,
     generate_web_certs,
     internal_secrets_unset,
+    prepare_standalone_hedgehog,
     read_curlrc,
     rename_admin,
     set_admin_credentials,
+    standalone_hedgehog_pending,
     write_curlrc,
     write_ldap_conf_template,
 )
 from scripts.malcolm_common import get_malcolm_dir
-from scripts.malcolm_constants import PROFILE_MALCOLM
+from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM
 from scripts.malcolm_utils import ParseCurlFile
 
 
@@ -148,6 +151,15 @@ def _auth_mode(config) -> Optional[str]:
     return config.get_value(KEY_CONFIG_ITEM_AUTH_MODE)
 
 
+def _forwards_logs(config) -> bool:
+    """Whether this sensor sends the logs it generates to a Malcolm (always true for Malcolm itself)."""
+    return (not _is_hedgehog(config)) or bool(config.get_value(KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS))
+
+
+def _is_hedgehog(config) -> bool:
+    return _profile(config) == PROFILE_HEDGEHOG
+
+
 def _nonempty_file(path: str) -> bool:
     return os.path.isfile(path) and (os.path.getsize(path) > 0)
 
@@ -170,6 +182,18 @@ def _forwarder_certs(paths: AuthPaths, config) -> List[str]:
     for certs_dir in (paths.logstash_certs_dir, paths.filebeat_certs_dir):
         written.extend(os.path.join(certs_dir, name) for name in sorted(os.listdir(certs_dir)))
     return written
+
+
+def _standalone_hedgehog(paths: AuthPaths, config) -> List[str]:
+    prepare_standalone_hedgehog(paths)
+    certs_dir = paths.filebeat_certs_dir
+    return [
+        certs_dir,
+        *(os.path.join(certs_dir, name) for name in sorted(os.listdir(certs_dir))),
+        paths.opensearch_curlrc('primary'),
+        paths.env_file('filebeat.env'),
+        paths.env_file('opensearch.env'),
+    ]
 
 
 def _local_opensearch(paths: AuthPaths, config) -> List[str]:
@@ -348,7 +372,9 @@ PROVISION_STEPS: Tuple[ProvisionStep, ...] = (
         key='remoteos-primary',
         name='primary OpenSearch/Elasticsearch account (.opensearch.primary.curlrc)',
         applies=lambda config: primary_opensearch_account_used(
-            _profile(config), config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE)
+            _profile(config),
+            config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE),
+            _forwards_logs(config),
         ),
         missing=_opensearch_account_pending('primary'),
         run=_opensearch_account('primary'),
@@ -382,6 +408,15 @@ PROVISION_STEPS: Tuple[ProvisionStep, ...] = (
             and os.path.isfile(os.path.join(paths.filebeat_certs_dir, 'client.key'))
         ),
         run=_forwarder_certs,
+    ),
+    ProvisionStep(
+        key='standalone',
+        name='startup placeholders for a sensor that forwards nothing',
+        applies=lambda config: _is_hedgehog(config) and (not _forwards_logs(config)),
+        # the placeholders startup checks look for, and FILEBEAT_MAIN_LOGS and OPENSEARCH_URL (a full
+        #   save writes those already; install.py --auth leaves OPENSEARCH_URL, a config setting, alone)
+        missing=lambda paths, config: standalone_hedgehog_pending(paths),
+        run=_standalone_hedgehog,
     ),
     ProvisionStep(
         key='localos',
