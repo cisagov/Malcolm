@@ -60,11 +60,8 @@ from malcolm_constants import (
 )
 
 from malcolm_common import (
-    AskForPassword,
-    AskForString,
     AskForStrings,
     BoundPath,
-    ChooseOne,
     ClearScreen,
     DialogCanceledException,
     DisplayMessage,
@@ -82,17 +79,14 @@ from malcolm_common import (
     posInt,
     ProcessLogLine,
     ScriptPath,
-    test_http_connection,
     UpdateEnvFiles,
     UserInputDefaultsBehavior,
     YAMLDynamic,
-    YesOrNo,
     SYSTEM_INFO,
 )
 
 from malcolm_utils import (
     CountUntilException,
-    bool_to_str,
     deep_get,
     EscapeAnsi,
     flatten,
@@ -101,7 +95,6 @@ from malcolm_utils import (
     get_verbosity_env_var_count,
     LoadStrIfJson,
     log_level_is_debug,
-    ParseCurlFile,
     pushd,
     RemoveEmptyFolders,
     rmtree_except,
@@ -117,33 +110,13 @@ from malcolm_utils import (
 from scripts.malcolm_auth import (
     AuthPaths,
     ComposeContext,
-    clear_curlrc,
-    existing_internal_secrets,
     find_tx_rx_script,
-    generate_forwarder_certs,
-    generate_internal_secrets,
-    generate_local_opensearch_credentials,
     generate_transfer_client_certs,
-    generate_web_certs,
     keystore_op,
-    PASSWORD_MAX_LEN,
-    PASSWORD_MIN_LEN,
-    prepare_standalone_hedgehog,
     remove_received_client_certs,
-    service_running,
-    set_admin_credentials,
-    store_email_sender_credentials,
-    USERNAME_MAX_LEN,
-    USERNAME_MIN_LEN,
-    valid_admin_password,
-    valid_admin_username,
-    valid_netbox_token,
-    valid_opensearch_username,
-    write_curlrc,
-    write_ldap_conf_template,
 )
 
-from collections import defaultdict, namedtuple
+from collections import namedtuple
 from subprocess import PIPE, STDOUT, DEVNULL, Popen, TimeoutExpired
 from urllib.parse import urlparse
 
@@ -468,14 +441,11 @@ def getNginxAuthMethod():
     global dotenvImported
 
     authCommonEnvFile = os.path.join(args.configDir, 'auth-common.env')
-    if args.authMode:
-        nginxAuthMode = str(args.authMode).lower()
-    else:
-        nginxAuthMode = 'unknown'
-        if os.path.isfile(authCommonEnvFile):
-            nginxAuthMode = str(
-                dotenvImported.dotenv_values(authCommonEnvFile).get('NGINX_AUTH_MODE', nginxAuthMode)
-            ).lower()
+    nginxAuthMode = 'unknown'
+    if os.path.isfile(authCommonEnvFile):
+        nginxAuthMode = str(
+            dotenvImported.dotenv_values(authCommonEnvFile).get('NGINX_AUTH_MODE', nginxAuthMode)
+        ).lower()
 
     return nginxAuthMode
 
@@ -1080,10 +1050,7 @@ def start():
             configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
         )
         if sys.__stdin__.isatty() and missingAuthFiles:
-            try:
-                authSetup()
-            except DialogCanceledException:
-                pass
+            runAuthInstaller()
             missingAuthFiles = MalcolmAuthFilesExist(
                 configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
             )
@@ -1293,1098 +1260,109 @@ def start():
 
 
 ###################################################################################################
-def authSetup():
+# Configure authentication with the installer (install.py --auth), in a child process so control.py
+#   doesn't import the installer. Returns its exit code.
+def runAuthInstaller():
+    global args
+
+    cmd = [
+        sys.executable,
+        os.path.join(ScriptPath, 'install.py'),
+        '--auth',
+        '--environment-dir-input',
+        args.configDir,
+        '--environment-dir-output',
+        args.configDir,
+        '--compose-file',
+        args.composeFile,
+    ]
+    if log_level_is_debug(args.verbose):
+        cmd.append('--debug')
+    logging.debug(f'Running {cmd}')
+    # stdin/stdout/stderr are inherited, so the installer's interface takes over this terminal (or
+    #   opens its own window)
+    with Popen(cmd, cwd=GetMalcolmPath()) as p:
+        return p.wait()
+
+
+###################################################################################################
+# Stream a croc transfer's output: in the dialog program box when dialog is available, otherwise to
+#   the terminal.
+def streamTransfer(cmd, title):
+    with Popen(cmd, stdout=PIPE, stderr=STDOUT, bufsize=0 if MainDialog else -1) as p:
+        if MainDialog:
+            DisplayProgramBox(fileDescriptor=p.stdout.fileno(), text=title, clearScreen=True)
+        else:
+            while True:
+                output = p.stdout.readline()
+                if (len(output) == 0) and (p.poll() is not None):
+                    break
+                if output:
+                    print(output.decode('utf-8').rstrip())
+                else:
+                    time.sleep(0.5)
+        return p.wait()
+
+
+###################################################################################################
+# Transfer client certificates for log forwarding with croc: Malcolm generates a new client
+#   certificate and sends it; a Hedgehog receives it into filebeat/certs.
+def transferCerts():
     global args
     global opensslBin
-    global dotenvImported
-
-    authPaths = AuthPaths(malcolm_path=GetMalcolmPath(), config_dir=args.configDir)
-    keygenTmpDir = MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None
-    keygenDebug = log_level_is_debug(args.verbose)
 
     txRxScript = find_tx_rx_script(GetMalcolmPath(), platform_name=pyPlatform)
+    if not txRxScript:
+        raise Exception('Transferring client certificates requires croc and tx-rx-secure.sh')
 
-    if args.authStandaloneHedgehog and (args.composeProfile != PROFILE_HEDGEHOG):
-        logging.warning(f'--auth-standalone-hedgehog ignored for run profile "{args.composeProfile}"')
-
-    netboxCommonEnvFile = os.path.join(args.configDir, 'netbox-common.env')
-    authCommonEnvFile = os.path.join(args.configDir, 'auth-common.env')
-    nginxEnvFile = os.path.join(args.configDir, 'nginx.env')
-    openSearchEnvFile = os.path.join(args.configDir, 'opensearch.env')
-    nginxAuthMode = getNginxAuthMethod()
-
-    netboxMode = ''
-    if os.path.isfile(netboxCommonEnvFile):
-        netboxMode = str(dotenvImported.dotenv_values(netboxCommonEnvFile).get('NETBOX_MODE', '')).lower()
-    osPrimaryMode = ''
-    osSecondaryMode = ''
-    osPrimaryUrl = ''
-    osSecondaryUrl = ''
-    if os.path.isfile(openSearchEnvFile):
-        openSearchEnvs = dotenvImported.dotenv_values(openSearchEnvFile)
-        osPrimaryMode = str(openSearchEnvs.get('OPENSEARCH_PRIMARY', '')).lower()
-        osSecondaryMode = str(openSearchEnvs.get('OPENSEARCH_SECONDARY', '')).lower()
-        osPrimaryUrl = str(openSearchEnvs.get('OPENSEARCH_URL', '')).lower()
-        osSecondaryUrl = str(openSearchEnvs.get('OPENSEARCH_SECONDARY_URL', '')).lower()
-
-    # don't make them go through every thing every time, give them a choice instead
-    # 0 - key
-    # 1 - description
-    # 2 - preselected choice
-    # 3 - option default (yes/no) for if they're doing "all""
-    # 4 - perform automatically if the listed files don't exist (auto first-time generation)
-    authConfigChoices = [
-        x
-        for x in [
-            (
-                'all',
-                "Configure all authentication-related settings",
-                True,
-                True,
-                [],
-            ),
-            (
-                'method' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                f"Select authentication method (currently \"{nginxAuthMode}\")",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or bool(args.authMode),
-                [],
-            ),
-            (
-                'admin' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "Store administrator username/password for basic HTTP authentication",
-                False,
-                (not args.cmdAuthSetupNonInteractive)
-                or (bool(args.authUserName) and bool(args.authPasswordOpenssl) and bool(args.authPasswordHtpasswd)),
-                [],
-            ),
-            (
-                'webcerts' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate self-signed certificates for HTTPS access",
-                False,
-                not args.cmdAuthSetupNonInteractive
-                or (
-                    args.authGenWebCerts
-                    or not os.path.isfile(os.path.join(authPaths.nginx_certs_dir, 'key.pem'))
-                ),
-                [os.path.join(authPaths.nginx_certs_dir, 'key.pem')],
-            ),
-            (
-                'fwcerts' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate self-signed certificates for a remote log forwarder",
-                False,
-                not args.cmdAuthSetupNonInteractive
-                or (
-                    args.authGenFwCerts
-                    or not os.path.isfile(os.path.join(authPaths.logstash_certs_dir, 'server.key'))
-                    or not os.path.isfile(os.path.join(authPaths.filebeat_certs_dir, 'client.key'))
-                ),
-                [
-                    os.path.join(authPaths.logstash_certs_dir, 'server.key'),
-                    os.path.join(authPaths.filebeat_certs_dir, 'client.key'),
-                ],
-            ),
-            (
-                (
-                    'keycloak'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and nginxAuthMode.startswith('keycloak'))
-                    else None
-                ),
-                "Configure Keycloak",
-                False,
-                bool(
-                    nginxAuthMode.startswith('keycloak')
-                    or args.authKeycloakRealm
-                    or args.authKeycloakRedirectUri
-                    or args.authKeycloakUrl
-                    or args.authKeycloakClientId
-                    or args.authKeycloakClientSecret
-                    or args.authKeycloakBootstrapUser
-                    or args.authKeycloakBootstrapPassword
-                    or args.authRequireGroup
-                    or args.authRequireRole
-                ),
-                [],
-            ),
-            (
-                'rbac' if ((args.composeProfile == PROFILE_MALCOLM) and nginxAuthMode.startswith('keycloak')) else None,
-                "Configure Role-Based Access Control",
-                False,
-                bool(nginxAuthMode.startswith('keycloak') or args.authRbacEnabled),
-                [],
-            ),
-            (
-                (
-                    'remoteos'
-                    if (
-                        (args.composeProfile != PROFILE_MALCOLM)
-                        or any('-remote' in x for x in [osPrimaryMode, osSecondaryMode])
-                    )
-                    else None
-                ),
-                f"Store username/password for {'primary or secondary ' if (args.composeProfile == PROFILE_MALCOLM) else ''}OpenSearch/Elasticsearch instance",
-                False,
-                False,
-                [],
-            ),
-            (
-                (
-                    'localos'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and (osPrimaryMode == 'opensearch-local'))
-                    else None
-                ),
-                "(Re)generate internal passwords for local primary OpenSearch instance",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenOpensearchCreds,
-                [authPaths.opensearch_curlrc('primary')],
-            ),
-            (
-                'email' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "Store username/password for OpenSearch Alerting email sender account",
-                False,
-                False,
-                [],
-            ),
-            (
-                'netbox' if ((args.composeProfile == PROFILE_MALCOLM) and (netboxMode == 'local')) else None,
-                "(Re)generate internal passwords for NetBox",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenNetBoxPasswords,
-                [],
-            ),
-            (
-                (
-                    'netbox-remote-token'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and (netboxMode == 'remote'))
-                    else None
-                ),
-                "Store API token for remote NetBox instance",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or (bool(args.authNetBoxRemoteToken)),
-                [],
-            ),
-            (
-                'keycloakdb' if ((args.composeProfile == PROFILE_MALCOLM) and (nginxAuthMode == 'keycloak')) else None,
-                "(Re)generate internal passwords for Keycloak's PostgreSQL database",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenKeycloakDbPassword,
-                [],
-            ),
-            (
-                'postgres' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate internal superuser passwords for PostgreSQL",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenPostgresPassword,
-                [],
-            ),
-            (
-                'valkey',
-                "(Re)generate internal passwords for Valkey",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenValkeyPassword,
-                [],
-            ),
-            (
-                'arkime',
-                "Store viewer password hash secret and WISE web config code for Arkime",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or bool(args.authArkimePassword) or bool(args.authArkimeWisePin),
-                [],
-            ),
-            (
-                f"{'tx' if (args.composeProfile == PROFILE_MALCOLM) else 'rx'}fwcerts" if txRxScript else None,
-                (
-                    "Transfer self-signed client certificates to a remote log forwarder"
-                    if (args.composeProfile == PROFILE_MALCOLM)
-                    else "Receive client certificates from Malcolm"
-                ),
-                False,
-                False,
-                [],
-            ),
-            (
-                'standalone' if (args.composeProfile == PROFILE_HEDGEHOG) else None,
-                "Prepare startup files for standalone Hedgehog",
-                False,
-                bool(args.authStandaloneHedgehog),
-                [],
-            ),
-        ]
-        if x[0]
-    ]
-
-    authConfigChoice = (
-        ChooseOne(
-            'Configure Authentication',
-            choices=[x[:-2] for x in authConfigChoices],
-        )
-        if not args.cmdAuthSetupNonInteractive
-        else 'all'
-    )
-    noninteractiveBehavior = (
-        UserInputDefaultsBehavior.DefaultsPrompt
-        | UserInputDefaultsBehavior.DefaultsAccept
-        | UserInputDefaultsBehavior.DefaultsNonInteractive
-    )
-    defaultBehavior = (
-        UserInputDefaultsBehavior.DefaultsPrompt if not args.cmdAuthSetupNonInteractive else noninteractiveBehavior
-    )
-    authMethodChanged = False
-    receiveClientCerts = False
-
+    authPaths = AuthPaths(malcolm_path=GetMalcolmPath(), config_dir=args.configDir)
+    defaultBehavior = UserInputDefaultsBehavior.DefaultsPrompt
     try:
-        for authItem in authConfigChoices[1:]:
-            if (authItem[0] == 'standalone') and (
-                receiveClientCerts
-                or (
-                    (authConfigChoice == 'all')
-                    and (not args.cmdAuthSetupNonInteractive)
-                    and (not args.authStandaloneHedgehog)
+        if args.composeProfile == PROFILE_MALCOLM:
+            DisplayMessage(
+                'Run ./scripts/transfer_certs on the sensor to receive the client certificates',
+                defaultBehavior=defaultBehavior,
+            )
+            # generate a new client key/crt and send it
+            with tempfile.TemporaryDirectory(dir=MalcolmTmpPath) as tmpCertDir:
+                with pushd(tmpCertDir):
+                    clientCaCrt, clientCrt, clientKey = generate_transfer_client_certs(
+                        authPaths,
+                        tmpCertDir,
+                        openssl=opensslBin,
+                        temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
+                        debug=log_level_is_debug(args.verbose),
+                    )
+                    return streamTransfer(
+                        [txRxScript, '-t', clientCaCrt, clientCrt, clientKey],
+                        'ssl-client-transmit',
+                    )
+
+        else:
+            # use tx-rx-secure.sh (via croc) to get certs from Malcolm
+            DisplayMessage(
+                'Run ./scripts/transfer_certs on Malcolm to send the client certificates',
+                defaultBehavior=defaultBehavior,
+            )
+            loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Malcolm Server IP and/or code phrase')
+            while loopBreaker.increment():
+                values = AskForStrings(
+                    prompt='Receive client certificates from Malcolm',
+                    labels=['Malcolm Server IP', 'Single-use Code Phrase'],
+                    defaultBehavior=defaultBehavior,
                 )
-            ):
-                # standalone is only part of "all" when requested with --auth-standalone-hedgehog;
-                # otherwise it must be selected from the menu on its own
-                continue
-            if (
-                (authConfigChoice == 'all')
-                and YesOrNo(
-                    f'{authItem[1]}?',
-                    default=authItem[3],
-                    defaultBehavior=(
-                        noninteractiveBehavior
-                        if (authItem[4] and (not all([os.path.isfile(x) for x in authItem[4]])))
-                        else defaultBehavior
-                    ),
-                )
-            ) or ((authConfigChoice != 'all') and (authConfigChoice == authItem[0])):
-
-                if authItem[0] == 'method':
-
-                    authMethodChoices = (
-                        (
-                            'basic',
-                            "Use basic HTTP authentication",
-                            (not nginxAuthMode) or (nginxAuthMode.lower() == 'basic'),
-                        ),
-                        (
-                            'ldap',
-                            "Use Lightweight Directory Access Protocol (LDAP) for authentication",
-                            (nginxAuthMode.lower() == 'ldap'),
-                        ),
-                        (
-                            'keycloak',
-                            "Use embedded Keycloak for authentication",
-                            (nginxAuthMode.lower() == 'keycloak'),
-                        ),
-                        (
-                            'keycloak_remote',
-                            "Use remote Keycloak for authentication",
-                            (nginxAuthMode.lower() == 'keycloak_remote'),
-                        ),
-                        (
-                            'no_authentication',
-                            "Disable authentication",
-                            (nginxAuthMode.lower() == 'no_authentication'),
-                        ),
-                    )
-                    newNginxAuthMode = None if (args.composeProfile == PROFILE_MALCOLM) else 'basic'
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid authentication method')
-                    while (
-                        (not args.cmdAuthSetupNonInteractive)
-                        and (newNginxAuthMode not in list([x[0] for x in authMethodChoices]))
-                        and loopBreaker.increment()
-                    ):
-                        newNginxAuthMode = ChooseOne(
-                            'Select authentication method',
-                            choices=authMethodChoices,
-                        ).lower()
-                    if newNginxAuthMode:
-                        authMethodChanged = nginxAuthMode != newNginxAuthMode
-                        nginxAuthMode = newNginxAuthMode
-
-                    ldapStartTLS = False
-                    if nginxAuthMode == 'ldap':
-                        ldapStartTLS = YesOrNo(
-                            'Use StartTLS (rather than LDAPS) for LDAP connection security?',
-                            default=args.ldapStartTLS,
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                        ldapConfFile = authPaths.ldap_conf
-                        if (
-                            (not os.path.isfile(ldapConfFile))
-                            or (os.path.getsize(ldapConfFile) == 0)
-                            or YesOrNo(
-                                'nginx_ldap.conf already exists, overwrite with fresh template?',
-                                default=False,
-                                defaultBehavior=defaultBehavior,
-                            )
-                        ):
-                            ldapServerTypeDefault = args.ldapServerType if args.ldapServerType else 'winldap'
-                            if not args.cmdAuthSetupNonInteractive:
-                                allowedLdapModes = ('winldap', 'openldap')
-                                ldapServerType = None
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid LDAP server compatibility type'
-                                )
-                                while ldapServerType not in allowedLdapModes and loopBreaker.increment():
-                                    ldapServerType = ChooseOne(
-                                        'Select LDAP server compatibility type',
-                                        choices=[(x, '', x == ldapServerTypeDefault) for x in allowedLdapModes],
-                                    )
-                            else:
-                                ldapServerType = ldapServerTypeDefault
-
-                            # stub out default LDAP stuff (they'll have to edit it by hand later)
-                            write_ldap_conf_template(ldapConfFile, ldapServerType, ldapStartTLS)
-
-                    # write env files
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    authCommonEnvFile,
-                                    'NGINX_AUTH_MODE',
-                                    nginxAuthMode,
-                                ),
-                                EnvValue(
-                                    True,
-                                    nginxEnvFile,
-                                    'NGINX_LDAP_TLS_STUNNEL',
-                                    TrueOrFalseNoQuote((nginxAuthMode == 'ldap') and ldapStartTLS),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
-                        )
-
-                    if authMethodChanged and (authConfigChoice == 'all'):
-                        DisplayMessage(
-                            f'Authentication method has changed! Please re-run auth_setup for new options.',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        break
-
-                elif authItem[0] == 'admin':
-                    # prompt username and password
-                    password = None
-                    passwordConfirm = None
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid administrator username')
-                    while loopBreaker.increment():
-                        username = AskForString(
-                            f"Administrator username (between {USERNAME_MIN_LEN} and {USERNAME_MAX_LEN} characters; alphanumeric, _, -, and . allowed)",
-                            default=args.authUserName,
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if valid_admin_username(username):
-                            break
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid password')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        password = AskForPassword(
-                            f"{username} password  (between {PASSWORD_MIN_LEN} and {PASSWORD_MAX_LEN} characters): ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if valid_admin_password(password):
-                            passwordConfirm = AskForPassword(
-                                f"{username} password (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if password and (password == passwordConfirm):
-                                break
-                            logging.error("Passwords do not match")
-
-                    # write auth.env (used by htadmin and file-upload containers) and htpasswd (used by nginx)
-                    if args.cmdAuthSetupNonInteractive:
-                        set_admin_credentials(
-                            authPaths,
-                            username,
-                            password_hash=args.authPasswordOpenssl,
-                            htpasswd_hash=args.authPasswordHtpasswd,
-                        )
-                    else:
-                        set_admin_credentials(authPaths, username, password=password)
-
-                    if nginxAuthMode in ['basic', 'true']:
-                        DisplayMessage(
-                            'Additional local accounts can be created at https://localhost/auth/ when Malcolm is running',
-                            defaultBehavior=defaultBehavior,
-                        )
-                    else:
-                        DisplayMessage(
-                            f'Authentication method is "{nginxAuthMode}", local credentials are only valid for OpenSearch endpoint, if enabled.',
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                # generate HTTPS self-signed certificates
-                elif authItem[0] == 'webcerts':
-                    generate_web_certs(authPaths, openssl=opensslBin, temp_dir=keygenTmpDir, debug=keygenDebug)
-
-                elif authItem[0] == 'fwcerts':
-                    generate_forwarder_certs(authPaths, openssl=opensslBin, temp_dir=keygenTmpDir, debug=keygenDebug)
-
-                # create and populate connection parameters file for remote OpenSearch instance(s)
-                elif authItem[0] == 'remoteos':
-                    for instance in ['primary', 'secondary'][: 2 if args.composeProfile == PROFILE_MALCOLM else 1]:
-                        openSearchCredFileName = authPaths.opensearch_curlrc(instance)
-                        if (args.composeProfile != PROFILE_MALCOLM) or YesOrNo(
-                            f'Store username/password for {instance} remote OpenSearch/Elasticsearch instance?',
-                            default=False,
-                            defaultBehavior=defaultBehavior,
-                        ):
-                            prevCurlContents = ParseCurlFile(openSearchCredFileName)
-
-                            while True:
-                                # prompt host, username and password
-                                esUsername = None
-                                esPassword = None
-                                esPasswordConfirm = None
-
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid OpenSearch/Elasticsearch username'
-                                )
-                                while loopBreaker.increment():
-                                    esUsername = AskForString(
-                                        "OpenSearch/Elasticsearch username",
-                                        default=prevCurlContents['user'],
-                                        defaultBehavior=defaultBehavior,
-                                    )
-                                    if valid_opensearch_username(esUsername):
-                                        break
-                                    logging.error("Username is blank (or contains a colon, which is not allowed)")
-
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid OpenSearch/Elasticsearch password'
-                                )
-                                while loopBreaker.increment():
-                                    esPassword = AskForPassword(
-                                        f"{esUsername} password: ",
-                                        default='',
-                                        defaultBehavior=defaultBehavior,
-                                    )
-                                    if (
-                                        (len(esPassword) == 0)
-                                        and (prevCurlContents['password'] is not None)
-                                        and YesOrNo(
-                                            f'Use previously entered password for "{esUsername}"?',
-                                            default=True,
-                                            defaultBehavior=defaultBehavior,
-                                        )
-                                    ):
-                                        esPassword = prevCurlContents['password']
-                                        esPasswordConfirm = esPassword
-                                    else:
-                                        esPasswordConfirm = AskForPassword(
-                                            f"{esUsername} password (again): ",
-                                            default='',
-                                            defaultBehavior=defaultBehavior,
-                                        )
-                                    if (esPassword == esPasswordConfirm) and (len(esPassword) > 0):
-                                        break
-                                    logging.error("Passwords do not match")
-
-                                esSslVerify = YesOrNo(
-                                    'Require SSL certificate validation for OpenSearch/Elasticsearch communication?',
-                                    default=False,
-                                    defaultBehavior=defaultBehavior,
-                                )
-
-                                # test the connection if we're interactive
-                                if (
-                                    not args.cmdAuthSetupNonInteractive
-                                    and (
-                                        test_connection_url := {
-                                            'primary': osPrimaryUrl,
-                                            'secondary': osSecondaryUrl,
-                                        }.get(instance, '')
-                                    )
-                                    and (
-                                        test_connection_mode := {
-                                            'primary': osPrimaryMode,
-                                            'secondary': osSecondaryMode,
-                                        }.get(instance, '')
-                                    )
-                                    and ('remote' in test_connection_mode)
-                                ):
-                                    retcode, message = test_http_connection(
-                                        url=test_connection_url,
-                                        username=esUsername,
-                                        password=esPassword,
-                                        ssl_verify=esSslVerify,
-                                    )
-                                    if retcode == 200:
-                                        DisplayMessage(
-                                            f'{instance} {test_connection_mode} connection succeeded! ({retcode} {message})'
-                                        )
-                                        break
-                                    elif YesOrNo(
-                                        f'{instance} {test_connection_mode} connection failed: ({retcode} {message}). Ignore error?',
-                                        default=True,
-                                        defaultBehavior=defaultBehavior,
-                                        yesLabel="Ignore Error",
-                                        noLabel="Start Over",
-                                    ):
-                                        break
-
-                            write_curlrc(openSearchCredFileName, esUsername, esPassword, ssl_verify=esSslVerify)
-
-                        else:
-                            clear_curlrc(openSearchCredFileName)
-
-                # OpenSearch internal service account credentials
-                elif authItem[0] == 'localos':
-                    generate_local_opensearch_credentials(authPaths)
-
-                # OpenSearch authenticate sender account credentials
-                # https://opensearch.org/docs/latest/monitoring-plugins/alerting/monitors/#authenticate-sender-account
-                elif authItem[0] == 'email':
-                    # prompt username and password
-                    emailPassword = None
-                    emailPasswordConfirm = None
-                    emailSender = AskForString("OpenSearch alerting email sender name", defaultBehavior=defaultBehavior)
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Email account username')
-                    while loopBreaker.increment():
-                        emailUsername = AskForString("Email account username", defaultBehavior=defaultBehavior)
-                        if len(emailUsername) > 0:
-                            break
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Email account password')
-                    while loopBreaker.increment():
-                        emailPassword = AskForPassword(
-                            f"{emailUsername} password: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        emailPasswordConfirm = AskForPassword(
-                            f"{emailUsername} password (again): ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if emailPassword and (emailPassword == emailPasswordConfirm):
-                            break
-                        logging.error("Passwords do not match")
-
-                    # store the account in the OpenSearch keystore (created if it doesn't exist yet)
-                    keystoreCtx = composeContext()
-                    success, results = store_email_sender_credentials(
-                        keystoreCtx, emailSender, emailUsername, emailPassword
-                    )
-                    if success:
-                        logging.info(f"Email alert sender account variables stored: {', '.join(results)}")
-                        if service_running(keystoreCtx, 'opensearch'):
-                            DisplayMessage(
-                                'OpenSearch reads its keystore when it starts. Restart Malcolm to use the new email sender account.',
-                                defaultBehavior=defaultBehavior,
-                            )
-                    else:
-                        logging.error("Failed to store email alert sender account variables (see the messages above)")
-
-                elif authItem[0] == 'keycloak':
-                    with pushd(args.configDir):
-                        keycloakEnvFile = 'keycloak.env'
-                        authCommonEnvFile = 'auth-common.env'
-                        # changeMade tracks if the user made changes to the vars in an .env file
-                        #   e.g., {'keycloak.env': True, 'auth-common.env': False}
-                        changeMade = defaultdict(lambda: False)
-                        # envValues is a dict (keyed by filename) of dicts of variable name/value pairs
-                        #   e.g., {"keycloak.env": {"foo": "bar"}, "auth-common.env": {"bar": "baz"}}
-                        envValues = defaultdict(lambda: defaultdict(str))
-
-                        if os.path.isfile(keycloakEnvFile):
-                            envValues[keycloakEnvFile].update(dotenvImported.dotenv_values(keycloakEnvFile))
-
-                        if os.path.isfile(authCommonEnvFile):
-                            envValues[authCommonEnvFile].update(dotenvImported.dotenv_values(authCommonEnvFile))
-
-                        keyCloakOpts = (
-                            # opt[0] - human readable description
-                            # opt[1] - env. file
-                            # opt[2] - env. variable name
-                            # opt[3] - True == is a string, False == is a boolean
-                            # opt[4] - can be blank
-                            # opt[5] - is a secret
-                            # opt[6] - default value
-                            # opt[7] - valid auth mode(s) (set)
-                            (
-                                'Keycloak realm',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_REALM',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakRealm
-                                    if args.authKeycloakRealm
-                                    else envValues[keycloakEnvFile].get('KEYCLOAK_AUTH_REALM', 'master')
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak redirect URI',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_REDIRECT_URI',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakRedirectUri
-                                    if args.authKeycloakRedirectUri
-                                    else envValues[keycloakEnvFile].get('KEYCLOAK_AUTH_REDIRECT_URI', '/index.html')
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak URL',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_URL',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakUrl
-                                    if args.authKeycloakUrl
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_AUTH_URL']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Verify Keycloak SSL certificate',
-                                keycloakEnvFile,
-                                'KEYCLOAK_SSL_VERIFY',
-                                False,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakSslVerify
-                                    if args.authKeycloakSslVerify
-                                    else str2bool(envValues[keycloakEnvFile]['KEYCLOAK_SSL_VERIFY'])
-                                ),
-                                ('keycloak_remote',),
-                            ),
-                            (
-                                'Keycloak client ID',
-                                keycloakEnvFile,
-                                'KEYCLOAK_CLIENT_ID',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authKeycloakClientId
-                                    if args.authKeycloakClientId
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_CLIENT_ID']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak client secret (blank to retain the previous value)',
-                                keycloakEnvFile,
-                                'KEYCLOAK_CLIENT_SECRET',
-                                True,
-                                True,
-                                True,
-                                (
-                                    args.authKeycloakClientSecret
-                                    if args.authKeycloakClientSecret
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_CLIENT_SECRET']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Required group(s) to which users must belong',
-                                authCommonEnvFile,
-                                'NGINX_REQUIRE_GROUP',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authRequireGroup
-                                    if args.authRequireGroup
-                                    else envValues[authCommonEnvFile]['NGINX_REQUIRE_GROUP']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Required role(s) which users must be assigned',
-                                authCommonEnvFile,
-                                'NGINX_REQUIRE_ROLE',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authRequireRole
-                                    if args.authRequireRole
-                                    else envValues[authCommonEnvFile]['NGINX_REQUIRE_ROLE']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Temporary Keycloak admin bootstrap username',
-                                keycloakEnvFile,
-                                'KC_BOOTSTRAP_ADMIN_USERNAME',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authKeycloakBootstrapUser
-                                    if args.authKeycloakBootstrapUser
-                                    else envValues[keycloakEnvFile]['KC_BOOTSTRAP_ADMIN_USERNAME']
-                                ),
-                                ('keycloak',),
-                            ),
-                            (
-                                'Temporary Keycloak admin bootstrap password (blank to retain the previous value)',
-                                keycloakEnvFile,
-                                'KC_BOOTSTRAP_ADMIN_PASSWORD',
-                                True,
-                                True,
-                                True,
-                                (
-                                    args.authKeycloakBootstrapPassword
-                                    if args.authKeycloakBootstrapPassword
-                                    else envValues[keycloakEnvFile]['KC_BOOTSTRAP_ADMIN_PASSWORD']
-                                ),
-                                ('keycloak',),
-                            ),
-                        )
-                        # see comment on keyCloakOpts above for definitions
-                        for opt in keyCloakOpts:
-                            if nginxAuthMode in opt[7]:
-                                loopBreaker = CountUntilException(MaxAskForValueCount, f'Invalid {opt[0]}')
-                                while loopBreaker.increment():
-                                    if opt[3]:
-                                        tmpVal = (
-                                            AskForString(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                            if (opt[5] == False)
-                                            else AskForPassword(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                        )
-                                    else:
-                                        tmpVal = bool_to_str(
-                                            YesOrNo(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                        )
-
-                                    if (len(tmpVal) == 0) and (opt[5] == True):
-                                        # if this is a password/secret and they
-                                        #   leave it blank, retain the old value
-                                        tmpVal = opt[6]
-
-                                    if (len(tmpVal) > 0) or (opt[4] == True):
-                                        if envValues[opt[1]][opt[2]] != tmpVal:
-                                            changeMade[opt[1]] = True
-                                        envValues[opt[1]][opt[2]] = tmpVal
-                                        break
-                                    else:
-                                        logging.error(f"{opt[0]} cannot be empty")
-
-                        # update .env file(s) with the new values, if any
-                        for filename in [f for f, changed in changeMade.items() if changed]:
-                            UpdateEnvFiles(
-                                [
-                                    EnvValue(
-                                        True,
-                                        filename,
-                                        k,
-                                        v,
-                                    )
-                                    for k, v in envValues[filename].items()
-                                ],
-                                stat.S_IRUSR | stat.S_IWUSR,
-                            )
-
-                        if not nginxAuthMode.startswith('keycloak'):
-                            DisplayMessage(
-                                f'Authentication method is "{nginxAuthMode}", Keycloak configuration will have no effect.',
-                                defaultBehavior=defaultBehavior,
-                            )
-
-                elif authItem[0] == 'rbac':
-                    authRbacEnabled = YesOrNo(
-                        'Enable role-based access control?',
-                        default=args.authRbacEnabled,
-                        defaultBehavior=defaultBehavior,
-                    )
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    authCommonEnvFile,
-                                    'ROLE_BASED_ACCESS',
-                                    str(authRbacEnabled).lower(),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
-                        )
-
-                    if authRbacEnabled:
-                        DisplayMessage(
-                            f'See Keycloak or {os.path.basename(authCommonEnvFile)} for realm roles.',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if not nginxAuthMode.startswith('keycloak'):
-                            DisplayMessage(
-                                f'Authentication method is "{nginxAuthMode}", RBAC settings will have no effect.',
-                                defaultBehavior=defaultBehavior,
-                            )
-
-                elif authItem[0] in ['netbox', 'postgres', 'keycloakdb']:
-                    # Check for the presence of existing passwords prior to setting new NetBox/PostgreSQL passwords.
-                    #   see cisagov/Malcolm#565 (NetBox fails to start due to invalid internal password
-                    #   if NetBox passwords have been changed).
-                    if (not existing_internal_secrets(authPaths, authItem[0])) or YesOrNo(
-                        f'Internal passwords for {authItem[0]} already exist. Overwriting them will break access to a populated {authItem[0]} database. Are you sure?',
-                        default=args.cmdAuthSetupNonInteractive,
-                        defaultBehavior=defaultBehavior,
-                    ):
-                        generate_internal_secrets(authPaths, authItem[0])
-
-                    else:
-                        DisplayMessage(
-                            f'Internal passwords for {authItem[0]} were left unmodified.',
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                elif (authItem[0] == 'netbox-remote-token') and (netboxMode == 'remote'):
-                    # prompt Token
-                    netboxToken = ''
-
-                    netboxSecretFile = os.path.join(args.configDir, 'netbox-secret.env')
-                    prevNetboxToken = None
-                    if os.path.isfile(netboxSecretFile):
-                        prevNetboxToken = dotenvImported.dotenv_values(netboxSecretFile).get('NETBOX_TOKEN', '')
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid NetBox API token')
-                    while loopBreaker.increment():
-                        netboxToken = AskForString(
-                            f"Remote NetBox instance API token (40 characters): ",
-                            default=args.authNetBoxRemoteToken or prevNetboxToken,
-                            defaultBehavior=defaultBehavior,
-                        ).lower()
-                        if valid_netbox_token(netboxToken):
-                            break
-                        logging.error("Invalid NetBox API token")
-
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    'netbox-secret.env',
-                                    'NETBOX_TOKEN',
-                                    netboxToken,
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
-
-                elif authItem[0] == 'valkey':
-                    generate_internal_secrets(authPaths, 'valkey')
-
-                elif authItem[0] == 'arkime':
-                    # prompt password
-                    arkimePassword = None
-                    arkimePasswordConfirm = None
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid password hash secret')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        arkimePassword = AskForPassword(
-                            f"Arkime password hash secret: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if arkimePassword:
-                            arkimePasswordConfirm = AskForPassword(
-                                f"Arkime password hash secret (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if arkimePassword and (arkimePassword == arkimePasswordConfirm):
-                                break
-                            logging.error("Passwords do not match")
-
-                    if (not arkimePassword) and args.cmdAuthSetupNonInteractive and args.authArkimePassword:
-                        arkimePassword = args.authArkimePassword
-
-                    # prompt WISE pin
-                    arkimeWisePin = None
-                    arkimeWisePinConfirm = None
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid WISE web config code')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        arkimeWisePin = AskForPassword(
-                            f"Arkime WISE web config code: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if arkimeWisePin:
-                            arkimeWisePinConfirm = AskForPassword(
-                                f"Arkime WISE web config code (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if arkimeWisePin and (arkimeWisePin == arkimeWisePinConfirm):
-                                break
-                            logging.error("Values do not match")
-                        else:
-                            break
-
-                    if (not arkimeWisePin) and args.cmdAuthSetupNonInteractive and args.authArkimeWisePin:
-                        arkimeWisePin = args.authArkimeWisePin
-
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    bool(arkimePassword),
-                                    'arkime-secret.env',
-                                    'ARKIME_PASSWORD_SECRET',
-                                    arkimePassword,
-                                ),
-                                EnvValue(
-                                    bool(arkimeWisePin),
-                                    'arkime-secret.env',
-                                    'ARKIME_WISE_CONFIG_PIN_CODE',
-                                    arkimeWisePin,
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
-
-                elif authItem[0] == 'standalone':
-                    prepare_standalone_hedgehog(authPaths)
-                    DisplayMessage(
-                        f'Log forwarding is now disabled. To forward logs again later, set FILEBEAT_MAIN_LOGS to true in {os.path.join(args.configDir, "filebeat.env")}; nothing else will change it back.',
-                        defaultBehavior=defaultBehavior,
+                if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
+                    remove_received_client_certs(authPaths)
+                    return streamTransfer(
+                        [txRxScript, '-s', values[0], '-r', values[1], '-o', authPaths.filebeat_certs_dir],
+                        'ssl-client-receive',
                     )
 
-                elif authItem[0].endswith('xfwcerts'):
-                    if args.composeProfile == PROFILE_MALCOLM:
-                        DisplayMessage(
-                            'Run auth_setup on the sensor and select "Receive client certificates from Malcolm"',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        # generate new client key/crt and send it
-                        with tempfile.TemporaryDirectory(dir=MalcolmTmpPath) as tmpCertDir:
-                            with pushd(tmpCertDir):
-                                clientCaCrt, clientCrt, clientKey = generate_transfer_client_certs(
-                                    authPaths,
-                                    tmpCertDir,
-                                    openssl=opensslBin,
-                                    temp_dir=keygenTmpDir,
-                                    debug=keygenDebug,
-                                )
-
-                                with Popen(
-                                    [txRxScript, '-t', clientCaCrt, clientCrt, clientKey],
-                                    stdout=PIPE,
-                                    stderr=STDOUT,
-                                    bufsize=0 if MainDialog else -1,
-                                ) as p:
-                                    if MainDialog:
-                                        DisplayProgramBox(
-                                            fileDescriptor=p.stdout.fileno(),
-                                            text='ssl-client-transmit',
-                                            clearScreen=True,
-                                        )
-                                    else:
-                                        while True:
-                                            output = p.stdout.readline()
-                                            if (len(output) == 0) and (p.poll() is not None):
-                                                break
-                                            if output:
-                                                print(output.decode('utf-8').rstrip())
-                                            else:
-                                                time.sleep(0.5)
-
-                                    p.poll()
-                    else:
-                        receiveClientCerts = True
-                        # use tx-rx-secure.sh (via croc) to get certs from Malcolm
-                        DisplayMessage(
-                            'Run auth_setup on Malcolm and select "Transfer self-signed client certificates..."',
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                        tx_ip = None
-                        rx_token = None
-                        loopBreaker = CountUntilException(
-                            MaxAskForValueCount, 'Invalid Malcolm Server IP and/or code phrase'
-                        )
-                        while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                            values = AskForStrings(
-                                prompt='Receive client certificates from Malcolm',
-                                labels=['Malcolm Server IP', 'Single-use Code Phrase'],
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
-                                tx_ip = values[0]
-                                rx_token = values[1]
-                                break
-
-                        if tx_ip and rx_token:
-                            remove_received_client_certs(authPaths)
-
-                            with Popen(
-                                [txRxScript, '-s', tx_ip, '-r', rx_token, '-o', authPaths.filebeat_certs_dir],
-                                stdout=PIPE,
-                                stderr=STDOUT,
-                                bufsize=0 if MainDialog else -1,
-                            ) as p:
-                                if MainDialog:
-                                    DisplayProgramBox(
-                                        fileDescriptor=p.stdout.fileno(),
-                                        text='ssl-client-receive',
-                                        clearScreen=True,
-                                    )
-                                else:
-                                    while True:
-                                        output = p.stdout.readline()
-                                        if (len(output) == 0) and (p.poll() is not None):
-                                            break
-                                        if output:
-                                            print(output.decode('utf-8').rstrip())
-                                        else:
-                                            time.sleep(0.5)
-
-                                p.poll()
+    except DialogCanceledException:
+        return 1
 
     finally:
-        if MainDialog and (not args.cmdAuthSetupNonInteractive):
+        if MainDialog:
             ClearScreen()
 
 
@@ -2511,270 +1489,16 @@ def main():
         nargs='?',
         const=True,
         default=False,
-        help="Configure Malcolm authentication",
+        help="Configure Malcolm authentication (runs install.py --auth)",
     )
     authSetupGroup.add_argument(
-        '--auth-noninteractive',
-        dest='cmdAuthSetupNonInteractive',
+        '--transfer-certs',
+        dest='cmdTransferCerts',
         type=str2bool,
         nargs='?',
         const=True,
         default=False,
-        help="Configure Malcolm authentication (noninteractive using arguments provided)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-method',
-        dest='authMode',
-        required=False,
-        metavar='<basic|ldap|keycloak|keycloak_remote|no_authentication>',
-        type=str,
-        default='',
-        help='Authentication method (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-ldap-mode',
-        dest='ldapServerType',
-        required=False,
-        metavar='<openldap|winldap>',
-        type=str,
-        default=None,
-        help='LDAP server compatibility type (for --auth-noninteractive when --auth-method is ldap)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-ldap-start-tls',
-        dest='ldapStartTLS',
-        type=str2bool,
-        metavar="true|false",
-        nargs='?',
-        const=True,
-        default=False,
-        help="Use StartTLS (rather than LDAPS) for LDAP connection security (for --auth-noninteractive when --auth-method is ldap)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-username',
-        dest='authUserName',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator username (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-password-openssl',
-        dest='authPasswordOpenssl',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator password hash from "openssl -passwd -6" (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-password-htpasswd',
-        dest='authPasswordHtpasswd',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator password hash from "htpasswd -n -B username | cut -d: -f2" (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-arkime-password',
-        dest='authArkimePassword',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Password hash secret for Arkime viewer (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-arkime-wise-pin',
-        dest='authArkimeWisePin',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='WISE web config code for Arkime (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-webcerts',
-        dest='authGenWebCerts',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate self-signed certificates for HTTPS access (for --auth-noninteractive)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-fwcerts',
-        dest='authGenFwCerts',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate self-signed certificates for a remote log forwarder",
-    )
-    authSetupGroup.add_argument(
-        '--auth-standalone-hedgehog',
-        dest='authStandaloneHedgehog',
-        type=str2bool,
-        metavar="true|false",
-        nargs='?',
-        const=True,
-        default=False,
-        help="Prepare startup files for standalone Hedgehog (no log forwarding) (for --auth-noninteractive with the hedgehog run profile)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-netbox-token',
-        dest='authNetBoxRemoteToken',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='API token for remote NetBox instance (for --auth-noninteractive when NETBOX_MODE=remote in netbox-common.env)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-netbox-passwords',
-        dest='authGenNetBoxPasswords',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for NetBox",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-valkey-password',
-        dest='authGenValkeyPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for Valkey",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-postgres-password',
-        dest='authGenPostgresPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal superuser passwords for PostgreSQL",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-opensearch-internal-creds',
-        dest='authGenOpensearchCreds',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal credentials for embedded OpenSearch instance",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-keycloak-db-password',
-        dest='authGenKeycloakDbPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for Keycloak's PostgreSQL database",
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-realm',
-        dest='authKeycloakRealm',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak realm',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-redirect-uri',
-        dest='authKeycloakRedirectUri',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak redirect URI',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-url',
-        dest='authKeycloakUrl',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak URL',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-ssl-verify',
-        dest='authKeycloakSslVerify',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="Verify Keycloak SSL certificate (when --auth-method is keycloak_remote)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-client-id',
-        dest='authKeycloakClientId',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak client ID',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-client-secret',
-        dest='authKeycloakClientSecret',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak client secret',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-bootstrap-user',
-        dest='authKeycloakBootstrapUser',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Temporary Keycloak admin bootstrap username',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-bootstrap-password',
-        dest='authKeycloakBootstrapPassword',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Temporary Keycloak admin bootstrap password',
-    )
-    authSetupGroup.add_argument(
-        '--auth-require-group',
-        dest='authRequireGroup',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Required group(s) to which users must belong (--auth-method is keycloak|keycloak_remote)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-require-role',
-        dest='authRequireRole',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Required role(s) which users must be assigned (--auth-method is keycloak|keycloak_remote)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-role-based-access-control',
-        dest='authRbacEnabled',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Enable Role-Based Access Control (--auth-method is keycloak|keycloak_remote)',
+        help="Transfer client certificates for log forwarding: Malcolm sends, a Hedgehog receives (requires croc)",
     )
 
     logsAndStatusGroup = parser.add_argument_group('Logs and Status')
@@ -3043,6 +1767,8 @@ def main():
                 args.cmdWipe = True
             elif ScriptName.startswith("auth"):
                 args.cmdAuthSetup = True
+            elif ScriptName == "transfer_certs":
+                args.cmdTransferCerts = True
             elif ScriptName == "netbox-backup":
                 args.netboxBackupFile = ""
             elif ScriptName == "netbox-fetch-plugin-requirements":
@@ -3065,9 +1791,17 @@ def main():
         if args.cmdRestart or args.cmdStop or args.cmdWipe:
             stop(wipe=args.cmdWipe)
 
-        # configure Malcolm authentication
-        if args.cmdAuthSetup or args.cmdAuthSetupNonInteractive:
-            authSetup()
+        # configure Malcolm authentication; on its own, its exit code is this script's
+        if args.cmdAuthSetup:
+            authResult = runAuthInstaller()
+            if (authResult != 0) and not (args.cmdTransferCerts or args.cmdStart or args.cmdRestart):
+                sys.exit(authResult)
+
+        # transfer client certificates for log forwarding
+        if args.cmdTransferCerts:
+            transferResult = transferCerts()
+            if (transferResult != 0) and not (args.cmdStart or args.cmdRestart):
+                sys.exit(transferResult)
 
         # start Malcolm
         if args.cmdStart or args.cmdRestart:

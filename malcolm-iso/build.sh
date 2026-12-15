@@ -231,10 +231,12 @@ PYCODE
   ln -s ./control.py logs
   ln -s ./control.py netbox-backup
   ln -s ./control.py netbox-restore
+  ln -s ./control.py netbox-fetch-plugin-requirements
   ln -s ./control.py restart
   ln -s ./control.py start
   ln -s ./control.py status
   ln -s ./control.py stop
+  ln -s ./control.py transfer_certs
   ln -s ./control.py wipe
   ln -s ./install.py configure
   popd >/dev/null 2>&1

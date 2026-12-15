@@ -212,10 +212,12 @@ if "$MKDIR" "$DESTDIR"; then
   "$LN" -sf ./control.py logs
   "$LN" -sf ./control.py netbox-backup
   "$LN" -sf ./control.py netbox-restore
+  "$LN" -sf ./control.py netbox-fetch-plugin-requirements
   "$LN" -sf ./control.py restart
   "$LN" -sf ./control.py start
   "$LN" -sf ./control.py status
   "$LN" -sf ./control.py stop
+  "$LN" -sf ./control.py transfer_certs
   "$LN" -sf ./control.py wipe
   "$LN" -sf ./install.py configure
   popd >/dev/null 2>&1
@@ -269,6 +271,7 @@ if "$MKDIR" "$DESTDIR"; then
   echo "   - logs        (monitor Malcolm logs)" | "$TEE" -a "$README"
   echo "   - wipe        (stop Malcolm and clear its database)" | "$TEE" -a "$README"
   echo "   - auth_setup  (change authentication-related settings)" | "$TEE" -a "$README"
+  echo "   - transfer_certs  (send or receive client certificates for log forwarding)" | "$TEE" -a "$README"
   echo "" | "$TEE" -a "$README"
   echo "Malcolm services can be accessed at https://<IP or hostname>/" | "$TEE" -a "$README"
 
