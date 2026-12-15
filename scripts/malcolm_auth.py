@@ -21,10 +21,11 @@ import secrets
 import shutil
 import stat
 import string
+import tempfile
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from scripts.malcolm_common import (
     DotEnvDynamic,
@@ -405,12 +406,36 @@ def _keygen_temp_dir(temp_dir: Optional[str]) -> Optional[str]:
     return temp_dir if (temp_dir and os.path.isdir(str(temp_dir))) else None
 
 
-def _remove_files(pattern: str) -> None:
-    for old_file in glob.glob(pattern):
-        try:
+def _staging_dir(dest_dir: str, purpose: str) -> tempfile.TemporaryDirectory:
+    """A temporary directory beside dest_dir (so its files can be renamed into dest_dir), removed
+    with whatever's left in it."""
+    os.makedirs(dest_dir, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(dest_dir)), prefix=f'.{purpose}-')
+
+
+def _check_staged(files: Dict[str, str], expected: Iterable[str], what: str) -> None:
+    missing = [name for name in expected if not (name in files and _nonempty(files[name]))]
+    if missing:
+        raise RuntimeError(f'Unable to generate {what}: {", ".join(missing)} missing or empty')
+
+
+def _nonempty(path: str) -> bool:
+    return os.path.isfile(path) and (os.path.getsize(path) > 0)
+
+
+def _replace_with_staged(dest_dir: str, new_files: Dict[str, str], stale_glob: Optional[str] = '*') -> List[str]:
+    """Move new_files ({name: staged path}) into dest_dir, each replacing the file of that name, then
+    remove the other files stale_glob matches there (what the old set had that the new one
+    doesn't). Returns the paths written."""
+    written = []
+    for name, staged in new_files.items():
+        dest = os.path.join(dest_dir, name)
+        os.replace(staged, dest)
+        written.append(dest)
+    for old_file in glob.glob(os.path.join(dest_dir, stale_glob)) if stale_glob else []:
+        if (os.path.basename(old_file) not in new_files) and os.path.isfile(old_file):
             os.remove(old_file)
-        except Exception:
-            pass
+    return written
 
 
 def generate_web_certs(
@@ -421,35 +446,29 @@ def generate_web_certs(
 ) -> List[str]:
     """(Re)generate the self-signed HTTPS key/certificate/dhparam in nginx/certs.
 
+    The new set is generated and checked before it replaces the existing one, so a failure (openssl
+    missing or failing, a full disk) leaves the existing certificate in place. Other *.pem files in
+    nginx/certs are removed once the new set is in.
+
     Returns the paths of the files written (key.pem, cert.pem, dhparam.pem).
     """
     certs_dir = paths.nginx_certs_dir
-    os.makedirs(certs_dir, exist_ok=True)
-    _remove_files(os.path.join(certs_dir, '*.pem'))
-
-    files = openssl_self_signed_keygen(
-        openssl=openssl,
-        outdir=certs_dir,
-        dhparam_prefix='dhparam',
-        ca_prefix=None,
-        server_prefix='server',
-        temp_dir=_keygen_temp_dir(temp_dir),
-        debug=debug,
-    )
-    if files is None:
-        raise RuntimeError('Unable to generate HTTPS certificates (is openssl installed?)')
-
-    renames = {'server.key': 'key.pem', 'server.crt': 'cert.pem'}
-    written = []
-    for file in files:
-        name = os.path.basename(file)
-        if name in renames:
-            dest = os.path.join(certs_dir, renames[name])
-            shutil.move(file, dest)
-            written.append(dest)
-        else:
-            written.append(file)
-    return written
+    with _staging_dir(certs_dir, 'certs') as staging:
+        files = openssl_self_signed_keygen(
+            openssl=openssl,
+            outdir=staging,
+            dhparam_prefix='dhparam',
+            ca_prefix=None,
+            server_prefix='server',
+            temp_dir=_keygen_temp_dir(temp_dir),
+            debug=debug,
+        )
+        if files is None:
+            raise RuntimeError('Unable to generate HTTPS certificates (is openssl installed?)')
+        renames = {'server.key': 'key.pem', 'server.crt': 'cert.pem'}
+        new_files = {renames.get(os.path.basename(f), os.path.basename(f)): f for f in files}
+        _check_staged(new_files, ('key.pem', 'cert.pem', 'dhparam.pem'), 'HTTPS certificates')
+        return _replace_with_staged(certs_dir, new_files, '*.pem')
 
 
 def generate_forwarder_certs(
@@ -461,31 +480,43 @@ def generate_forwarder_certs(
     """(Re)generate the CA, Logstash server and forwarder client certificates.
 
     logstash/certs gets the CA and server key/certificate; filebeat/certs gets the client
-    key/certificate and a copy of the CA certificate. Anything already in either directory is removed.
+    key/certificate and a copy of the CA certificate. The new set is generated and checked before
+    it replaces anything, so a failure leaves the existing certificates (and the sensors using
+    them) working; once it's in, anything else in either directory is removed.
     """
-    for certs_dir in (paths.logstash_certs_dir, paths.filebeat_certs_dir):
-        os.makedirs(certs_dir, exist_ok=True)
-        _remove_files(os.path.join(certs_dir, '*'))
+    with _staging_dir(paths.logstash_certs_dir, 'certs') as logstash_staging, _staging_dir(
+        paths.filebeat_certs_dir, 'certs'
+    ) as filebeat_staging:
+        files = openssl_self_signed_keygen(
+            openssl=openssl,
+            outdir=logstash_staging,
+            ca_prefix='ca',
+            server_prefix='server',
+            client_prefix='client',
+            clients=1,
+            temp_dir=_keygen_temp_dir(temp_dir),
+            debug=debug,
+        )
+        if files is None:
+            raise RuntimeError('Unable to generate forwarder certificates (is openssl installed?)')
+        generated = {os.path.basename(f): f for f in files}
+        _check_staged(
+            generated,
+            ('ca.crt', 'ca.key', 'server.crt', 'server.key', 'client.crt', 'client.key'),
+            'forwarder certificates',
+        )
 
-    files = openssl_self_signed_keygen(
-        openssl=openssl,
-        outdir=paths.logstash_certs_dir,
-        ca_prefix='ca',
-        server_prefix='server',
-        client_prefix='client',
-        clients=1,
-        temp_dir=_keygen_temp_dir(temp_dir),
-        debug=debug,
-    )
-    if files is None:
-        raise RuntimeError('Unable to generate forwarder certificates (is openssl installed?)')
+        # the client's files, and a copy of the CA certificate, go to filebeat/certs (staged beside
+        #   it, in case it's on another filesystem)
+        filebeat_files = {}
+        for name in ('client.crt', 'client.key', 'ca.crt'):
+            staged = os.path.join(filebeat_staging, name)
+            (shutil.copy2 if name == 'ca.crt' else shutil.move)(generated[name], staged)
+            filebeat_files[name] = staged
+        logstash_files = {name: path for name, path in generated.items() if not name.startswith('client')}
 
-    for file in [x for x in files if os.path.basename(x).startswith('client')]:
-        shutil.move(file, os.path.join(paths.filebeat_certs_dir, os.path.basename(file)))
-    shutil.copyfile(
-        os.path.join(paths.logstash_certs_dir, 'ca.crt'),
-        os.path.join(paths.filebeat_certs_dir, 'ca.crt'),
-    )
+        _replace_with_staged(paths.logstash_certs_dir, logstash_files)
+        _replace_with_staged(paths.filebeat_certs_dir, filebeat_files)
 
 
 def generate_transfer_client_certs(
@@ -540,17 +571,25 @@ def find_tx_rx_script(malcolm_path: str, platform_name: Optional[str] = None) ->
     return None
 
 
-def remove_received_client_certs(paths: AuthPaths) -> None:
-    """Remove the client certificate files a sensor is about to receive into filebeat/certs."""
-    for old_file in ('ca.crt', 'client.crt', 'client.key'):
-        try:
-            os.unlink(os.path.join(paths.filebeat_certs_dir, old_file))
-        except Exception:
-            pass
+def install_received_client_certs(paths: AuthPaths, received_dir: str) -> List[str]:
+    """Put client certificates received from Malcolm (into received_dir) into filebeat/certs.
 
-
-###################################################################################################
-# OpenSearch connection parameters (.opensearch.<instance>.curlrc)
+    All three files (ca.crt, client.crt, client.key) must have arrived and be non-empty, or nothing
+    changes and RuntimeError says what's missing; then they replace the ones there. Returns the
+    paths written.
+    """
+    received = {name: os.path.join(received_dir, name) for name in ('ca.crt', 'client.crt', 'client.key')}
+    missing = [name for name, path in received.items() if not _nonempty(path)]
+    if missing:
+        raise RuntimeError(f'The client certificates were not all received ({", ".join(missing)} missing or empty)')
+    os.makedirs(paths.filebeat_certs_dir, exist_ok=True)
+    with _staging_dir(paths.filebeat_certs_dir, 'certs') as staging:
+        staged = {}
+        for name, path in received.items():
+            staged[name] = os.path.join(staging, name)
+            shutil.copyfile(path, staged[name])
+        os.chmod(staged['client.key'], stat.S_IRUSR | stat.S_IWUSR)
+        return _replace_with_staged(paths.filebeat_certs_dir, staged, None)
 
 
 def write_curlrc(curlrc_file: str, username: str, password: str, ssl_verify: bool = False) -> None:

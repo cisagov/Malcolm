@@ -151,20 +151,68 @@ def test_malcolm_sends_new_client_certificates(malcolm_dir, monkeypatch):
     assert 'transfer_certs on the sensor' in control.DisplayMessage.call_args.args[0]
 
 
-def test_a_sensor_receives_them(malcolm_dir, monkeypatch):
+def _sensor_transfer(malcolm_dir, monkeypatch, receive):
+    """A Hedgehog with working certificates, and a croc transfer that calls receive(out_dir)."""
     control.args.composeProfile = control.PROFILE_HEDGEHOG
     monkeypatch.setattr(control, 'find_tx_rx_script', lambda *args, **kwargs: 'tx-rx-secure.sh')
     monkeypatch.setattr(control, 'AskForStrings', lambda **kwargs: ['192.0.2.1', 'one-time-phrase'])
     certs_dir = malcolm_dir / 'filebeat' / 'certs'
     certs_dir.mkdir(parents=True)
-    (certs_dir / 'client.crt').write_text('old')
+    for name in ('ca.crt', 'client.crt', 'client.key'):
+        (certs_dir / name).write_text(f'old {name}')
+    commands = []
 
+    def transfer(cmd, title):
+        commands.append(cmd)
+        return receive(cmd[cmd.index('-o') + 1])
+
+    monkeypatch.setattr(control, 'streamTransfer', transfer)
+    return certs_dir, commands
+
+
+def test_a_sensor_receives_them(malcolm_dir, monkeypatch):
+    def receive(out_dir):
+        for name in ('ca.crt', 'client.crt', 'client.key'):
+            with open(os.path.join(out_dir, name), 'w') as f:
+                f.write(f'new {name}')
+        return 0
+
+    certs_dir, commands = _sensor_transfer(malcolm_dir, monkeypatch, receive)
     assert control.transferCerts() == 0
-    (cmd, _), = FakeProcess.calls
-    assert cmd == ['tx-rx-secure.sh', '-s', '192.0.2.1', '-r', 'one-time-phrase', '-o', str(certs_dir)]
-    # the old certificate is removed before receiving
-    assert not (certs_dir / 'client.crt').exists()
+    (cmd,) = commands
+    assert cmd[:5] == ['tx-rx-secure.sh', '-s', '192.0.2.1', '-r', 'one-time-phrase']
+    # received somewhere else first, then put in place
+    assert cmd[-1] != str(certs_dir)
+    assert sorted(os.listdir(certs_dir)) == ['ca.crt', 'client.crt', 'client.key']
+    assert (certs_dir / 'client.crt').read_text() == 'new client.crt'
     assert 'transfer_certs on Malcolm' in control.DisplayMessage.call_args.args[0]
+
+
+def test_a_failed_receive_keeps_the_old_certificates(malcolm_dir, monkeypatch):
+    def receive(out_dir):
+        # croc fails partway: one file arrived
+        with open(os.path.join(out_dir, 'ca.crt'), 'w') as f:
+            f.write('new ca.crt')
+        return 1
+
+    certs_dir, _ = _sensor_transfer(malcolm_dir, monkeypatch, receive)
+    assert control.transferCerts() == 1
+    for name in ('ca.crt', 'client.crt', 'client.key'):
+        assert (certs_dir / name).read_text() == f'old {name}'
+
+
+def test_an_incomplete_receive_keeps_the_old_certificates(malcolm_dir, monkeypatch):
+    def receive(out_dir):
+        # croc reports success, but the client key never arrived
+        for name in ('ca.crt', 'client.crt'):
+            with open(os.path.join(out_dir, name), 'w') as f:
+                f.write(f'new {name}')
+        return 0
+
+    certs_dir, _ = _sensor_transfer(malcolm_dir, monkeypatch, receive)
+    assert control.transferCerts() == 1
+    for name in ('ca.crt', 'client.crt', 'client.key'):
+        assert (certs_dir / name).read_text() == f'old {name}'
 
 
 def test_a_failed_transfer_is_reported(malcolm_dir, monkeypatch):

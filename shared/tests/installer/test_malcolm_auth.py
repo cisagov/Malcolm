@@ -27,6 +27,7 @@ from scripts.malcolm_auth import (
     generate_local_opensearch_credentials,
     generate_transfer_client_certs,
     generate_web_certs,
+    install_received_client_certs,
     keystore_op,
     keystore_settings,
     prepare_standalone_hedgehog,
@@ -373,6 +374,72 @@ class TestCertFileHandling(AuthTestCase):
             sorted(os.listdir(self.paths.logstash_certs_dir)), ['ca.crt', 'ca.key', 'server.crt', 'server.key']
         )
         self.assertEqual(sorted(os.listdir(self.paths.filebeat_certs_dir)), ['ca.crt', 'client.crt', 'client.key'])
+
+    def _existing(self, directory, names):
+        for name in names:
+            self.write(os.path.join(directory, name), f'old {name}')
+
+    def _assert_unchanged(self, directory, names):
+        self.assertEqual(sorted(os.listdir(directory)), sorted(names))
+        for name in names:
+            self.assertEqual(self.read(os.path.join(directory, name)), f'old {name}')
+        # and no staging directory is left beside it
+        parent = os.path.dirname(directory)
+        self.assertEqual([x for x in os.listdir(parent) if x.startswith('.certs')], [])
+
+    def test_existing_web_certs_survive_a_failure(self):
+        existing = ['cert.pem', 'dhparam.pem', 'key.pem']
+        self._existing(self.paths.nginx_certs_dir, existing)
+        for failure in (dict(return_value=None), dict(side_effect=OSError(28, 'No space left on device'))):
+            with mock.patch.object(malcolm_auth, 'openssl_self_signed_keygen', **failure):
+                with self.assertRaises((RuntimeError, OSError)):
+                    generate_web_certs(self.paths)
+            self._assert_unchanged(self.paths.nginx_certs_dir, existing)
+
+    def test_existing_web_certs_survive_an_incomplete_set(self):
+        existing = ['cert.pem', 'dhparam.pem', 'key.pem']
+        self._existing(self.paths.nginx_certs_dir, existing)
+        with mock.patch.object(malcolm_auth, 'openssl_self_signed_keygen', side_effect=self._fake_keygen(['server.key'])):
+            with self.assertRaises(RuntimeError):
+                generate_web_certs(self.paths)
+        self._assert_unchanged(self.paths.nginx_certs_dir, existing)
+
+    def test_existing_forwarder_certs_survive_a_failure(self):
+        # the sensors using these keep working
+        logstash = ['ca.crt', 'ca.key', 'server.crt', 'server.key']
+        filebeat = ['ca.crt', 'client.crt', 'client.key']
+        self._existing(self.paths.logstash_certs_dir, logstash)
+        self._existing(self.paths.filebeat_certs_dir, filebeat)
+        for failure in (
+            dict(return_value=None),
+            dict(side_effect=OSError(28, 'No space left on device')),
+            dict(side_effect=self._fake_keygen(['ca.key', 'ca.crt', 'server.key', 'server.crt'])),  # no client
+        ):
+            with mock.patch.object(malcolm_auth, 'openssl_self_signed_keygen', **failure):
+                with self.assertRaises((RuntimeError, OSError)):
+                    generate_forwarder_certs(self.paths)
+            self._assert_unchanged(self.paths.logstash_certs_dir, logstash)
+            self._assert_unchanged(self.paths.filebeat_certs_dir, filebeat)
+
+    def test_received_client_certs_replace_the_set(self):
+        self._existing(self.paths.filebeat_certs_dir, ['ca.crt', 'client.crt', 'client.key'])
+        with tempfile.TemporaryDirectory() as received:
+            for name in ('ca.crt', 'client.crt', 'client.key'):
+                self.write(os.path.join(received, name), f'new {name}')
+            install_received_client_certs(self.paths, received)
+        for name in ('ca.crt', 'client.crt', 'client.key'):
+            self.assertEqual(self.read(os.path.join(self.paths.filebeat_certs_dir, name)), f'new {name}')
+        self.assertEqual(_mode(os.path.join(self.paths.filebeat_certs_dir, 'client.key')), 0o600)
+
+    def test_incomplete_received_client_certs_change_nothing(self):
+        names = ['ca.crt', 'client.crt', 'client.key']
+        self._existing(self.paths.filebeat_certs_dir, names)
+        with tempfile.TemporaryDirectory() as received:
+            self.write(os.path.join(received, 'ca.crt'), 'new ca')
+            self.write(os.path.join(received, 'client.crt'), '')  # empty: an interrupted transfer
+            with self.assertRaises(RuntimeError):
+                install_received_client_certs(self.paths, received)
+        self._assert_unchanged(self.paths.filebeat_certs_dir, names)
 
     def test_missing_openssl_raises(self):
         with mock.patch.object(malcolm_auth, 'openssl_self_signed_keygen', return_value=None):

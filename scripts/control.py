@@ -118,7 +118,7 @@ from scripts.malcolm_auth import (
     find_tx_rx_script,
     generate_transfer_client_certs,
     keystore_op,
-    remove_received_client_certs,
+    install_received_client_certs,
 )
 
 from collections import namedtuple
@@ -1357,11 +1357,26 @@ def transferCerts():
                     defaultBehavior=defaultBehavior,
                 )
                 if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
-                    remove_received_client_certs(authPaths)
-                    return streamTransfer(
-                        [txRxScript, '-s', values[0], '-r', values[1], '-o', authPaths.filebeat_certs_dir],
-                        'ssl-client-receive',
-                    )
+                    # receive into an empty directory, and replace the certificates in filebeat/certs
+                    #   only once all three have arrived: a failed or interrupted transfer leaves the
+                    #   ones there working
+                    os.makedirs(authPaths.filebeat_certs_dir, exist_ok=True)
+                    with tempfile.TemporaryDirectory(
+                        dir=os.path.dirname(os.path.abspath(authPaths.filebeat_certs_dir)), prefix='.certs-received-'
+                    ) as receivedDir:
+                        result = streamTransfer(
+                            [txRxScript, '-s', values[0], '-r', values[1], '-o', receivedDir],
+                            'ssl-client-receive',
+                        )
+                        if result != 0:
+                            logging.error('The client certificates were not received; the existing ones were left as they were')
+                            return result
+                        try:
+                            install_received_client_certs(authPaths, receivedDir)
+                        except Exception as e:
+                            logging.error(f'{e}; the existing ones were left as they were')
+                            return 1
+                        return 0
             return 1
 
     except DialogCanceledException:
