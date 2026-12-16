@@ -11,7 +11,8 @@ busy and made the window several times slower to appear and to switch tabs. The 
 fields (hostnames, paths, numbers, passwords) don't need an IME; the trade-off is that typing
 through one (e.g., CJK input) won't work in them.
 
-Pasting into an entry replaces its selected text on every platform (see _paste_over_selection).
+Pasting into an entry replaces its selected text on every platform (see _paste_over_selection),
+and on X11 Ctrl+A selects all of it (see _select_all_on_ctrl_a).
 """
 
 import os
@@ -79,6 +80,22 @@ def _paste_over_selection(event) -> None:
         entry.xview(cursor)
 
 
+def _select_all_on_ctrl_a(root) -> None:
+    """On X11, make Ctrl+A select all of a field's text, as it does on Windows.
+
+    Tk's X11 bindings give Ctrl+A to "go to the start of the line" (an emacs binding; Home does
+    the same) and select-all to Ctrl+/, so pressing Ctrl+A to replace a field's text moved the
+    cursor instead. This moves Ctrl+A to select-all, the way Tk maps it on Windows. macOS keeps
+    Tk's own bindings: there Ctrl+A is the start of the line by convention and Command+A selects
+    all.
+    """
+    if root.tk.call("tk", "windowingsystem") != "x11":
+        return
+    sequences = ("<Control-Key-a>", "<Control-Lock-Key-A>")  # the second is with Caps Lock on
+    root.event_delete("<<LineStart>>", *sequences)
+    root.event_add("<<SelectAll>>", *sequences)
+
+
 def new_root():
     """A hidden CTk root with input methods off."""
     # must be set before Tk opens the display, so it never connects to the input method
@@ -95,6 +112,7 @@ def new_root():
 
     # a class binding, so it covers every entry in every window of this Tk, including CTkEntry's
     root.bind_class("Entry", "<<Paste>>", _paste_over_selection)
+    _select_all_on_ctrl_a(root)
 
     # the Malcolm icon until the main window knows the run profile (it sets it again)
     from scripts.installer.ui.gui.app_icon import apply_window_icon
