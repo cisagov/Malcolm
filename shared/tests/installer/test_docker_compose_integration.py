@@ -79,6 +79,7 @@ class TestDockerComposeIntegration(BaseInstallerTest):
     def tearDown(self):
         """Clean up test fixtures."""
         shutil.rmtree(self.test_dir)
+        super().tearDown()
 
     def test_docker_runtime_updates(self):
         """Test that docker-compose files are updated for Docker runtime."""
