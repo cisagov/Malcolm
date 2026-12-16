@@ -114,8 +114,10 @@ class DialogConfigurationMenu:
             
             visible_items.append((priority_value, label_lower, key))
         
-        # Sort by priority first, then alphabetically by label
-        visible_items.sort()
+        # The top level keeps main_menu_keys' order (as the TUI and GUI show it); a submenu's
+        #   children are sorted by priority first, then alphabetically by label
+        if parent_key is not None:
+            visible_items.sort()
         
         # Return just the keys in sorted order
         return [key for _, _, key in visible_items]
