@@ -188,6 +188,7 @@ class MalcolmConfig(ObservableStoreMixin):
         self._loaded_from: Dict[str, Tuple[LoadSource, str]] = {}  # key -> (source, detail) of the winning value
         self._loaded_values: Dict[str, Any] = {}  # key -> the winning value as loaded, before any rules ran
         self._loaded_keys: Set[str] = set()  # keys whose loaded value is protected from value rules
+        self._keys_being_set: Set[str] = set()  # keys whose set_value is still applying its rules
         self._load_issues: Dict[str, LoadIssue] = {}  # key -> problem with a value that couldn't be used
 
         # Set default visibility: items with MenuItem parents are hidden by default
@@ -488,6 +489,10 @@ class MalcolmConfig(ObservableStoreMixin):
         item = self.get_item(key)
         return bool(item and item.is_modified) or (key in self._loaded_keys)
 
+    def is_being_set(self, key: str) -> bool:
+        """True while set_value(key) is still applying the rules that depend on it."""
+        return key in self._keys_being_set
+
     def release_to_rules(self, key: str) -> None:
         """Let a setting follow its value rules again after a forced rule replaced its value.
 
@@ -717,8 +722,12 @@ class MalcolmConfig(ObservableStoreMixin):
             # the user has now chosen this value themselves, so any problem loading it no longer applies
             self._load_issues.pop(key, None)
 
-            self._notify_observers(key, item.get_value())
-            self._enforce_profile_choice_scopes()
+            self._keys_being_set.add(key)
+            try:
+                self._notify_observers(key, item.get_value())
+                self._enforce_profile_choice_scopes()
+            finally:
+                self._keys_being_set.discard(key)
         except Exception as e:
             if ignore_errors:
                 InstallerLogger.error(f'Ignored exception setting "{key}"="{value}": "{e}"')

@@ -212,8 +212,15 @@ class DependencyManager:
                 # while a load is in progress, rules wait for refresh_after_load()
                 if self.config.is_loading():
                     return
+                if value_rule.kind == RuleKind.DERIVED:
+                    # computed from the settings beneath it whoever set it last (turning live capture
+                    #   on yourself and then every capture method off turns it off), as at the end of
+                    #   a load; but not while it's being set itself, when the rules it sets off are
+                    #   still changing those settings one at a time
+                    if self.config.is_being_set(item_key):
+                        return
                 # a value the user set, in this session or via a load, is left alone unless the rule is forced
-                if value_rule.only_if_unmodified and self.config.is_user_set(item_key):
+                elif value_rule.only_if_unmodified and self.config.is_user_set(item_key):
                     return
                 new_val = self._compute_rule_value(item_key, value_rule)
                 if new_val is not DEFAULT_VALUE_UNCHANGED:

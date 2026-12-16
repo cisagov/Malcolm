@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""A summary setting with a DERIVED rule follows the settings beneath it even after the user set it:
+turning live capture on and then every capture method off turns live capture off."""
+
+import pytest
+
+from scripts.installer.core.malcolm_config import MalcolmConfig
+from scripts.malcolm_constants import PROFILE_HEDGEHOG, PROFILE_MALCOLM
+
+CASES = {
+    "live capture, hedgehog": (
+        PROFILE_HEDGEHOG,
+        "captureLiveNetworkTraffic",
+        [("liveZeek", False), ("liveSuricata", False), ("liveArkime", False)],
+    ),
+    "live capture, malcolm": (
+        PROFILE_MALCOLM,
+        "captureLiveNetworkTraffic",
+        [("liveZeek", False), ("liveSuricata", False), ("pcapNetSniff", False)],
+    ),
+    "cleanup": (PROFILE_MALCOLM, "cleanUpOldArtifacts", [("arkimeManagePCAP", False), ("cleanUpOldIndices", False)]),
+    "intel feeds": (
+        PROFILE_MALCOLM,
+        "zeekPullIntelligenceFeeds",
+        [("zeekIntelOnStartup", False), ("zeekIntelCronExpression", "")],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_summary_turns_off_with_its_last_part(case):
+    profile, summary, parts = CASES[case]
+    cfg = MalcolmConfig()
+    cfg.set_value("malcolmProfile", profile)
+    if cfg.get_value(summary):
+        cfg.set_value(summary, False)
+    cfg.set_value(summary, True)  # set by the user
+    assert cfg.is_user_set(summary)
+
+    for key, value in parts:
+        assert cfg.get_value(summary) is True
+        cfg.set_value(key, value)
+
+    assert cfg.get_value(summary) is False
+
+
+def test_capture_stats_go_off_with_the_last_capture_method():
+    cfg = MalcolmConfig()
+    cfg.set_value("malcolmProfile", PROFILE_HEDGEHOG)
+    cfg.set_value("captureLiveNetworkTraffic", True)
+    assert cfg.get_value("captureStats") is True
+    for key in ("liveZeek", "liveSuricata", "liveArkime"):
+        cfg.set_value(key, False)
+    assert cfg.get_value("captureStats") is False
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_turning_a_summary_on_still_sticks(case):
+    profile, summary, _parts = CASES[case]
+    cfg = MalcolmConfig()
+    cfg.set_value("malcolmProfile", profile)
+    if cfg.get_value(summary):
+        cfg.set_value(summary, False)
+    cfg.set_value(summary, True)
+    assert cfg.get_value(summary) is True
