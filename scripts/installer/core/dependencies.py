@@ -1141,12 +1141,22 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda enabled: bool(enabled),
             ui_parent=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
         ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
-            condition=lambda enabled: bool(enabled),
-            default_value=True,
-        ),
+        value=[
+            # no capture statistics without live capture (as for the capture engines)
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
+                condition=lambda enabled: not bool(enabled),
+                default_value=False,
+                only_if_unmodified=False,
+            ),
+            ValueRule(
+                kind=RuleKind.CASCADE,
+                depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
+                condition=lambda enabled: bool(enabled),
+                default_value=True,
+            ),
+        ],
     ),
     # Live Arkime node host (Malcolm profile + live arkime enabled)
     KEY_CONFIG_ITEM_LIVE_ARKIME_NODE_HOST: DependencySpec(
