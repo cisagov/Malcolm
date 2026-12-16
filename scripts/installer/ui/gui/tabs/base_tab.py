@@ -66,6 +66,8 @@ class BaseTab:
         self.pack_targets: Dict[str, customtkinter.CTkBaseClass] = {}
         self.pack_options: Dict[str, dict] = {}
         self.rendered_items: set = set()  # Track which config keys are rendered in this tab
+        # the window's settings this tab left out when it started building (see omitted_keys)
+        self.omitted_at_start: Set[str] = set()
 
         # Collapsible container state tracking
         self._collapse_state: Dict[str, bool] = {}  # True = collapsed
@@ -532,6 +534,27 @@ class BaseTab:
             accent_colors=self.accent_colors,
             confirm_change=self.confirm_changes.get(key),
         )
+
+    def omitted_keys(self, keys) -> Set[str]:
+        """Which of these settings _should_omit_item_for_profile leaves out of the tab right now."""
+        return {key for key in keys if self._should_omit_item_for_profile(key)}
+
+    @staticmethod
+    def omission_inputs(keys) -> Set[str]:
+        """The settings other than Run Profile that decide whether these settings are left out of
+        a tab (see _should_omit_item_for_profile): when one changes, the tab may need rebuilding."""
+        from scripts.installer.core.dependencies import DEPENDENCY_CONFIG
+
+        inputs = set()
+        for key in keys:
+            dep_spec = DEPENDENCY_CONFIG.get(key)
+            vis = dep_spec.visibility if dep_spec else None
+            if not vis or not vis.depends_on or not callable(vis.condition):
+                continue
+            dep_keys = vis.depends_on if isinstance(vis.depends_on, list) else [vis.depends_on]
+            if KEY_CONFIG_ITEM_MALCOLM_PROFILE in dep_keys:
+                inputs.update(k for k in dep_keys if k != KEY_CONFIG_ITEM_MALCOLM_PROFILE)
+        return inputs
 
     def _should_omit_item_for_profile(self, key: str) -> bool:
         """Return True when item should be omitted entirely for selected profile."""

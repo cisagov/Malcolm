@@ -22,7 +22,7 @@ from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
 from scripts.installer.ui.gui.app_icon import apply_window_icon
-from scripts.installer.ui.gui.model_binding import widget_alive
+from scripts.installer.ui.gui.model_binding import observe_while_alive, widget_alive
 from scripts.installer.ui.gui.value_format import format_entry_text, progress_status_text
 from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 from scripts.installer.ui.gui.window_placement import place_window, present_dialog
@@ -111,6 +111,10 @@ class MainWindow:
         self._pending_tabs: dict = {}
         self._partial_tabs: dict = {}
         self._background_build_id: Optional[str] = None
+        # menu_key -> the settings under that tab, and the pending check for tabs whose left-out
+        # settings changed (see _check_omissions)
+        self._tab_settings: dict = {}
+        self._omission_check_id: Optional[str] = None
 
         self.selected_profile = (
             selected_profile or malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE) or PROFILE_MALCOLM
@@ -302,19 +306,27 @@ class MainWindow:
             tab_frame = self.tab_view.add(tab_label)
             self.tab_labels[menu_key] = tab_label
 
-            tab_options = {}
-            if menu_key == KEY_MENU_ITEM_RUNTIME_SETTINGS:
-                tab_options = {
-                    "leading_keys": [KEY_CONFIG_ITEM_MALCOLM_PROFILE],
-                    "confirm_changes": {KEY_CONFIG_ITEM_MALCOLM_PROFILE: self._confirm_profile_change},
-                }
             placeholder = customtkinter.CTkLabel(tab_frame, text="Loading…", text_color="gray")
             placeholder.pack(pady=40)
-            self._pending_tabs[menu_key] = (tab_frame, tab_options, placeholder)
+            self._pending_tabs[menu_key] = (tab_frame, self._tab_options(menu_key), placeholder)
 
         # which tab each setting is on, from the menu tree, so search and validation can find a
         # setting's tab before that tab is built
         self.key_to_tab.update(self._map_settings_to_tabs(list(self.tab_labels)))
+
+        # A tab leaves out settings that belong to the other profile, judged with the values set
+        #   when it's built (see BaseTab._should_omit_item_for_profile). A later change can make
+        #   one of them apply (choosing remote OpenSearch brings its URL), or make a shown one stop
+        #   applying, so the tab is rebuilt when what it leaves out changes.
+        self._tab_settings = {}
+        for config_key, menu_key in self.key_to_tab.items():
+            if config_key != KEY_CONFIG_ITEM_MALCOLM_PROFILE:
+                self._tab_settings.setdefault(menu_key, []).append(config_key)
+        all_settings = [key for keys in self._tab_settings.values() for key in keys]
+        for input_key in sorted(BaseTab.omission_inputs(all_settings)):
+            observe_while_alive(
+                self.malcolm_config, input_key, self._main_frame, lambda _value: self._schedule_omission_check()
+            )
 
         # start the tab that's showing: render enough to fill the window before it appears, and
         # the rest of it first thing once it's displayed (the tab that's showing always goes first)
@@ -323,6 +335,60 @@ class MainWindow:
             base_tab = self._start_tab(first_tab)
             if base_tab is not None and base_tab.render_some(self._FIRST_TAB_SECONDS):
                 self._finish_tab(first_tab, base_tab)
+
+    def _tab_options(self, menu_key: str) -> dict:
+        """BaseTab options for a tab: Run Profile goes at the top of Runtime, and asks first."""
+        if menu_key == KEY_MENU_ITEM_RUNTIME_SETTINGS:
+            return {
+                "leading_keys": [KEY_CONFIG_ITEM_MALCOLM_PROFILE],
+                "confirm_changes": {KEY_CONFIG_ITEM_MALCOLM_PROFILE: self._confirm_profile_change},
+            }
+        return {}
+
+    def _schedule_omission_check(self) -> None:
+        """Check the built tabs once the change that triggered this (and its cascades) is done."""
+        if self._omission_check_id is None:
+            try:
+                self._omission_check_id = self.root.after(1, self._check_omissions)
+            except Exception:
+                self._omission_check_id = None
+
+    def _check_omissions(self) -> None:
+        """Rebuild each built tab whose left-out settings differ from when it was built."""
+        self._omission_check_id = None
+        if (self.phase != "config") or not widget_alive(self._main_frame):
+            return
+        for menu_key, base_tab in list(self.tabs.items()) + list(self._partial_tabs.items()):
+            if base_tab.omitted_keys(self._tab_settings.get(menu_key, ())) != base_tab.omitted_at_start:
+                self._rebuild_tab(menu_key)
+
+    def _rebuild_tab(self, menu_key: str) -> None:
+        """Build a tab's contents again from the current values, keeping its scroll position."""
+        base_tab = self.tabs.pop(menu_key, None) or self._partial_tabs.pop(menu_key, None)
+        if base_tab is None:
+            return
+        # text typed but not committed yet would go with the old entries
+        for container in list(base_tab.widgets.values()):
+            commit = getattr(getattr(container, "_input_widget", None), "_installer_commit", None)
+            if callable(commit) and widget_alive(container):
+                commit()
+        canvas = getattr(base_tab._scrollable_frame, "_parent_canvas", None)
+        try:
+            scroll = canvas.yview()[0] if canvas is not None else 0.0
+        except Exception:
+            scroll = 0.0
+        tab_frame = base_tab.parent_frame
+        for child in tab_frame.winfo_children():
+            child.destroy()
+        self._pending_tabs[menu_key] = (tab_frame, self._tab_options(menu_key), None)
+        new_tab = self._ensure_tab_built(menu_key)
+        canvas = getattr(getattr(new_tab, "_scrollable_frame", None), "_parent_canvas", None)
+        if canvas is not None and scroll:
+            try:
+                self.root.update_idletasks()
+                canvas.yview_moveto(scroll)
+            except Exception:
+                pass
 
     def _map_settings_to_tabs(self, tab_keys: list) -> dict:
         """config_key -> the menu_key of the tab it's under (Run Profile is on the Runtime tab)."""
@@ -355,6 +421,7 @@ class MainWindow:
         base_tab = BaseTab(
             tab_frame, self.malcolm_config, menu_key, accent_colors=self.accent_colors, incremental=True, **tab_options
         )
+        base_tab.omitted_at_start = base_tab.omitted_keys(self._tab_settings.get(menu_key, ()))
         self._partial_tabs[menu_key] = base_tab
         return base_tab
 
@@ -1019,6 +1086,7 @@ class MainWindow:
         self._pending_tabs.clear()
         self._partial_tabs.clear()
         self._background_build_id = None  # cancelled with the other after callbacks above
+        self._omission_check_id = None
         self.tab_view = customtkinter.CTkTabview(
             self._main_frame,
             segmented_button_selected_color=self.accent_colors["primary"],
