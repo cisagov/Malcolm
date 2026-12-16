@@ -31,7 +31,10 @@ from scripts.malcolm_common import (
 )
 
 
-def _format_current_value_for_preamble(value: Any, config_item: ConfigItem) -> str:
+def _format_current_value_for_preamble(value: Any, config_item: ConfigItem, malcolm_config=None) -> str:
+    if config_item.is_password and malcolm_config is not None:
+        # as the menus show it: masked, or for a write-only secret, "(set)" / "(not set)"
+        return ValueFormatter.format_item_value(malcolm_config, config_item.key, config_item)
     if config_item.is_password and value:
         return "********"
     # Reuse shared scalar formatting so TUI/DUI remain consistent
@@ -98,7 +101,7 @@ def prompt_config_item_value(
 
     # Build question with optional preamble
     if show_preamble and help_text:
-        pre_line = f"{config_item.label} (current: {_format_current_value_for_preamble(current_value, config_item)})"
+        pre_line = f"{config_item.label} (current: {_format_current_value_for_preamble(current_value, config_item, malcolm_config)})"
         q_line = str(help_text)
         question = f"{pre_line}\n{q_line}"
     else:
@@ -132,7 +135,7 @@ def prompt_config_item_value(
 
         # Build prompt text and optional preamble consistently across UIs
         preamble = (
-            f"{config_item.label} (current: " f"{_format_current_value_for_preamble(current_value, config_item)})"
+            f"{config_item.label} (current: " f"{_format_current_value_for_preamble(current_value, config_item, malcolm_config)})"
         )
         if ui_mode & UserInterfaceMode.InteractionInput:
             if show_preamble:
