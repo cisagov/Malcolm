@@ -772,6 +772,7 @@ def AskForString(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
 ):
     global Dialog
     global MainDialog
@@ -795,6 +796,8 @@ def AskForString(
             "height": _h,
             "width": _w,
         }
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
         code, reply = MainDialog.inputbox(str(question), **kwargs)
         if (code == Dialog.CANCEL) or (code == Dialog.ESC):
             raise DialogCanceledException(question)
@@ -944,6 +947,7 @@ def AskForPassword(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
 ):
     global Dialog
     global MainDialog
@@ -963,6 +967,8 @@ def AskForPassword(
             "height": _h,
             "width": _w,
         }
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
         code, reply = MainDialog.passwordbox(str(prompt), **kwargs)
         if (code == Dialog.CANCEL) or (code == Dialog.ESC):
             raise DialogCanceledException(prompt)
@@ -994,6 +1000,7 @@ def ChooseOne(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
     selectOnEnter=False,
 ):
     """Choose one of choices: (tag, item, selected) tuples.
@@ -1025,6 +1032,8 @@ def ChooseOne(
             "height": max(_h, 12),
             "width": _w,
         }
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
         if defaulted is not None:
             kwargs["default_item"] = defaulted[0]
         if selectOnEnter:
@@ -2060,6 +2069,7 @@ def InstallerAskForString(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
 ):
     """
     Wrapper around AskForString for installation-specific use cases.
@@ -2071,6 +2081,7 @@ def InstallerAskForString(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
     )
 
 
@@ -2081,6 +2092,7 @@ def InstallerAskForPassword(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
 ):
     """
     Wrapper for password input, ensuring masked entry.
@@ -2092,6 +2104,7 @@ def InstallerAskForPassword(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
     )
 
 
@@ -2102,6 +2115,7 @@ def InstallerChooseOne(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
     selectOnEnter=False,
 ):
     """
@@ -2114,6 +2128,7 @@ def InstallerChooseOne(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
         selectOnEnter=selectOnEnter,
     )
 

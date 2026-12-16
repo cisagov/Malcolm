@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 
 BACK_LABEL = "Back"
+EXIT_LABEL = "Exit"
 
 
 class DialogConfigurationMenu:
@@ -217,7 +218,8 @@ class DialogConfigurationMenu:
                     prompt,
                     choices=choices,
                     uiMode=self.ui_mode,
-                    extraLabel=(None if parent_key is None else BACK_LABEL),
+                    # one way out: Back in a submenu, Exit at the top (Esc does the same)
+                    cancelLabel=(EXIT_LABEL if parent_key is None else BACK_LABEL),
                     selectOnEnter=True,
                 )
             except DialogBackException:
@@ -315,7 +317,7 @@ class DialogConfigurationMenu:
         setting that is hiding it first.
         """
         try:
-            term = InstallerAskForString("Enter search term:", default="", uiMode=self.ui_mode)
+            term = InstallerAskForString("Enter search term:", default="", uiMode=self.ui_mode, cancelLabel=BACK_LABEL)
         except (DialogBackException, DialogCanceledException):
             return
         term = (term or "").strip()
@@ -339,7 +341,7 @@ class DialogConfigurationMenu:
                     prompt,
                     choices=choices,
                     uiMode=self.ui_mode,
-                    extraLabel=BACK_LABEL,
+                    cancelLabel=BACK_LABEL,
                     selectOnEnter=True,
                 )
             except (DialogBackException, DialogCanceledException):

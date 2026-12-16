@@ -104,7 +104,8 @@ def prompt_config_item_value(
     Args:
         ui_mode: UserInterfaceMode to use with InstallerAsk* wrappers
         config_item: The ConfigItem to prompt
-        back_label: Optional extra button label for dialog back navigation
+        back_label: Optional label for the dialog's cancel button (e.g., "Back"): leaves the
+            prompt without changing the setting
         show_preamble: Whether to include current value and help text in prompt
 
     Returns:
@@ -165,7 +166,7 @@ def prompt_config_item_value(
                 prompt_text,
                 choices=display_choices,
                 uiMode=ui_mode,
-                extraLabel=back_label,
+                cancelLabel=back_label,
                 selectOnEnter=True,  # in dialog, Enter picks the highlighted choice
             )
         except (DialogBackException, DialogCanceledException):
@@ -209,13 +210,15 @@ def prompt_config_item_value(
         elif current_text:
             question = f"{question}\n(press Enter to keep the current value)"
         try:
-            entry = InstallerAskForPassword(question, default=current_text, uiMode=ui_mode)
+            entry = InstallerAskForPassword(question, default=current_text, uiMode=ui_mode, cancelLabel=back_label)
         except (DialogBackException, DialogCanceledException):
             return None
         if entry:
             if config_item.metadata.get(META_CONFIRM_ENTRY) and (entry != current_text):
                 try:
-                    again = InstallerAskForPassword(f"{config_item.label} (again)", default=entry, uiMode=ui_mode)
+                    again = InstallerAskForPassword(
+                        f"{config_item.label} (again)", default=entry, uiMode=ui_mode, cancelLabel=back_label
+                    )
                 except (DialogBackException, DialogCanceledException):
                     return None
                 if again != entry:
@@ -265,7 +268,7 @@ def prompt_config_item_value(
                     else UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept
                 ),
                 uiMode=ui_mode,
-                extraLabel=back_label,
+                cancelLabel=back_label,
             )
         except (DialogBackException, DialogCanceledException):
             return None

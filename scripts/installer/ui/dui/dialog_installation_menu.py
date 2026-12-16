@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 
 BACK_LABEL = "Back"
+EXIT_LABEL = "Exit"
 
 
 class DialogInstallationMenu:
@@ -127,7 +128,8 @@ class DialogInstallationMenu:
                     prompt,
                     choices=choices,
                     uiMode=self.ui_mode,
-                    extraLabel=(None if parent_key is None else BACK_LABEL),
+                    # one way out: Back in a submenu, Exit at the top (Esc does the same)
+                    cancelLabel=(EXIT_LABEL if parent_key is None else BACK_LABEL),
                     selectOnEnter=True,
                 )
             except DialogBackException:
