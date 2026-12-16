@@ -655,12 +655,15 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 default_value=SearchEngineMode.OPENSEARCH_REMOTE.value,
                 only_if_unmodified=False,
             ),
-            # the Malcolm profile starts out with its own OpenSearch (remote can be chosen instead)
+            # switching to the Malcolm profile starts it out with its own OpenSearch (remote can be
+            #   chosen after), like the other settings Hedgehog changes. Forced, because a Hedgehog
+            #   configuration that was saved and loaded again has a remote store nobody chose here.
             ValueRule(
                 kind=RuleKind.CASCADE,
                 depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
                 condition=lambda profile: profile == PROFILE_MALCOLM,
                 default_value=SearchEngineMode.OPENSEARCH_LOCAL.value,
+                only_if_unmodified=False,
             ),
         ],
     ),
@@ -1045,6 +1048,21 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 kind=RuleKind.INVARIANT,
                 depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
                 condition=lambda live_traffic: not bool(live_traffic),
+                default_value=False,
+                only_if_unmodified=False,
+            ),
+            # Arkime captures live traffic itself only for Hedgehog or remote OpenSearch (with local
+            #   OpenSearch, Malcolm's Arkime reads the PCAP files netsniff-ng or tcpdump write), so
+            #   switching to Malcolm with local OpenSearch turns it off even if it was loaded on
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=[
+                    KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                ],
+                condition=lambda profile, mode: (
+                    (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
+                ),
                 default_value=False,
                 only_if_unmodified=False,
             ),
