@@ -167,7 +167,8 @@ class BaseMenu(ABC):
         Args:
             choice: The invalid choice
         """
-        print(f"Invalid input: {choice}")
+        kind = "item number" if choice.strip().lstrip("-").isdigit() else "input"
+        print(f"Invalid {kind}: {choice}")
         self.ask_string("Press Enter to continue...", default="")
 
     def parse_numeric_choice(self, choice: str, max_items: int) -> Optional[int]:
@@ -178,15 +179,11 @@ class BaseMenu(ABC):
             max_items: Maximum number of valid items
 
         Returns:
-            The parsed item index (0-based), or None if invalid
+            The parsed item index (0-based), or None if invalid (the caller reports it, with
+            handle_invalid_choice)
         """
         try:
             item_index = int(choice) - 1
-            if 0 <= item_index < max_items:
-                return item_index
-            else:
-                print(f"Invalid item number: {choice}")
-                self.ask_string("Press Enter to continue...", default="")
-                return None
         except ValueError:
             return None
+        return item_index if 0 <= item_index < max_items else None
