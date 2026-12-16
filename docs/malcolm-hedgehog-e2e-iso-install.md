@@ -496,7 +496,7 @@ On the Hedgehog sensor, run `./scripts/transfer_certs` and press **OK** when pro
 
 On Malcolm, run `./scripts/transfer_certs` and press **OK** at the "Run ./scripts/transfer_certs on the sensor" prompt.
 
-![Malcolm side of transfer certs](./images/screenshots/tx-rx-certs-hedgehog-side.png)
+![Malcolm side of transfer certs](./images/screenshots/tx-rx-certs-malcolm-side.png)
 
  Malcolm generates a new client certificate and users will see a message with the title **ssl-client-transmit** that looks like this:
 

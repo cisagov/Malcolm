@@ -144,7 +144,7 @@ The next steps happen in the [authentication settings](#AuthSetup), in `./script
 
 2. Set **Authentication Method** to `keycloak_remote` to use a remote Keycloak instance. The Keycloak settings appear under it.
 
-> **TODO (screenshot):** GUI **Authentication** tab with **Authentication Method** set to `keycloak_remote`, showing the Keycloak settings under it (realm, redirect URI, URL, **Verify Keycloak SSL Certificate**, client ID and secret, required groups and roles).
+![Malcolm authentication setup for remote Keycloak](./images/screenshots/malcolm-configure-gui-auth-keycloak-remote.png)
 
 3. Set **Keycloak Realm** to the name of the Keycloak [realm](https://www.keycloak.org/docs/latest/server_admin/index.html#_configuring-realms) to use.
 
@@ -184,7 +184,7 @@ The next steps happen in the [authentication settings](#AuthSetup), in `./script
 
 2. Set **Authentication Method** to `keycloak` to use Malcolm's embedded Keycloak instance. The Keycloak settings appear under it. When the configuration is saved, Malcolm generates the internal password for Keycloak's PostgreSQL database if it doesn't exist yet.
 
-> **TODO (screenshot):** GUI **Authentication** tab with **Authentication Method** set to `keycloak`, showing the Keycloak settings under it, including the bootstrap admin username and password, with **Keycloak Client Secret** blank.
+![Malcolm authentication setup for embedded Keycloak](./images/screenshots/malcolm-configure-gui-auth-keycloak-local.png)
 
 3. Set **Keycloak Realm** to the name of the Keycloak [realm](https://www.keycloak.org/docs/latest/server_admin/index.html#_configuring-realms) to use. The default, as defined by Keycloak itself, is [`master`](https://www.keycloak.org/docs/latest/server_admin/index.html#the-master-realm).
 
@@ -263,7 +263,7 @@ During startup, Malcolm's embedded Keycloak instance will automatically create a
 
 25. Leave the realm, redirect URI, and Keycloak URL unchanged. Set **Keycloak Client ID** and **Keycloak Client Secret** to the client ID and the secret copied in the previous step, then save. The bootstrap username and password can be left unchanged, as they won't be used again.
 
-> **TODO (screenshot):** `./scripts/auth_setup` (GUI) with **Keycloak Client ID** and **Keycloak Client Secret** filled in.
+![Malcolm authentication setup for embedded Keycloak with client secret](./images/screenshots/malcolm-configure-gui-auth-keycloak-local-client-secret.png)
 
 26. The `nginx-proxy` container needs to be updated with these new values. Restart the `nginx-proxy` container by running `./scripts/restart -s nginx-proxy` (pressing CTRL+C to interrupt the debug log output once the service has restarted), or [restart Malcolm](running.md#StopAndRestart) entirely.
 
@@ -340,7 +340,7 @@ Role-based access control is only available when the authentication method is `k
 
 With **Authentication Method** set to `keycloak` or `keycloak_remote` in the [authentication settings](#AuthSetup), enable **Role-Based Access Control**, which sets `ROLE_BASED_ACCESS` in [`auth-common.env`](malcolm-config.md#MalcolmConfigEnvVars). The names of the realm roles Malcolm uses are defined in Keycloak or `auth-common.env`.
 
-> **TODO (screenshot):** GUI **Authentication** tab with **Role-Based Access Control** enabled under a Keycloak authentication method.
+![Malcolm with Keycloak and RBAC](./images/screenshots/malcolm-configure-gui-auth-keycloak-rbac.png)
 
 `auth-common.env` contains the [environment variables]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/config/auth-common.env.example) that define the names of Malcolm's "back-end" roles which are in turn mapped to roles used internally by Malcolm's several components (e.g., NetBox, OpenSearch, etc.). When using Malcolm's [embedded Keycloak](#AuthKeycloakEmbedded) instance realm roles with these names are automatically created when Keycloak starts up. When using a [remote Keycloak instance](#AuthKeycloakRemote) the user must create these realm roles manually.
 
