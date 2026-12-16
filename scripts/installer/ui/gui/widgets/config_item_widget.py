@@ -12,6 +12,7 @@ from scripts.malcolm_constants import WidgetType
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.core.profile_scope import filter_choices_for_profile
 from scripts.installer.utils.logger_utils import InstallerLogger
+from scripts.installer.ui.shared.labels import setting_display_label
 from scripts.installer.ui.gui.components.validation_state import (
     show_validation_error,
     clear_validation_error,
@@ -190,8 +191,10 @@ def _setup_visibility_observer(widget, key, malcolm_config):
                 dep_info = get_dep_info(key)
                 if dep_info.get("has_visibility_rule"):
                     depends_on = dep_info.get("visibility_depends_on")
-                    depends_str = ", ".join(depends_on) if isinstance(depends_on, list) else str(depends_on)
-                    add_tooltip(widget, f"Disabled: depends on {depends_str}")
+                    depends_keys = depends_on if isinstance(depends_on, list) else [depends_on]
+                    # the settings' labels, as the user sees them, not their internal keys
+                    labels = list(dict.fromkeys(setting_display_label(malcolm_config, k) for k in depends_keys if k))
+                    add_tooltip(widget, f"Disabled: depends on {', '.join(labels)}")
 
     if hasattr(malcolm_config, 'observe_visibility'):
         observe_visibility_while_alive(malcolm_config, key, widget, on_visibility_change)

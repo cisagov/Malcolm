@@ -8,6 +8,8 @@
 import re
 from typing import List, Optional
 
+from scripts.installer.ui.shared.labels import setting_display_label
+
 try:
     from colorama import Fore, Style, init as colorama_init
 
@@ -99,11 +101,7 @@ def _dependency_label_string(malcolm_config, keys: List[str]) -> str:
     if not keys:
         return ""
 
-    labels: List[str] = []
-    for dep_key in keys:
-        dep_item = malcolm_config.get_item(dep_key)
-        labels.append(dep_item.label if dep_item else dep_key)
-    return " -> ".join(labels)
+    return " -> ".join(setting_display_label(malcolm_config, dep_key) for dep_key in keys)
 
 
 def _build_menu_item_path(malcolm_config, menu_item_key: str) -> List[str]:
@@ -261,7 +259,7 @@ def format_search_results_text(
             elif is_visible_in_ui:
                 item_token = "-"
             else:
-                item_token = "-."
+                item_token = "-"
 
         status_cell = format_status_cell(status)
         row = f"{item_token:>{item_width}}  " f"{label:<{name_width}}  " f"{status_cell} " f"{depends_on}"
