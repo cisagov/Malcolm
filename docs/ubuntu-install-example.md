@@ -128,14 +128,23 @@ The [**Malcolm Configuration Menu**'s options](malcolm-hedgehog-e2e-iso-install.
 
 Once the desired Malcolm configuration options have been selected, select **s** to save the settings and proceed to the **Malcolm Installation Options**.
 ```
-…
+--- Malcolm Configuration Menu ---
+Select an item number to configure, or an action:
+├── 1. Run Profile (current: malcolm)
+├── 2. Analysis Settings
+├── 3. Enrichment Settings
+├── 4. Network Settings
+├── 5. Storage Settings
+├── 6. Runtime Settings
+└── 7. Authentication Settings
+
 --- Actions ---
   s. Save and Continue Installation
   w. Where Is...? (search for settings)
   x. Exit Installer
 ---------------------------------
 
-Enter item number or action: s
+Enter item number or action:
 ```
 
 ## <a name="InstallMenu"></a>The Malcolm installation menu
@@ -154,7 +163,7 @@ Select an item number to configure, or an action:
   s. Save and Continue
   x. Exit Installer
 
-Enter item number or action: 
+Enter item number or action:
 ```
 
 The Docker settings are only listed when Docker is the container runtime, and **Fallback Docker Compose Installation Method** only when Docker Compose isn't already available.
@@ -203,9 +212,20 @@ Container Network                                 : default
 Default Storage Locations                         : Yes
 HTTPS/SSL                                         : Yes
 Node Name                                         : host
+Administrator Password                            : ********
 ============================================================
 
 Proceed with Malcolm installation using the above configuration? (y / N / b (Back to Settings)): y
+
+…
+
+Reboot this system before starting Malcolm. This installation:
+  - installed Docker
+  - added user to the docker group (takes effect at user's next login)
+  - set file and memory limits in /etc/security/limits.d/99-malcolm.conf (take effect at the next login)
+  - added cgroup kernel parameters (take effect at the next boot)
+
+Press Enter to continue:
 ```
 
 After the installation has completed, it is recommended to **reboot the system** so that the new system settings can be applied. After rebooting, log back in and return to the directory to which Malcolm was installed (or where the git working copy was cloned).
@@ -222,7 +242,7 @@ Document store: opensearch-local · NetBox: local (change these with ./scripts/c
 Select an item number to configure, or an action:
 └── 1. Authentication Settings
     ├── 2. Authentication Method (current: basic)
-    │   ├── 3. Administrator Username (current: analyst)
+    │   ├── 3. Administrator Username (current: admin)
     │   └── 4. Administrator Password (current: (set))
     ├── 5. Arkime Settings
     ├── 6. Email Alert Sender Settings
@@ -233,6 +253,8 @@ Select an item number to configure, or an action:
   w. Where Is...? (search for settings)
   x. Exit Installer
 ---------------------------------
+
+Enter item number or action:
 ```
 
 Users planning to install and configure sensor devices running [Hedgehog Linux](hedgehog.md) must perform an additional step to allow communication between a Malcolm instance and an installation of Hedgehog Linux. In order for a sensor running Hedgehog Linux to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders. The certificate authority, certificate, and key files to be copied to and used by the remote log forwarder are located in Malcolm's `filebeat/certs/` directory; on a Hedgehog Linux sensor, they go in its own `filebeat/certs/` directory (e.g., `~/Malcolm/filebeat/certs/`).

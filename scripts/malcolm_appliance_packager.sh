@@ -198,6 +198,8 @@ if "$MKDIR" "$DESTDIR"; then
 
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$RUN_PATH/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$DESTDIR/scripts/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$RUN_PATH/"
   "$CP" $VERBOSE ./scripts/malcolm_constants.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/malcolm_constants.py "$RUN_PATH/"
   "$CP" $VERBOSE ./scripts/malcolm_utils.py "$DESTDIR/scripts/"
