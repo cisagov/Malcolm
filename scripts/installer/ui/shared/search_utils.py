@@ -179,12 +179,12 @@ def format_search_results_text(
     lines: List[str] = []
     lines.append(f"--- Search Results for '{search_term}' ---")
 
-    visible_count = hidden_count = section_count = 0
+    visible_count = hidden_count = collapsed_count = section_count = 0
     rows: List[str] = []
 
     names = [result["label"] or result["key"] for result in results]
     name_width = max(len("Name"), *(len(name) for name in names))
-    status_values = {"visible", "hidden", "section"}
+    status_values = {"visible", "hidden", "collapsed", "section"}
     status_width = max(len("Status"), *(len(value) for value in status_values))
     item_width = max(len("Item"), 4)
 
@@ -200,6 +200,8 @@ def format_search_results_text(
             color = Fore.GREEN
         elif status == "hidden":
             color = Fore.RED
+        elif status == "collapsed":
+            color = Fore.YELLOW
         elif status == "section":
             color = Fore.CYAN
         else:
@@ -242,14 +244,15 @@ def format_search_results_text(
                 visible_count += 1
                 status = "visible"
                 depends_on = "None"
+            elif menu_item_parent and visible:
+                # available, just inside collapsed sections: list the sections that lead to it
+                collapsed_count += 1
+                status = "collapsed"
+                depends_on = " -> ".join(menu_entry_label(malcolm_config, a) for a in menu_ancestors)
             else:
                 hidden_count += 1
                 status = "hidden"
-                if menu_item_parent and visible:
-                    # visible, just inside collapsed menus: list the menus that lead to it
-                    depends_on = " -> ".join(menu_entry_label(malcolm_config, a) for a in menu_ancestors)
-                else:
-                    depends_on = _resolve_depends_on(malcolm_config, dep_chain, ui_parent)
+                depends_on = _resolve_depends_on(malcolm_config, dep_chain, ui_parent)
 
             if is_visible_in_ui and include_numbers:
                 try:
@@ -268,8 +271,10 @@ def format_search_results_text(
     lines.extend(rows)
 
     if debug_mode:
-        total_count = visible_count + hidden_count + section_count
+        total_count = visible_count + hidden_count + collapsed_count + section_count
         summary = f"{visible_count} visible"
+        if collapsed_count:
+            summary += f", {collapsed_count} collapsed"
         if hidden_count:
             summary += f", {hidden_count} hidden"
         if section_count:
@@ -280,6 +285,8 @@ def format_search_results_text(
         lines.append("")
         if visible_count:
             lines.append(f"Found {visible_count} items you can configure now.")
+        if collapsed_count:
+            lines.append(f"Found {collapsed_count} items in collapsed sections - open those sections to configure them.")
         if hidden_count:
             lines.append(f"Found {hidden_count} hidden items - enable their dependencies to access them.")
         if section_count:
