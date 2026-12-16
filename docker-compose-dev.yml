@@ -132,10 +132,6 @@ services:
   dashboards:
     build:
       context: .
-      # Vanilla Malcolm. Pass --custom-plugins to scripts/build.sh (or set
-      # MALCOLM_CUSTOM_PLUGINS=true) to additionally compile the custom
-      # OpenSearch Dashboards plugins under dashboards/custom-plugins and layer
-      # them onto this image, via Dockerfiles/dashboards-plugins.Dockerfile.
       dockerfile: Dockerfiles/dashboards.Dockerfile
     image: ghcr.io/idaholab/malcolm/dashboards:26.12.1
     profiles: ["malcolm"]
@@ -221,6 +217,8 @@ services:
     - ./config/logstash-secret.env
     depends_on:
     - opensearch
+    ports:
+    - 127.0.0.1:5044:5044
     volumes:
     - logstash-persistent-queue:/logstash-persistent-queue
     - type: bind
@@ -325,6 +323,8 @@ services:
     - ./config/beats-common.env
     - ./config/netbox-common.env
     - ./config/filebeat.env
+    ports:
+    - 127.0.0.1:5045:5045
     volumes:
     - nginx-log-path:/nginx:ro
     - filebeat-logs-registry:/usr/share/filebeat-logs/data
@@ -1182,6 +1182,8 @@ services:
     - ./config/ssl.env
     - ./config/auth.env
     - ./config/upload-common.env
+    ports:
+    - 127.0.0.1:8022:22
     volumes:
     - type: bind
       bind:
@@ -1618,7 +1620,8 @@ services:
     - opensearch
     - upload
     ports:
-    - 0.0.0.0:443:443/tcp
+    - 0.0.0.0:443:443
+    - 127.0.0.1:9200:9200
     volumes:
     - nginx-log-path:/var/log/nginx
     - type: bind

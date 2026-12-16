@@ -33,61 +33,6 @@ elif $GREP -q Microsoft /proc/version; then
   fi
 fi
 
-#> --custom-plugins   build OpenSearch Dashboards with the custom plugins under
-#>                    dashboards/custom-plugins (default: no)
-# Off by default so this tree always builds a vanilla Malcolm: a plugin that
-# fails to compile, or misbehaves at runtime, must never be able to break a
-# stock build or be mistaken for one. Plugins are compiled from source against
-# the matching OSD version, which adds ~10-15 min to a cold dashboards build.
-#
-# Which plugins get built is not configured here and no plugin is named
-# anywhere: the Dockerfile builds every directory under
-# dashboards/custom-plugins that has an opensearch_dashboards.json, and each
-# directory brings its own package.json + package-lock.json for its runtime
-# dependencies. This flag only controls whether that plugin build runs at all.
-MALCOLM_CUSTOM_PLUGINS="${MALCOLM_CUSTOM_PLUGINS:-false}"
-CUSTOM_PLUGINS_DOCKERFILE="Dockerfiles/dashboards-plugins.Dockerfile"
-
-#> --pull-base        pull the published dashboards image instead of building
-#>                    it, then layer the plugins onto it (default: no; only
-#>                    applies with --custom-plugins)
-# The plugin image is an overlay on whatever dashboards.Dockerfile produces, so
-# when that file is unmodified the published image is the same thing — pulling
-# it skips a full base build. It does NOT skip compiling the plugins: the
-# runtime image ships no optimizer, no rspack/babel and no TypeScript sources,
-# so stage 1 still clones OSD and bootstraps it.
-#
-# Off by default, and refused below if dashboards.Dockerfile differs from
-# upstream: pulling a published base while the local recipe has diverged would
-# silently ignore those local changes.
-MALCOLM_PULL_BASE="${MALCOLM_PULL_BASE:-false}"
-DASHBOARDS_DOCKERFILE="Dockerfiles/dashboards.Dockerfile"
-
-# Accept the flags anywhere in the arguments and strip them, so the positional
-# "[config-file] [service...]" contract below is unchanged.
-BUILD_ARGS=()
-for arg in "$@"; do
-  case "$arg" in
-    --custom-plugins)
-      MALCOLM_CUSTOM_PLUGINS=true
-      ;;
-    --no-custom-plugins)
-      MALCOLM_CUSTOM_PLUGINS=false
-      ;;
-    --pull-base)
-      MALCOLM_PULL_BASE=true
-      ;;
-    --no-pull-base)
-      MALCOLM_PULL_BASE=false
-      ;;
-    *)
-      BUILD_ARGS+=("$arg")
-      ;;
-  esac
-done
-set -- "${BUILD_ARGS[@]}"
-
-CONFIG_FILE_TMP=
 if [[ -f "$1" ]]; then
   CONFIG_FILE="$1"
   shift # use remainder of arguments for services
@@ -127,34 +72,6 @@ function dirsize_in_image() {
 # force-navigate to Malcolm base directory (parent of scripts/ directory)
 SCRIPT_PATH="$($DIRNAME $($REALPATH -e "${BASH_SOURCE[0]}"))"
 pushd "$SCRIPT_PATH/.." >/dev/null 2>&1
-
-if [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]] && [[ ! -f "$CUSTOM_PLUGINS_DOCKERFILE" ]]; then
-  echo "--custom-plugins was given but $CUSTOM_PLUGINS_DOCKERFILE does not exist." >&2
-  exit 1
-fi
-
-if [[ "$MALCOLM_PULL_BASE" == "true" ]]; then
-  if [[ "$MALCOLM_CUSTOM_PLUGINS" != "true" ]]; then
-    echo "--pull-base only applies with --custom-plugins: without it there is no" >&2
-    echo "overlay to layer, and the normal build already pulls what it needs." >&2
-    exit 1
-  fi
-  # Refuse if the local recipe has diverged from what the published image was
-  # built from, so a pull cannot silently discard someone's local change.
-  # Nothing to compare against without the upstream remote, so skip the check
-  # rather than fail: the flag is opt-in and the operator asked for a pull.
-  if git rev-parse --verify --quiet upstream/main >/dev/null 2>&1; then
-    if ! git diff --quiet upstream/main -- "$DASHBOARDS_DOCKERFILE" 2>/dev/null; then
-      echo "--pull-base refused: $DASHBOARDS_DOCKERFILE differs from upstream/main," >&2
-      echo "so the published image is not what this tree would build. Drop the flag" >&2
-      echo "to build the base locally." >&2
-      exit 1
-    fi
-  else
-    echo "--pull-base: no upstream/main to compare $DASHBOARDS_DOCKERFILE against;" >&2
-    echo "trusting the published image matches this tree." >&2
-  fi
-fi
 
 # make sure docker is installed, at this point it's required
 if ! $DOCKER_BIN info >/dev/null 2>&1 ; then
@@ -216,90 +133,16 @@ export MAXMIND_GEOIP_DB_ACCOUNT_ID="$MAXMIND_ACCOUNT_ID"
 export MAXMIND_GEOIP_DB_LICENSE_KEY="$MAXMIND_API_KEY"
 export MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL="${MAXMIND_GEOIP_DB_ALTERNATE_DOWNLOAD_URL:-}"
 
-# The dashboards image name, as pinned by the compose file. Needed before the
-# build when --pull-base is set, and again afterwards as the overlay's base.
-DASHBOARDS_IMAGE="$($GREP -P "^\s+image:.*/malcolm/dashboards:" "$CONFIG_FILE" | awk '{print $2}' | sort -u | head -n 1)"
-
 # build the image(s)
 DOCKER_COMPOSE_COMMAND=("${DOCKER_COMPOSE_BIN[@]}" --profile malcolm -f "$CONFIG_FILE")
 BUILD_FLAGS=()
 [[ $CONFIRMATION =~ ^[Yy] ]] && BUILD_FLAGS+=(--force-rm --no-cache)
-
-# With --pull-base, fetch the published dashboards image rather than building
-# it, and drop it from the compose build. Only possible when the service set was
-# left implicit: naming services explicitly is a request to build those, and
-# silently substituting a pull for one of them would be surprising.
-COMPOSE_BUILD_SERVICES=("$@")
-if [[ "$MALCOLM_PULL_BASE" == "true" ]]; then
-  if [[ -z "$DASHBOARDS_IMAGE" ]]; then
-    echo "--pull-base: could not determine the dashboards image name from \"$CONFIG_FILE\"." >&2
-    exit 1
-  fi
-  echo "Pulling $DASHBOARDS_IMAGE to use as the custom-plugins base"
-  $DOCKER_BIN pull "$DASHBOARDS_IMAGE" || exit 1
-
-  # Drop dashboards from the compose build — rebuilding it would discard the
-  # image just pulled, which is the whole point of the flag.
-  #
-  # When no services were named, enumerate them to build everything else;
-  # compose has no "all but this one" selector. A read loop rather than
-  # mapfile, because this script already assumes it may be running under
-  # macOS's bash 3.2 (see the Darwin $REALPATH/$GREP indirection above).
-  COMPOSE_BUILD_SERVICES=()
-  if (( $# == 0 )); then
-    while IFS= read -r _svc; do
-      [[ -n "$_svc" ]] && COMPOSE_BUILD_SERVICES+=("$_svc")
-    done < <("${DOCKER_COMPOSE_COMMAND[@]}" config --services 2>/dev/null | $GREP -vx dashboards)
-    if (( ${#COMPOSE_BUILD_SERVICES[@]} == 0 )); then
-      echo "--pull-base: could not enumerate compose services to build." >&2
-      exit 1
-    fi
-  else
-    for _svc in "$@"; do
-      [[ "$_svc" == dashboards ]] && continue
-      COMPOSE_BUILD_SERVICES+=("$_svc")
-    done
-    # Only dashboards was asked for, so there is nothing left to build: the
-    # pulled base goes straight to the overlay below. An empty service list
-    # would make compose build everything, so skip the compose step entirely.
-    if (( ${#COMPOSE_BUILD_SERVICES[@]} == 0 )); then
-      SKIP_COMPOSE_BUILD=true
-    fi
-  fi
-fi
-SKIP_COMPOSE_BUILD="${SKIP_COMPOSE_BUILD:-false}"
-
-if [[ "$SKIP_COMPOSE_BUILD" != "true" ]]; then
-  "${DOCKER_COMPOSE_COMMAND[@]}" --progress=plain build "${BUILD_FLAGS[@]}" \
-    --build-arg TARGETPLATFORM="$TARGET_PLATFORM" \
-    --build-arg BUILD_DATE="$BUILD_DATE" \
-    --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" \
-    --build-arg VCS_REVISION="$VCS_REVISION" \
-    "${COMPOSE_BUILD_SERVICES[@]}"
-fi
-
-# Layer the custom plugins onto the dashboards image just built. This runs after
-# compose rather than as part of it because the plugin image is an overlay on
-# the dashboards image, and compose has no way to express that ordering.
-# Re-tagging in place keeps the compose file's image: reference correct, so
-# everything downstream (start.sh, the packager, k8s) is unaffected.
-if [[ "$MALCOLM_CUSTOM_PLUGINS" == "true" ]] && \
-   ( (( $# == 0 )) || printf '%s\n' "$@" | $GREP -qx dashboards ); then
-  if [[ -z "$DASHBOARDS_IMAGE" ]]; then
-    echo "Could not determine the dashboards image name from \"$CONFIG_FILE\"." >&2
-    exit 1
-  fi
-  echo "Building custom OpenSearch Dashboards plugins into $DASHBOARDS_IMAGE"
-  $DOCKER_BIN build "${BUILD_FLAGS[@]}" \
-    --progress=plain \
-    -f "$CUSTOM_PLUGINS_DOCKERFILE" \
-    --build-arg DASHBOARDS_IMAGE="$DASHBOARDS_IMAGE" \
-    --build-arg BUILD_DATE="$BUILD_DATE" \
-    --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" \
-    --build-arg VCS_REVISION="$VCS_REVISION" \
-    -t "$DASHBOARDS_IMAGE" \
-    . || exit 1
-fi
+"${DOCKER_COMPOSE_COMMAND[@]}" --progress=plain build "${BUILD_FLAGS[@]}" \
+  --build-arg TARGETPLATFORM="$TARGET_PLATFORM" \
+  --build-arg BUILD_DATE="$BUILD_DATE" \
+  --build-arg MALCOLM_VERSION="$MALCOLM_VERSION" \
+  --build-arg VCS_REVISION="$VCS_REVISION" \
+  "$@"
 
 if (( $# == 0 )); then
   # if we built *all* the images, we're going to do some validation that some things got pulled/built correctly

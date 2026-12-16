@@ -5,9 +5,7 @@
 // require @osd/eslint plugins that only resolve inside the OSD source tree. So
 // plugin code here is linted by nothing unless we bring our own.
 //
-// Scope is deliberately this directory, not the Malcolm repo: these files are
-// part of the plugin, which arrives via the gitignored drop-in dir. A stock
-// Malcolm checkout has no plugins and needs none of this.
+// Scope is deliberately this directory, not the rest of the Malcolm repo.
 //
 // Formatting lives in .prettierrc, copied verbatim from OSD 3.9.0's own, so
 // our style matches the platform we compile against.
