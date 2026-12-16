@@ -595,6 +595,13 @@ def auth_context_note(malcolm_config) -> str:
     return f"Malcolm's OpenSearch: {url} (change it with ./scripts/configure)"
 
 
+def configuration_only_run(control_flow, parsed_args) -> bool:
+    """Whether this run only writes configuration, as the interfaces show it (the installation
+    options, the summary). A dry run's control flow is DRYRUN even with --configure, but it's a
+    preview of a configuration-only run, not of an installation."""
+    return bool(control_flow.is_config_only() or getattr(parsed_args, "configOnly", False))
+
+
 def run_interactive_configuration(ui_impl, malcolm_config, install_context, debug_mode: bool) -> bool:
     """Run the configuration menu until the required settings are filled in.
 
@@ -1046,7 +1053,7 @@ def main():
         install_context.initialize_for_platform(get_platform_name())
         # reflect CLI-driven control flow in context for UI summaries
         try:
-            install_context.config_only = control_flow.is_config_only()
+            install_context.config_only = configuration_only_run(control_flow, parsed_args)
             if install_context.config_only:
                 install_context.set_value(KEY_INSTALLATION_ITEM_AUTO_TWEAKS, False)
         except Exception:
