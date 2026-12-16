@@ -93,11 +93,7 @@ After users select the type of Malcolm install to perform, the installer will as
 * **User password** – a password for the non-privileged user account
 * **Encryption password** – (optional) if the encrypted installation option was selected at boot, the encryption password must be entered every time the system boots
 
-![Example of the installer's password prompt](./images/hedgehog/images/users_and_passwords.png)
-
 After the passwords have been entered, the installer will proceed to format the system drive and install Malcolm.
-
-![Installer progress](./images/hedgehog/images/installer_progress.png)
 
 At the end of the installation process, users will be prompted with a few self-explanatory yes/no questions:
 
@@ -166,15 +162,15 @@ If users wish to change Malcolm's hostname or configure system time synchronizat
 
 Here users can configure Malcolm to keep its time synchronized with either an NTP server (using the NTP protocol), another [Malcolm]({{ site.github.repository_url }}) aggregator or another HTTP/HTTPS server. On the next dialog, choose the time synchronization method to configure.
 
-![Time synchronization method](./images/hedgehog/images/time_sync_mode.png)
+![Time synchronization method](./images/screenshots/time_sync_mode.png)
 
 If **htpdate** is selected, users will be prompted to enter the URL of an HTTP/HTTPS server (for another Malcolm instance, either port `443` or port `9200` over `https` may be used) and the time synchronization check frequency in minutes. A test connection will be made to determine if the time can be retrieved from the server.
 
-![*htpdate* configuration](./images/hedgehog/images/htpdate_setup.png)
+![*htpdate* configuration](./images/screenshots/htpdate_setup.png)
 
 If *ntpdate* is selected, users will be prompted to enter the IP address or hostname of the NTP server.
 
-![NTP configuration](./images/hedgehog/images/ntp_host.png)
+![NTP configuration](./images/screenshots/ntp_host.png)
 
 Upon configuring time synchronization, a "Time synchronization configured successfully!" message will be displayed, after which users will be returned to the welcome screen. Select **Cancel**.
 
