@@ -317,7 +317,7 @@ def test_blank_clears_only_when_confirmed(key):
     item = _item(key, 'secret')
     result, asked = _prompt(item, '', confirm=True)
     assert result == ''
-    assert asked == [f'Clear {item.label}?']
+    assert asked == [f'You left {item.label} blank.']
     assert _prompt(item, '', confirm=False)[0] is None
 
 
@@ -340,7 +340,7 @@ def test_prompt_mentions_keeping_the_current_value():
     with mock.patch.object(prompt_utils, 'InstallerAskForPassword', return_value='new') as ask:
         prompt_utils.prompt_config_item_value(ui_mode=0, config_item=item)
     first_prompt = ask.call_args_list[0].args[0]
-    assert 'leave blank to keep the current value' in first_prompt
+    assert 'press Enter to keep the current value' in first_prompt
     assert 'secret' not in first_prompt.replace('Secret', '')
 
 

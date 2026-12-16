@@ -177,7 +177,7 @@ def prompt_config_item_value(
             else:
                 question = f"{question}\n(none is set yet)"
         elif current_text:
-            question = f"{question}\n(leave blank to keep the current value)"
+            question = f"{question}\n(press Enter to keep the current value)"
         try:
             entry = InstallerAskForPassword(question, default=current_text, uiMode=ui_mode)
         except (DialogBackException, DialogCanceledException):
@@ -201,7 +201,13 @@ def prompt_config_item_value(
             return "" if (config_item.accept_blank and not write_only and not current_text) else None
         if config_item.accept_blank:
             try:
-                if InstallerYesOrNo(f"Clear {config_item.label}?", default=False, uiMode=ui_mode):
+                if InstallerYesOrNo(
+                    f"You left {config_item.label} blank.",
+                    default=False,
+                    uiMode=ui_mode,
+                    yesLabel="Clear it",
+                    noLabel="Keep it",
+                ):
                     return ""
             except (DialogBackException, DialogCanceledException):
                 pass
@@ -214,9 +220,13 @@ def prompt_config_item_value(
         else:
             default_str = str(current_value or "")
 
+        # The text interface asks for a setting that accepts a blank value without a default, so
+        #   that a blank answer can clear it. Pressing Enter alone must not clear a value without
+        #   asking, though: a blank answer then asks whether to clear it or keep it (keep by default).
+        asks_to_clear = bool(config_item.accept_blank and (ui_mode & UserInterfaceMode.InteractionInput) and default_str)
         try:
             entry = InstallerAskForString(
-                question,
+                f"{question}\n(press Enter to keep the current value)" if asks_to_clear else question,
                 default=(
                     None
                     if (config_item.accept_blank and (ui_mode & UserInterfaceMode.InteractionInput))
@@ -234,6 +244,18 @@ def prompt_config_item_value(
             return None
 
         if entry in (None, ""):
+            if entry == "" and asks_to_clear:
+                try:
+                    if not InstallerYesOrNo(
+                        f"You left {config_item.label} blank.",
+                        default=False,
+                        uiMode=ui_mode,
+                        yesLabel="Clear it",
+                        noLabel="Keep it",
+                    ):
+                        return None
+                except (DialogBackException, DialogCanceledException):
+                    return None
             return entry if config_item.accept_blank else None
 
         if isinstance(default_value, list) or isinstance(current_value, list):
