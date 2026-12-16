@@ -160,6 +160,37 @@ def _dialog_size_for(text: str) -> tuple[int, int]:
         )
 
 
+# columns a radiolist/checklist row takes beyond its tag and item text: the dialog's and list's
+#   borders, the radio/check marker, and the gap between the columns
+_DIALOG_MENU_ROW_OVERHEAD = 14
+
+
+def _fit_menu_to_terminal(choices, width: int):
+    """Cap a radiolist/checklist's width at the terminal, shortening the item (description) column
+    with an ellipsis where a row wouldn't fit beside the longest tag.
+
+    Given a box wider than the terminal, dialog squeezes the tag column instead, and leaves the
+    previous screen's text in the cells it stops using. Display only: dialog returns tags, which
+    are unchanged. Returns (choices, width).
+    """
+    try:
+        terminal = shutil.get_terminal_size(fallback=(80, 24))
+        width = min(width, max(1, min(_DIALOG_MAX_WIDTH, terminal.columns - _DIALOG_TERMINAL_WIDTH_MARGIN)))
+        rows = [ch for ch in choices if isinstance(ch, (list, tuple)) and len(ch) == 3]
+        max_tag = max((len(str(ch[0])) for ch in rows), default=0)
+        room = width - max_tag - _DIALOG_MENU_ROW_OVERHEAD
+        if room < 2:
+            return choices, width
+        fitted = []
+        for ch in choices:
+            if isinstance(ch, (list, tuple)) and len(ch) == 3 and isinstance(ch[1], str) and len(ch[1]) > room:
+                ch = (ch[0], ch[1][: room - 1] + "…", ch[2])
+            fitted.append(ch)
+        return fitted, width
+    except Exception:
+        return choices, width
+
+
 def _dialog_menu_width_for(choices) -> int:
     """Compute a suitable dialog width based on menu choices.
 
@@ -962,6 +993,7 @@ def ChooseOne(
         _h, _w = _dialog_size_for(str(prompt))
         _menu_w = _dialog_menu_width_for(validChoices)
         _w = max(_w, _menu_w)
+        validChoices, _w = _fit_menu_to_terminal(validChoices, _w)
         kwargs = {
             "choices": validChoices,
             "extra_button": (extraLabel is not None),
@@ -1038,6 +1070,7 @@ def ChooseMultiple(
         _h, _w = _dialog_size_for(str(prompt))
         _menu_w = _dialog_menu_width_for(validChoices)
         _w = max(_w, _menu_w)
+        validChoices, _w = _fit_menu_to_terminal(validChoices, _w)
         kwargs = {
             "choices": validChoices,
             "extra_button": (extraLabel is not None),
