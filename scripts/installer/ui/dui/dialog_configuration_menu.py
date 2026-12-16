@@ -27,6 +27,8 @@ from scripts.installer.ui.shared.search_utils import (
     strip_group_label,
 )
 from scripts.installer.ui.shared.prompt_utils import prompt_config_item_value
+from scripts.installer.ui.shared.profile_switch import set_run_profile
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.utils.exceptions import (
     ConfigValueValidationError,
     ConfigItemNotFoundError,
@@ -280,7 +282,11 @@ class DialogConfigurationMenu:
                 return
 
             try:
-                self.mc.set_value(key, new_value)
+                if key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
+                    # asks first, then says what the switch changed (as the GUI and TUI do)
+                    set_run_profile(self.mc, new_value, self.ui_mode)
+                else:
+                    self.mc.set_value(key, new_value)
             except ConfigValueValidationError as e:
                 InstallerDisplayMessage(str(e), uiMode=self.ui_mode)
                 continue

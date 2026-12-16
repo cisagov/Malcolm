@@ -96,6 +96,13 @@ class TUIInstallerUI(InstallerUI):
         """
         InstallerDisplayMessage(message, uiMode=self.ui_mode)
 
+    def display_warning(self, message: str) -> None:
+        """Show a warning the user should read before going on (e.g., too little memory). The next
+        screen clears the terminal, so this waits for Enter."""
+        from scripts.installer.ui.shared.prompt_utils import show_message
+
+        show_message(message, self.ui_mode)
+
     def display_error(self, message: str) -> None:
         """Display an error message to the user using the shared logger."""
         InstallerLogger.error(message)

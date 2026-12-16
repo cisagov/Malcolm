@@ -17,13 +17,20 @@ from scripts.installer.ui.gui.components.styles import (
     PANEL_CORNER_RADIUS,
 )
 from scripts.installer.ui.gui.tabs.base_tab import BaseTab
+from scripts.installer.ui.shared.profile_switch import (
+    profile_display_name,
+    profile_switch_changes,
+    profile_switch_question,
+    profile_switch_report,
+    values_before_switch,
+)
 from scripts.installer.ui.gui.components.validation_state import mark_error_border, restore_border
 from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
 from scripts.installer.ui.gui.app_icon import apply_window_icon
 from scripts.installer.ui.gui.model_binding import observe_while_alive, widget_alive
-from scripts.installer.ui.gui.value_format import format_entry_text, progress_status_text
+from scripts.installer.ui.gui.value_format import progress_status_text
 from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 from scripts.installer.ui.gui.window_placement import place_window, present_dialog
 
@@ -45,25 +52,6 @@ ACCENT_COLORS = {
         "text": "#1a1a1a",         # Dark text for contrast
     },
 }
-
-
-# what each run profile is, for the switch confirmation (from the Run Profile question)
-PROFILE_DESCRIPTIONS = {
-    PROFILE_MALCOLM: "the full Malcolm suite",
-    PROFILE_HEDGEHOG: "capture-only",
-}
-
-
-def profile_display_name(profile: Optional[str]) -> str:
-    return "Hedgehog" if profile == PROFILE_HEDGEHOG else "Malcolm"
-
-
-def describe_value(value) -> str:
-    """A setting's value for the "changed by the switch" list."""
-    if isinstance(value, bool):
-        return "on" if value else "off"
-    text = format_entry_text(value)
-    return text if text else "(blank)"
 
 
 class MainWindow:
@@ -512,15 +500,10 @@ class MainWindow:
         """
         from scripts.installer.ui.gui.components.dialog import show_confirmation_dialog
 
-        old_name, new_name = profile_display_name(old_profile), profile_display_name(new_profile)
+        new_name = profile_display_name(new_profile)
         confirmed = show_confirmation_dialog(
             self.root,
-            (
-                f"Switch the run profile from {old_name} to {new_name}?\n\n"
-                f"{new_name} is {PROFILE_DESCRIPTIONS.get(new_profile, new_profile)}. The settings shown will "
-                f"change, and some settings may be adjusted to suit {new_name}. You'll see a list of "
-                "anything that changes."
-            ),
+            profile_switch_question(old_profile, new_profile),
             title="Change Run Profile",
             width=520,
             height=240,
@@ -529,9 +512,7 @@ class MainWindow:
             accent_colors=self.accent_colors,
         )
         if confirmed:
-            self._values_before_profile_switch = {
-                key: self.malcolm_config.get_value(key) for key in self.malcolm_config.get_all_config_items()
-            }
+            self._values_before_profile_switch = values_before_switch(self.malcolm_config)
             # after the dropdown has set the value and the dependency rules have run; rebuilding
             # sooner would destroy the dropdown mid-callback. A timer, not after_idle: widgets
             # flush idle tasks (update_idletasks) while the new value cascades, which would run
@@ -541,22 +522,7 @@ class MainWindow:
 
     def profile_switch_changes(self) -> list:
         """(label, old, new) for each setting the last profile switch changed, other than Run Profile."""
-        before = self._values_before_profile_switch or {}
-        changes = []
-        for key, old_value in before.items():
-            if key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
-                continue
-            new_value = self.malcolm_config.get_value(key)
-            if new_value != old_value:
-                item = self.malcolm_config.get_item(key)
-                changes.append(
-                    (
-                        item.label if item else key,
-                        self.malcolm_config.loggable_value(key, old_value),
-                        self.malcolm_config.loggable_value(key, new_value),
-                    )
-                )
-        return sorted(changes, key=lambda change: change[0].lower())
+        return profile_switch_changes(self.malcolm_config, self._values_before_profile_switch or {})
 
     def _apply_profile_change(self) -> None:
         """Rebuild the window for the profile now set, then say what the switch changed."""
@@ -588,10 +554,9 @@ class MainWindow:
         InstallerLogger.info(f"Run profile changed to {profile}")
 
         if changes:
-            lines = "\n".join(f"{label}: {describe_value(old)} → {describe_value(new)}" for label, old, new in changes)
             show_message_dialog(
                 self.root,
-                f"Switching to {profile_display_name(profile)} changed:\n\n{lines}",
+                profile_switch_report(profile, changes),
                 title="Settings Changed",
                 width=520,
                 height=min(160 + 24 * len(changes), 560),

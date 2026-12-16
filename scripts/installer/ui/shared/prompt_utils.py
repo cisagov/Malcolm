@@ -38,6 +38,17 @@ def _format_current_value_for_preamble(value: Any, config_item: ConfigItem) -> s
     return ValueFormatter.format_config_value(config_item.label or "", value)
 
 
+def show_message(message: str, ui_mode) -> None:
+    """Show a message the user needs to read. The text interface's menu clears the screen when it's
+    drawn again, so there it waits for Enter (a dialog's message box waits for OK already)."""
+    InstallerDisplayMessage(message, uiMode=ui_mode)
+    if ui_mode & UserInterfaceMode.InteractionInput:
+        try:
+            InstallerAskForString("Press Enter to continue", default=None, uiMode=ui_mode)
+        except (DialogBackException, DialogCanceledException, EOFError):
+            pass
+
+
 def _offer_action(config_item: ConfigItem, malcolm_config, entry: Any, ui_mode) -> bool:
     """Offer a setting's META_ACTION (e.g., testing a connection) with a value just entered.
 
@@ -51,7 +62,7 @@ def _offer_action(config_item: ConfigItem, malcolm_config, entry: Any, ui_mode) 
             return True
         succeeded, message = action["run"](malcolm_config, {config_item.key: entry})
         if succeeded:
-            InstallerDisplayMessage(message, uiMode=ui_mode)
+            show_message(message, ui_mode)
             return True
         return bool(
             InstallerYesOrNo(f"{message}\n\nKeep the new {config_item.label} anyway?", default=True, uiMode=ui_mode)
@@ -189,10 +200,7 @@ def prompt_config_item_value(
                 except (DialogBackException, DialogCanceledException):
                     return None
                 if again != entry:
-                    InstallerDisplayMessage(
-                        f"The two entries for {config_item.label} didn't match, so it wasn't changed.",
-                        uiMode=ui_mode,
-                    )
+                    show_message(f"The two entries for {config_item.label} didn't match, so it wasn't changed.", ui_mode)
                     return None
             if (entry != current_text) and not _offer_action(config_item, malcolm_config, entry, ui_mode):
                 return None

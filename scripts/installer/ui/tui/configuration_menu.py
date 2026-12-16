@@ -13,6 +13,8 @@ from scripts.installer.ui.shared.menu_builder import ValueFormatter
 from scripts.installer.ui.shared.store_view_model import build_rows_from_items
 from scripts.installer.ui.shared.search_utils import format_search_results_text
 from scripts.malcolm_common import DialogCanceledException
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
+from scripts.installer.ui.shared.profile_switch import set_run_profile
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -199,8 +201,11 @@ class ConfigurationMenu(BaseMenu):
                 break
 
             try:
-                # Attempt to set the new value
-                self.malcolm_config.set_value(selected_key, new_value)
+                if selected_key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
+                    # asks first, then says what the switch changed (as the GUI and DUI do)
+                    set_run_profile(self.malcolm_config, new_value, self.ui_mode)
+                else:
+                    self.malcolm_config.set_value(selected_key, new_value)
                 break  # Success - exit the edit loop
             except Exception as e:
                 # Show validation error and re-prompt
