@@ -56,9 +56,11 @@ class DialogConfigurationMenu:
         self.main_menu_keys = main_menu_keys or MAIN_MENU_ITEM_KEYS
         self.debug_mode = debug_mode
         self.ui_mode = ui_mode
-        # Build child map from both ConfigItems and MenuItems
+        # Build child map from both ConfigItems and MenuItems: all of them, not just the menus visible
+        #   now, since a change (live capture, the run profile) can make a section apply later;
+        #   _ordered_visible_children leaves out what doesn't apply when each menu is shown
         all_config_items = list(self.mc.get_all_config_items().items())
-        all_menu_items = list(self.mc.get_visible_menu_items().items())
+        all_menu_items = list(self.mc.get_all_menu_items().items())
         combined_items = all_config_items + all_menu_items
         self.child_map: Dict[str, List[str]] = build_child_map(combined_items)
         # Track selected tag at each menu level for position restoration
