@@ -144,3 +144,40 @@ def test_an_unrelated_change_doesnt_rebuild(root):
     _change(root, window, "dashboardsDarkMode", not cfg.get_value("dashboardsDarkMode"))
 
     assert window.tabs == tabs_before
+
+
+def test_old_contents_stay_until_the_new_ones_are_built(root, monkeypatch):
+    from scripts.installer.ui.gui.tabs.base_tab import BaseTab
+
+    window = _window(root, MalcolmConfig())
+    old_tab = window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS]
+    old_scroller = old_tab._scrollable_frame
+    seen = []
+    finish = BaseTab.finish_rendering
+
+    def watched_finish(tab):
+        finish(tab)
+        if tab.menu_item_key == KEY_MENU_ITEM_RUNTIME_SETTINGS:
+            # the old contents are still there, and the new ones aren't shown yet
+            seen.append((bool(old_scroller.winfo_exists()), tab.parent_frame.winfo_manager()))
+
+    monkeypatch.setattr(BaseTab, "finish_rendering", watched_finish)
+    _change(root, window, MODE, REMOTE)
+
+    assert seen == [(True, "")]
+    assert not old_scroller.winfo_exists()
+    assert window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS].parent_frame.winfo_manager() == "pack"
+
+
+def test_rebuilds_dont_pile_up_or_change_the_background(root):
+    window = _window(root, MalcolmConfig())
+    tab_frame = window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS].parent_frame
+    background = window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS]._tab_bg
+
+    for value in (REMOTE, LOCAL, REMOTE):
+        _change(root, window, MODE, value)
+
+    rebuilt = window.tabs[KEY_MENU_ITEM_RUNTIME_SETTINGS]
+    assert rebuilt.parent_frame.master is tab_frame
+    assert len(tab_frame.winfo_children()) == 1
+    assert rebuilt._tab_bg == background

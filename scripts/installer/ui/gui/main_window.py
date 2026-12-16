@@ -363,7 +363,11 @@ class MainWindow:
                 self._rebuild_tab(menu_key)
 
     def _rebuild_tab(self, menu_key: str) -> None:
-        """Build a tab's contents again from the current values, keeping its scroll position."""
+        """Build a tab's contents again from the current values, keeping its scroll position.
+
+        The new contents are built in a frame that isn't shown yet, so the old ones stay on screen
+        until the new ones replace them in one step.
+        """
         base_tab = self.tabs.pop(menu_key, None) or self._partial_tabs.pop(menu_key, None)
         if base_tab is None:
             return
@@ -377,11 +381,21 @@ class MainWindow:
             scroll = canvas.yview()[0] if canvas is not None else 0.0
         except Exception:
             scroll = 0.0
+        # the tab's own frame (or the holder from the last rebuild, kept from piling up)
         tab_frame = base_tab.parent_frame
-        for child in tab_frame.winfo_children():
-            child.destroy()
-        self._pending_tabs[menu_key] = (tab_frame, self._tab_options(menu_key), None)
+        if getattr(tab_frame, "_installer_rebuild_holder", False):
+            tab_frame = tab_frame.master
+        old_contents = tab_frame.winfo_children()
+        # same background as the tab, which BaseTab reads from the frame it's built in
+        holder = customtkinter.CTkFrame(
+            tab_frame, fg_color=tab_frame.cget("fg_color"), corner_radius=0, border_width=0
+        )
+        holder._installer_rebuild_holder = True
+        self._pending_tabs[menu_key] = (holder, self._tab_options(menu_key), None)
         new_tab = self._ensure_tab_built(menu_key)
+        holder.pack(fill="both", expand=True)
+        for child in old_contents:
+            child.destroy()
         canvas = getattr(getattr(new_tab, "_scrollable_frame", None), "_parent_canvas", None)
         if canvas is not None and scroll:
             try:
