@@ -632,8 +632,12 @@ class EnvMapper:
             self.env_var_by_map_key[KEY_ENV_NGINX_RESOLVER_IPV6].config_items = [KEY_CONFIG_ITEM_NGINX_RESOLVER_IPV6]
 
             # OpenSearch
+            # a threshold is what turns index pruning on, and "delete old indices" has no variable of
+            #   its own, so a threshold that's set brings that back on load (otherwise it would follow
+            #   the other cleanup settings and, with Arkime's PCAP management off, clear the threshold)
             self.env_var_by_map_key[KEY_ENV_OPENSEARCH_INDEX_PRUNE_THRESHOLD].config_items = [
-                KEY_CONFIG_ITEM_INDEX_PRUNE_THRESHOLD
+                KEY_CONFIG_ITEM_INDEX_PRUNE_THRESHOLD,
+                KEY_CONFIG_ITEM_CLEAN_UP_OLD_INDICES,
             ]
             self.env_var_by_map_key[KEY_ENV_OPENSEARCH_INDEX_PRUNE_THRESHOLD].derived_items = [
                 KEY_CONFIG_ITEM_CLEAN_UP_OLD_INDICES,

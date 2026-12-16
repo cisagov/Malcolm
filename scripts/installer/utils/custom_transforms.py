@@ -121,23 +121,25 @@ def custom_reverse_transform_filebeat_syslog_udp_listen(value: str) -> None:
     return None
 
 
-def custom_reverse_transform_opensearch_index_prune_threshold(value: str) -> str:
+def custom_reverse_transform_opensearch_index_prune_threshold(value: str):
     """Reverse transform for OPENSEARCH_INDEX_PRUNE_THRESHOLD.
 
-    Accept the raw string (e.g., '250G', '60%'). Treat '0' or empty as unset
-    so the config item (expects string) validates and can remain at default.
+    Returns tuple (threshold, clean up old indices). Accepts the raw string (e.g., '250G', '60%');
+    '0' or empty is unset, so the threshold can remain at its default. A threshold that's set means
+    index pruning is on, so it turns "clean up old indices" on too; unset leaves that to the rules.
     """
-    if value is None:
-        return ""
-    v = str(value).strip()
-    return "" if v in ("", "0") else v
+    v = "" if value is None else str(value).strip()
+    if v in ("", "0"):
+        return ("", "")
+    return (v, True)
 
 
-def custom_transform_opensearch_index_prune_threshold(threshold_str: str) -> str:
+def custom_transform_opensearch_index_prune_threshold(threshold_str: str, _clean_up_old_indices: bool = None) -> str:
     """Forward transform for OPENSEARCH_INDEX_PRUNE_THRESHOLD.
 
     Consumers expect '0' to disable pruning. When the config item is empty,
     write '0' instead of an empty string. Otherwise, pass through verbatim.
+    (Turning index cleanup off already clears the threshold, by a dependency rule.)
     """
     if threshold_str is None or str(threshold_str).strip() == "":
         return "0"
