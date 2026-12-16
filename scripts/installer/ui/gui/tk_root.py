@@ -10,6 +10,8 @@ the windows it makes, and the main window has hundreds of widgets: building it k
 busy and made the window several times slower to appear and to switch tabs. The installer's
 fields (hostnames, paths, numbers, passwords) don't need an IME; the trade-off is that typing
 through one (e.g., CJK input) won't work in them.
+
+Pasting into an entry replaces its selected text on every platform (see _paste_over_selection).
 """
 
 import os
@@ -50,6 +52,33 @@ def end_on_interrupt(root) -> None:
     _keep_checking_for_interrupts(root)
 
 
+def _paste_over_selection(event) -> None:
+    """Paste into an entry, replacing its selected text.
+
+    Tk's own Entry binding for <<Paste>> deletes the selection first everywhere but X11, where
+    selecting text is the old X way of copying it: there it pastes at the cursor and leaves the
+    selection alone, so selecting a field's text and pressing Ctrl+V added to the text instead
+    of replacing it. This does what Tk does on Windows and macOS on every platform. Middle-click
+    paste (<<PasteSelection>>) is a different binding and is left as it is.
+    """
+    import tkinter
+
+    entry = event.widget
+    try:
+        text = entry.clipboard_get()
+    except tkinter.TclError:
+        return  # nothing on the clipboard
+    try:
+        entry.delete("sel.first", "sel.last")
+    except tkinter.TclError:
+        pass  # nothing selected
+    entry.insert("insert", text)
+    # keep the cursor in view, as Tk's tk::EntrySeeInsert does
+    cursor = entry.index("insert")
+    if cursor < entry.index("@0") or cursor > entry.index(f"@{entry.winfo_width()}"):
+        entry.xview(cursor)
+
+
 def new_root():
     """A hidden CTk root with input methods off."""
     # must be set before Tk opens the display, so it never connects to the input method
@@ -63,6 +92,9 @@ def new_root():
         root.tk.call("tk", "useinputmethods", "-displayof", root._w, 0)
     except Exception:
         pass  # not an X11 Tk
+
+    # a class binding, so it covers every entry in every window of this Tk, including CTkEntry's
+    root.bind_class("Entry", "<<Paste>>", _paste_over_selection)
 
     # the Malcolm icon until the main window knows the run profile (it sets it again)
     from scripts.installer.ui.gui.app_icon import apply_window_icon
