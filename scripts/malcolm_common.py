@@ -191,6 +191,22 @@ def _fit_menu_to_terminal(choices, width: int):
         return choices, width
 
 
+def _dialog_width_for_buttons(width: int, labels) -> int:
+    """Widen a dialog so its buttons fit, still within the terminal. dialog makes every button as
+    wide as the longest label (e.g., "Back to Settings"), and a box sized for its text alone lets
+    the buttons run past its border."""
+    try:
+        labels = [str(label) for label in labels if label]
+        if not labels:
+            return width
+        needed = len(labels) * (max(len(label) for label in labels) + 4) + 4
+        terminal = shutil.get_terminal_size(fallback=(80, 24))
+        max_width = max(1, min(_DIALOG_MAX_WIDTH, terminal.columns - _DIALOG_TERMINAL_WIDTH_MARGIN))
+        return min(max(width, needed), max_width)
+    except Exception:
+        return width
+
+
 def _dialog_menu_width_for(choices) -> int:
     """Compute a suitable dialog width based on menu choices.
 
@@ -679,6 +695,7 @@ def YesOrNo(
             replyMap[Dialog.EXTRA] = Dialog.CANCEL
             replyMap[Dialog.CANCEL] = Dialog.EXTRA
         _h, _w = _dialog_size_for(str(question))
+        _w = _dialog_width_for_buttons(_w, [yesLabelTmp, noLabelTmp, extraLabel])
         kwargs = {
             "yes_label": str(yesLabelTmp),
             "no_label": (str(extraLabel) if hasExtraLabel else str(noLabelTmp)),
