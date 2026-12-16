@@ -26,7 +26,7 @@ from scripts.installer.ui.shared.search_utils import (
     group_nav_label,
     strip_group_label,
 )
-from scripts.installer.ui.shared.prompt_utils import prompt_config_item_value
+from scripts.installer.ui.shared.prompt_utils import confirm_exit_without_saving, prompt_config_item_value
 from scripts.installer.ui.shared.profile_switch import set_run_profile
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.utils.exceptions import (
@@ -218,11 +218,17 @@ class DialogConfigurationMenu:
                     choices=choices,
                     uiMode=self.ui_mode,
                     extraLabel=(None if parent_key is None else BACK_LABEL),
+                    selectOnEnter=True,
                 )
             except DialogBackException:
                 return True
             except DialogCanceledException:
-                return False
+                # Esc/Cancel in a submenu goes back a level, as Back does; at the top it asks first
+                if parent_key is not None:
+                    return True
+                if confirm_exit_without_saving(self.ui_mode):
+                    return False
+                continue
 
             selected_tag = result
             mapped = tag_map.get(result, "")
@@ -334,6 +340,7 @@ class DialogConfigurationMenu:
                     choices=choices,
                     uiMode=self.ui_mode,
                     extraLabel=BACK_LABEL,
+                    selectOnEnter=True,
                 )
             except (DialogBackException, DialogCanceledException):
                 return

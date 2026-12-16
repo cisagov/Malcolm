@@ -41,6 +41,21 @@ def _format_current_value_for_preamble(value: Any, config_item: ConfigItem, malc
     return ValueFormatter.format_config_value(config_item.label or "", value)
 
 
+def confirm_exit_without_saving(ui_mode) -> bool:
+    """Asked when Esc or Cancel is pressed at a dialog menu's top level. No is the default (and Esc
+    again answers No), so a slip doesn't lose the session's changes."""
+    try:
+        return bool(
+            InstallerYesOrNo(
+                "Exit the installer without saving? Changes made in this session will be lost.",
+                default=False,
+                uiMode=ui_mode,
+            )
+        )
+    except (DialogBackException, DialogCanceledException):
+        return False
+
+
 def show_message(message: str, ui_mode) -> None:
     """Show a message the user needs to read. The text interface's menu clears the screen when it's
     drawn again, so there it waits for Enter (a dialog's message box waits for OK already)."""
@@ -151,6 +166,7 @@ def prompt_config_item_value(
                 choices=display_choices,
                 uiMode=ui_mode,
                 extraLabel=back_label,
+                selectOnEnter=True,  # in dialog, Enter picks the highlighted choice
             )
         except (DialogBackException, DialogCanceledException):
             return None

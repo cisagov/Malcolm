@@ -994,7 +994,14 @@ def ChooseOne(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    selectOnEnter=False,
 ):
+    """Choose one of choices: (tag, item, selected) tuples.
+
+    In dialog, a radiolist by default (Space marks an entry, Enter confirms the marked one). With
+    selectOnEnter, a menu instead: Enter chooses the highlighted entry, and the cursor starts on the
+    selected one (e.g., a setting's current value).
+    """
     global Dialog
     global MainDialog
 
@@ -1020,7 +1027,11 @@ def ChooseOne(
         }
         if defaulted is not None:
             kwargs["default_item"] = defaulted[0]
-        code, reply = MainDialog.radiolist(str(prompt), **kwargs)
+        if selectOnEnter:
+            kwargs["choices"] = [(tag, item) for tag, item, _selected in validChoices]
+            code, reply = MainDialog.menu(str(prompt), **kwargs)
+        else:
+            code, reply = MainDialog.radiolist(str(prompt), **kwargs)
         if code == Dialog.CANCEL or code == Dialog.ESC:
             raise DialogCanceledException(prompt)
         elif code == Dialog.EXTRA:
@@ -2091,6 +2102,7 @@ def InstallerChooseOne(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    selectOnEnter=False,
 ):
     """
     Wrapper around ChooseOne for installation-specific use cases.
@@ -2102,6 +2114,7 @@ def InstallerChooseOne(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        selectOnEnter=selectOnEnter,
     )
 
 
