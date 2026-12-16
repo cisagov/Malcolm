@@ -35,8 +35,11 @@ def format_scalar(value: Any, *, empty_label: str) -> str:
 
     - bool -> Yes/No
     - Enum -> enum .value (or prettified .name fallback)
+    - list -> its items separated by commas (as the GUI shows them), or empty_label if none
     - None/empty -> empty_label
     - other -> normalized string
+
+    For display only: nothing reads this back.
     """
     try:
         from scripts.installer.core.transform_registry import apply_outbound
@@ -47,6 +50,9 @@ def format_scalar(value: Any, *, empty_label: str) -> str:
 
     if value is None or value == "":
         return empty_label
+    if isinstance(value, (list, tuple)):
+        items = [str(item) for item in value if item not in (None, "")]
+        return normalize_display_string(", ".join(items)) if items else empty_label
     if isinstance(value, bool):
         return "Yes" if value else "No"
     if isinstance(value, Enum):
