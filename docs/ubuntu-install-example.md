@@ -146,7 +146,7 @@ The **Malcolm Installation Options** menu is used to configure system-wide packa
 Select an item number to configure, or an action:
 ├── 1. Automatically Apply System Tweaks (current: Yes)
 ├── 2. Docker Installation Method (current: repository)
-├── 3. Docker Users (current: ['user'])
+├── 3. Docker Users (current: user)
 ├── 4. Fallback Docker Compose Installation Method (current: github)
 └── 5. Pull Malcolm Images (current: No)
 
