@@ -12,15 +12,12 @@ from scripts.malcolm_constants import PROFILE_MALCOLM, PROFILE_HEDGEHOG
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.ui.gui.components.styles import (
     LAYOUT_FRAME,
-    DEFAULT_BORDER_COLOR,
-    DEFAULT_BORDER_WIDTH,
-    ERROR_BORDER_COLOR,
-    ERROR_BORDER_WIDTH,
     ERROR_TEXT_COLOR,
     INFO_PANEL_BG,
     PANEL_CORNER_RADIUS,
 )
 from scripts.installer.ui.gui.tabs.base_tab import BaseTab
+from scripts.installer.ui.gui.components.validation_state import mark_error_border, restore_border
 from scripts.installer.ui.gui.components.search_panel import SearchPanel
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
 from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_RUNTIME_SETTINGS
@@ -806,22 +803,23 @@ class MainWindow:
 
             widget = tab.widgets.get(issue.key)
             if widget:
+                # the setting's panel (or, without one, its own frame) is outlined so every setting
+                #   shows the error, including a dropdown, which draws no border of its own
+                outline = tab.panel_map.get(issue.key) or widget
+                mark_error_border(outline)
                 self._apply_error_style_recursive(widget)
                 # cleared as soon as the setting is set successfully (see _handle_set_value)
                 if (input_widget := getattr(widget, "_input_widget", None)) is not None:
-                    input_widget._installer_on_fixed = lambda w=widget: self._clear_error_style_recursive(w)
+                    input_widget._installer_on_fixed = lambda w=widget, o=outline: self._clear_setting_error_style(w, o)
 
     def _apply_error_style_recursive(self, widget):
-        """Apply red border styling to widget and its children that support it.
+        """Turn the borders a setting's widgets draw red. Widgets that draw no border (labels,
+        layout frames) don't get one.
 
         Args:
             widget: The widget to style
         """
-        # Try to apply red border to this widget
-        try:
-            widget.configure(border_color=ERROR_BORDER_COLOR, border_width=ERROR_BORDER_WIDTH)
-        except (AttributeError, ValueError):
-            pass  # Widget doesn't support border configuration
+        mark_error_border(widget, only_if_drawn=True)
 
         # Also try children (for container widgets)
         try:
@@ -836,20 +834,23 @@ class MainWindow:
         Called before re-validation to reset visual state.
         """
         for tab in self.tabs.values():
-            for widget in tab.widgets.values():
-                self._clear_error_style_recursive(widget)
+            for key, widget in tab.widgets.items():
+                self._clear_setting_error_style(widget, tab.panel_map.get(key))
+
+    def _clear_setting_error_style(self, widget, outline=None):
+        """Put back the borders of one setting that _highlight_invalid_fields turned red."""
+        if outline is not None:
+            restore_border(outline)
+        self._clear_error_style_recursive(widget)
 
     def _clear_error_style_recursive(self, widget):
-        """Clear error styling from widget and its children.
+        """Put back the borders _apply_error_style_recursive turned red, as each widget had them.
+        Widgets it didn't mark are left as they are.
 
         Args:
             widget: The widget to clear styling from
         """
-        # Try to reset border to default
-        try:
-            widget.configure(border_color=DEFAULT_BORDER_COLOR, border_width=DEFAULT_BORDER_WIDTH)
-        except (AttributeError, ValueError):
-            pass  # Widget doesn't support border configuration
+        restore_border(widget)
 
         # Also try children (for container widgets)
         try:
