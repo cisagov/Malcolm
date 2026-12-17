@@ -1546,6 +1546,18 @@ def main():
         )
         sys.exit(1)
 
+    # a step that failed fails the run, as the save and provisioning do above, so an unattended
+    #   install (or anything else running the installer) can tell from its exit status
+    if not install_ok:
+        if control_flow.is_dry_run():
+            failed = "Dry run: a step failed (see the messages above)"
+        elif control_flow.is_config_only():
+            failed = "The configuration was saved, but a step that followed failed (see the messages above)"
+        else:
+            failed = "Installation failed (see the messages above)"
+        InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, failed)
+        sys.exit(1)
+
     # report final status according to control flow
     if control_flow.is_dry_run():
         InstallerLogger.end(
@@ -1560,14 +1572,11 @@ def main():
             "Configuration-only: installation steps skipped",
         )
     else:
-        if install_ok:
-            InstallerLogger.end(
-                "INSTALLER",
-                InstallerResult.SUCCESS,
-                "Installation completed successfully",
-            )
-        else:
-            InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Installation failed")
+        InstallerLogger.end(
+            "INSTALLER",
+            InstallerResult.SUCCESS,
+            "Installation completed successfully",
+        )
 
 
 def _save_terminal_settings():
