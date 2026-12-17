@@ -1489,7 +1489,9 @@ def check_output_input(*popenargs, **kwargs):
     process = Popen(*popenargs, stdout=PIPE, stderr=PIPE, **kwargs)
     try:
         output, errput = process.communicate(inputdata)
-    except Exception:
+    except BaseException:
+        # including KeyboardInterrupt and SystemExit (e.g., the installer stopped by a signal), so
+        #   the child doesn't go on running after its caller has gone (as subprocess.run does)
         process.kill()
         process.wait()
         raise

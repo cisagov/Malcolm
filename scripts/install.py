@@ -8,6 +8,7 @@ import glob
 import os
 import pathlib
 import secrets
+import signal
 import sys
 import types
 
@@ -866,7 +867,34 @@ def show_host_memory_warning(malcolm_config, ui_impl, presentation_mode: Present
     return True
 
 
+def _end_on_hangup_or_termination(signum, frame):
+    """SIGHUP (the terminal was closed) or SIGTERM ends the installer the way Ctrl+C would, cleaning up.
+
+    Their default action kills the process outright, so nothing it was in the middle of cleaned up
+    (e.g., the staging directory a certificate is made in). SystemExit unwinds through every finally
+    and with block instead, and the menus don't take it for a cancel (they catch KeyboardInterrupt,
+    then ask something, which a closed terminal can't answer). The exit status is the usual 128 plus
+    the signal's number.
+    """
+    # the first one ends the run; another (a closing terminal often sends more than one) must not
+    #   cut the cleanup short
+    for name in ("SIGHUP", "SIGTERM"):
+        if (sig := getattr(signal, name, None)) is not None:
+            signal.signal(sig, signal.SIG_IGN)
+    if signum != getattr(signal, "SIGHUP", None):
+        # (after a hangup there's no terminal to write to)
+        try:
+            InstallerLogger.error(f"Installation stopped ({signal.Signals(signum).name}).")
+        except Exception:
+            pass
+    raise SystemExit(128 + signum)
+
+
 def main():
+    for name in ("SIGHUP", "SIGTERM"):
+        if (sig := getattr(signal, name, None)) is not None:
+            signal.signal(sig, _end_on_hangup_or_termination)
+
     dirs = InstallerDirs(input_dir=get_default_config_dir(), output_dir=get_default_config_dir())
 
     try:
@@ -1532,9 +1560,55 @@ def main():
             InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Installation failed")
 
 
-if __name__ == "__main__":
+def _save_terminal_settings():
+    """The settings of the terminal on stdin, to put back when the installer ends (or None).
+
+    dialog changes them while it shows a box and puts them back when it ends normally. Stopped
+    another way (Ctrl+C, or the installer it belongs to ending on a signal), it leaves them changed,
+    and what the installer writes next (the log the terminal UIs hold back until the end) comes out
+    stair-stepped, as does everything after it in that terminal.
+    """
     try:
-        main()
+        import termios
+
+        if sys.stdin is not None and sys.stdin.isatty():
+            fd = sys.stdin.fileno()
+            return fd, termios.tcgetattr(fd)
+    except Exception:
+        pass
+    return None
+
+
+def _restore_terminal_settings(saved) -> None:
+    """Put back the terminal settings _save_terminal_settings saved, if something changed them."""
+    if not saved:
+        return
+    try:
+        import termios
+
+        fd, attributes = saved
+        # unchanged is the usual case; leaving it alone also keeps an installer running in the
+        #   background from being stopped (SIGTTOU) for setting them
+        if termios.tcgetattr(fd) == attributes:
+            return
+        previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN) if hasattr(signal, "SIGTTOU") else None
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, attributes)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTTOU, previous)
+    except Exception:
+        pass  # e.g., the terminal is gone (closed, so SIGHUP)
+
+
+if __name__ == "__main__":
+    saved_terminal = _save_terminal_settings()
+    try:
+        try:
+            main()
+        finally:
+            # before anything else is written: the error below, or the log flushed after it
+            _restore_terminal_settings(saved_terminal)
     except (KeyboardInterrupt, DialogCanceledException):
         # Ctrl+C, or a prompt cancelled (Cancel/Esc in the DUI and GUI, or closing a GUI dialog)
         InstallerLogger.error("Installation cancelled by user.")

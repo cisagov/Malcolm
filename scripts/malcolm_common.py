@@ -2198,7 +2198,7 @@ def cpu_cores() -> int:
     if (not cpu_count) and hasattr(os, "sysconf"):
         try:
             cpu_count = int(os.sysconf('SC_NPROCESSORS_ONLN'))
-        except:
+        except Exception:
             cpu_count = 0
 
     if (not cpu_count) and (plat := sys.platform):
@@ -2211,7 +2211,7 @@ def cpu_cores() -> int:
                 err, out = self.run_process(['sysctl', '-n', 'hw.ncpu'], stderr=False)
                 if (err == 0) and (len(out) > 0):
                     cpu_count = int(out[0].strip())
-        except:
+        except Exception:
             cpu_count = 0
 
     return max(1, cpu_count or 1)
