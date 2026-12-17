@@ -219,6 +219,11 @@ class DependencyManager:
                     #   still changing those settings one at a time
                     if self.config.is_being_set(item_key):
                         return
+                elif value_rule.kind == RuleKind.CASCADE and self.config.is_being_set(item_key):
+                    # the setting is being set to the value just chosen, and this cascade is one of
+                    #   that choice's own consequences (e.g., setting the threat feed cron with feeds
+                    #   off turns feeds on, and feeds' cascade would put the default cron back over it)
+                    return
                 # a value the user set, in this session or via a load, is left alone unless the rule is forced
                 elif value_rule.only_if_unmodified and self.config.is_user_set(item_key):
                     return

@@ -91,3 +91,18 @@ def test_summary_follows_a_load_after_the_user_set_it(case):
 
     assert cfg.get_value(part) == value
     assert cfg.get_value(summary) is True
+
+
+def test_setting_a_part_keeps_its_value_when_it_turns_its_summary_on():
+    # threat feeds off (so their cron is blank), then a cron is set: feeds come on to follow it, and
+    #   feeds' cascade fills in their other settings, but not the cron that was just set
+    cfg = MalcolmConfig()
+    cfg.set_value("zeekIntelOnStartup", False)
+    cfg.set_value("zeekPullIntelligenceFeeds", False)
+    assert cfg.get_value("zeekIntelCronExpression") == ""
+
+    cfg.set_value("zeekIntelCronExpression", "0 3 * * *")
+
+    assert cfg.get_value("zeekIntelCronExpression") == "0 3 * * *"
+    assert cfg.get_value("zeekPullIntelligenceFeeds") is True
+    assert cfg.get_value("zeekIntelOnStartup") is True  # the cascade still reaches the other settings
