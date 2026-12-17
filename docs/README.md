@@ -96,7 +96,7 @@ Malcolm can also easily be deployed locally on an ordinary consumer workstation 
             * [Screenshots](dashboards.md#NewVisualizationsGallery)
     - [Anomaly Detection](anomaly-detection.md#AnomalyDetection)
     - [Reporting](reporting.md#Reporting)
-        + [Malcolm's Custom OpenSearch Dashboards Reporting Plugin](reporting.md#ReportingMalcolm)
+        + [Malcolm's Custom OpenSearch Dashboards Reports Plugin](reporting.md#ReportingMalcolm)
         + [OpenSearch Dashboards Vanilla Reporting Plugin](reporting.md#ReportingOpensearch)
     - [Alerting](alerting.md#Alerting)
         + [Email Sender Accounts](alerting.md#AlertingEmail)

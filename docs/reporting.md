@@ -1,6 +1,6 @@
 # <a name="Reporting"></a>Reporting
 
-- [Malcolm's Custom OpenSearch Dashboards Reporting Plugin](#ReportingMalcolm)
+- [Malcolm's Custom OpenSearch Dashboards Reports Plugin](#ReportingMalcolm)
 - [OpenSearch Dashboards Vanilla Reporting Plugin](#ReportingOpensearch)
 
 ## <a name="ReportingMalcolm"></a>Malcolm's Custom OpenSearch Dashboards Reports Plugin
