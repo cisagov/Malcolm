@@ -207,6 +207,30 @@ install_deps() {
     fi
 }
 
+# The Malcolm tree must have what the installer and control.py need. The appliance packager lists
+#   some of its files with git (the installer's among them) and carries on when that fails, so a
+#   problem there would otherwise leave them out of the image without stopping the build.
+check_malcolm_tree() {
+    local malcolm_dir="$1"
+    local required
+    local -a missing=()
+    for required in \
+        docker-compose.yml \
+        scripts/control.py \
+        scripts/install.py \
+        scripts/installer/__init__.py \
+        scripts/malcolm_auth.py \
+        scripts/malcolm_common.py \
+        scripts/malcolm_constants.py \
+        scripts/malcolm_utils.py; do
+        [[ -e "$malcolm_dir/$required" ]] || missing+=("$required")
+    done
+    if (( ${#missing[@]} > 0 )); then
+        echo "The Malcolm tree in $malcolm_dir is missing ${missing[*]} (see the appliance packager's output above)" >&2
+        return 1
+    fi
+}
+
 install_files() {
 
     cp -r "$MALCOLM_SRC/malcolm-iso/config/requirements.txt" "/opt/requirements.txt"
@@ -227,8 +251,10 @@ install_files() {
     pushd "$SENSOR_HOME" >/dev/null 2>&1
     mkdir -p Malcolm .malcolm-install
     pushd .malcolm-install >/dev/null 2>&1
-    echo 'N' | bash "$MALCOLM_SRC/scripts/malcolm_appliance_packager.sh" >/dev/null 2>&1
+    # (its output goes to the build log, /root/sensor_install_debug, along with the rest)
+    echo 'N' | bash "$MALCOLM_SRC/scripts/malcolm_appliance_packager.sh"
     tar xzf ./malcolm_*.tar.gz -C "$SENSOR_HOME"/Malcolm --strip-components 2
+    check_malcolm_tree "$SENSOR_HOME/Malcolm" || exit 1
     popd >/dev/null 2>&1
     rm -rf .malcolm-install
     popd >/dev/null 2>&1
