@@ -280,6 +280,11 @@ def DialogInit():
     except ImportError:
         Dialog = None
         MainDialog = None
+    except Exception:
+        # python-dialog is installed but the dialog program isn't, or doesn't work (pythondialog
+        #   raises ExecutableNotFound, or UnableToRetrieveBackendVersion): there's just no dialog
+        #   interface, which callers see as MainDialog being None, as when python-dialog is missing
+        MainDialog = None
 
 
 DialogInit()

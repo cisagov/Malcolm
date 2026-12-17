@@ -778,10 +778,12 @@ def python_dialog_available() -> bool:
     if not DoDynamicImport("dialog", "pythondialog"):
         return False
     try:
-        from scripts.malcolm_common import DialogInit, MainDialog
+        import scripts.malcolm_common as malcolm_common
 
-        DialogInit()
-        return MainDialog is not None
+        malcolm_common.DialogInit()
+        # read from the module: DialogInit sets the module's MainDialog, which a name imported
+        #   from it beforehand wouldn't follow
+        return malcolm_common.MainDialog is not None
     except Exception:
         return False
 
@@ -811,7 +813,7 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
     if parsed_args.dui:
         if python_dialog_available():
             return PresentationMode.MODE_DUI
-        raise RuntimeError("DUI mode was requested but python-dialog is not available")
+        raise RuntimeError("DUI mode was requested but python-dialog or the dialog program is not available")
 
     if parsed_args.gui:
         # asked for explicitly: only the libraries are checked; Tk reports any display problem
