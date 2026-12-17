@@ -125,12 +125,14 @@ def custom_reverse_transform_opensearch_index_prune_threshold(value: str):
     """Reverse transform for OPENSEARCH_INDEX_PRUNE_THRESHOLD.
 
     Returns tuple (threshold, clean up old indices). Accepts the raw string (e.g., '250G', '60%');
-    '0' or empty is unset, so the threshold can remain at its default. A threshold that's set means
-    index pruning is on, so it turns "clean up old indices" on too; unset leaves that to the rules.
+    '0' or empty is unset, so the threshold can remain at its default. "Clean up old indices" has no
+    variable of its own, and the threshold is what turns index pruning on, so it follows: on for a
+    threshold that's set, off for '0' or empty. (Left unset, it would follow the other cleanup
+    settings back on after a reload, and Save would then ask for a threshold nobody wanted.)
     """
     v = "" if value is None else str(value).strip()
     if v in ("", "0"):
-        return ("", "")
+        return ("", False)
     return (v, True)
 
 
