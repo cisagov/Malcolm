@@ -163,6 +163,9 @@ install_deps() {
     # rar is excluded because Debian does not provide an ARM package.
     # htpdate is excluded because the repository version does not support HTTPS.
     # aide is excluded because the same hardening requirements are not applied.
+    # python3-tk and python3-pil(.imagetk) are excluded because the installer's GUI isn't used on a
+    #   sensor; without them the installer uses its dialog or terminal interface (see also
+    #   sensor_pip_requirements).
     local -a excluded_deps=(
         aide aide-common efibootmgr fonts-dejavu fuseext2 fusefat fuseiso gdb
         gparted gdebi google-perftools gvfs gvfs-daemons gvfs-fuse
@@ -170,6 +173,7 @@ install_deps() {
         menu pmount rar ssh-askpass udisks2 upower user-setup xbitmaps
         zenity zenity-common libsmbclient samba-common samba-common-bin
         samba-dsdb-modules samba-libs smbclient
+        python3-pil python3-pil.imagetk python3-tk
     )
 
     local -A excluded=()
@@ -314,6 +318,21 @@ install_files() {
     echo "127.0.1.1 $(head -n 1 /etc/hostname)" >> /etc/hosts
 }
 
+# The pip requirements for the image: the ISO's (the file given), less the installer GUI's own
+#   packages, since the GUI isn't used on a sensor (see install_deps's excluded_deps).
+sensor_pip_requirements() {
+    local requirements="$1"
+    local line name
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        # the package's name: up to the first character that can't be in one (==, >=, ;, ...)
+        name="${line%%[^A-Za-z0-9._-]*}"
+        case "${name,,}" in
+            customtkinter|darkdetect) ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <"$requirements"
+}
+
 install_hooks() {
 
     set -e
@@ -334,7 +353,7 @@ install_hooks() {
       echo -n "python3 -m pip install --ignore-installed --break-system-packages --no-compile --no-cache-dir --force-reinstall --upgrade" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
       while read LINE; do
         echo -n -e " \\\\\n  $LINE" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
-      done <"/opt/requirements.txt"
+      done < <(sensor_pip_requirements "/opt/requirements.txt")
       echo "" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
       chmod +x ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
     fi
