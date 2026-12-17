@@ -145,15 +145,37 @@ def _write_entry_text(var, text, updating):
         updating[0] = False
 
 
-def _bind_model_updates(malcolm_config, key, var, updating, widget):
-    """Show model changes in the entry, unless its text already means the new value."""
+def _bind_model_updates(malcolm_config, key, var, updating, widget, error_label=None):
+    """Show model changes in the entry, unless its text already means the new value.
+
+    With error_label, an error about text the user typed (one the model refused) doesn't outlive it:
+    it's cleared when the model's value is shown instead, whether the model changed (e.g., by a
+    rule) or the setting stopped applying (the entry is disabled, so its text goes back to the
+    model's value, which a rule may have set to the value it already had, with no change to show).
+    """
+
+    def clear_error():
+        # only an error the entry shows itself: Save's check outlines the setting separately
+        if error_label is not None and widget_alive(widget) and error_label.cget("text"):
+            clear_validation_error(widget, error_label)
 
     def update_from_model(_value):
         current = malcolm_config.get_value(key)
         if not entry_text_matches(var.get(), current):
             _write_entry_text(var, format_entry_text(current), updating)
+        clear_error()
+
+    def on_visibility_change(_value):
+        if malcolm_config.is_item_visible(key):
+            return
+        current = malcolm_config.get_value(key)
+        if not entry_text_matches(var.get(), current):
+            _write_entry_text(var, format_entry_text(current), updating)
+        clear_error()
 
     observe_while_alive(malcolm_config, key, widget, update_from_model)
+    if error_label is not None and hasattr(malcolm_config, "observe_visibility"):
+        observe_visibility_while_alive(malcolm_config, key, widget, on_visibility_change)
 
 
 def _setup_visibility_observer(widget, key, malcolm_config):
@@ -402,7 +424,7 @@ def _create_entry(
         return _handle_set_value(entry, error_label, key, var.get(), malcolm_config)
 
     _bind_entry_commit(entry, var, commit, _updating)
-    _bind_model_updates(malcolm_config, key, var, _updating, entry)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry, error_label)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -853,7 +875,7 @@ def _create_number_entry(
         return _handle_set_value(entry, error_label, key, value, malcolm_config)
 
     _bind_entry_commit(entry, var, commit, _updating)
-    _bind_model_updates(malcolm_config, key, var, _updating, entry)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry, error_label)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
@@ -926,7 +948,7 @@ def _create_directory_entry(
 
     browse_button.configure(command=browse_for_directory)
 
-    _bind_model_updates(malcolm_config, key, var, _updating, entry)
+    _bind_model_updates(malcolm_config, key, var, _updating, entry, error_label)
 
     # Set up visibility observer with tooltips for disabled state
     _setup_visibility_observer(entry, key, malcolm_config)
