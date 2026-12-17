@@ -7,6 +7,12 @@
 # snippet we paste into reports.
 #
 # Requires: bash 4+, jq, github-download-counts (on PATH)
+#
+# Authentication:
+#   github-download-counts needs a GitHub personal access token. Set it via
+#   GITHUB_TOKEN or GITHUB_OAUTH_TOKEN, or put the token on the first line of
+#   a file and point GITHUB_TOKEN_FILE or GITHUB_OAUTH_TOKEN_FILE at it.
+#
 
 set -uo pipefail
 
@@ -41,12 +47,27 @@ VERBOSE=0
 # Sanity checks
 # ---------------------------------------------------------------------------
 
-for bin in github-download-counts jq; do
-  if ! command -v "$bin" >/dev/null 2>&1; then
-    echo "error: required command '$bin' not found on PATH" >&2
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)
+
+# Prefer github-download-counts on PATH. If it's not there, fall back to a
+# github_download_counts.py sitting next to this script.
+if command -v github-download-counts >/dev/null 2>&1; then
+  GH_DL_COUNTS=(github-download-counts)
+elif [[ -f "$SCRIPT_DIR/github_download_counts.py" ]]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: found $SCRIPT_DIR/github_download_counts.py but python3 is not on PATH" >&2
     exit 1
   fi
-done
+  GH_DL_COUNTS=(python3 "$SCRIPT_DIR/github_download_counts.py")
+else
+  echo "error: 'github-download-counts' not found on PATH, and no github_download_counts.py in $SCRIPT_DIR" >&2
+  exit 1
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "error: required command 'jq' not found on PATH" >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -59,14 +80,14 @@ done
 fetch_total() {
   local top_key="$1"; shift
   local raw
-  if ! raw=$(github-download-counts "$@" 2>&1); then
-    echo "warning: github-download-counts failed for: $*" >&2
+  if ! raw=$("${GH_DL_COUNTS[@]}" "$@" 2>&1); then
+    echo "warning: ${GH_DL_COUNTS[*]} failed for: $*" >&2
     echo "$raw" >&2
     echo 0
     return
   fi
   if [[ "$VERBOSE" -eq 1 ]]; then
-    echo "--- github-download-counts $* ---" >&2
+    echo "--- ${GH_DL_COUNTS[*]} $* ---" >&2
     echo "$raw" >&2
   fi
   local total
