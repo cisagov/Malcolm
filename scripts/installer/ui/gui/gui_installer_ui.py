@@ -17,6 +17,30 @@ from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.gui.components.dialog import show_error_dialog, show_confirmation_dialog
 from scripts.installer.ui.gui.window_placement import maximize_window, place_window, present_dialog
 
+# how long the GUI waits, when it's ending while a background task is still running, for the task to
+#   unwind (see _end_task_thread)
+TASK_UNWIND_TIMEOUT_SECONDS = 30
+
+
+def _end_task_thread(thread, timeout: float = TASK_UNWIND_TIMEOUT_SECONDS) -> None:
+    """Have a background task's thread unwind as the main thread does when the GUI ends under it.
+
+    The task runs in a daemon thread, which just stops where it is when the process exits, so its
+    finally and with blocks (e.g., removing the staging directory a certificate is made in) and the
+    kill of a child process it's waiting on never ran. This raises SystemExit in that thread (at its
+    next Python instruction, so a wait on a child process ends when the child next writes or exits)
+    and waits for it to finish, for up to timeout seconds. A second Ctrl+C meanwhile ends the wait.
+    """
+    if (thread is None) or (not thread.is_alive()) or (thread.ident is None):
+        return
+    try:
+        import ctypes
+
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(SystemExit))
+    except Exception:
+        return  # not CPython: nothing more to do than before
+    thread.join(timeout)
+
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
     from scripts.installer.platforms.base import BaseInstaller
@@ -381,7 +405,10 @@ class GUIInstallerUI(InstallerUI):
                 done.set()
 
         self._ui_calls.put(call)
-        done.wait()
+        # waited for in slices, so if the GUI ends meanwhile (and nothing runs the call), the
+        #   SystemExit _end_task_thread raises in this thread gets through
+        while not done.wait(0.1):
+            pass
         if "error" in box:
             raise box["error"]
         return box.get("result")
@@ -454,6 +481,11 @@ class GUIInstallerUI(InstallerUI):
             worker.start()
             self._root.after(100, poll)
             self._root.mainloop()  # until Close
+        except BaseException:
+            # ended while the task was still running (e.g., Ctrl+C, a closed terminal or SIGTERM end
+            #   the main thread with SystemExit): the task unwinds too, rather than just stopping
+            _end_task_thread(worker)
+            raise
         finally:
             InstallerLogger.remove_listener(on_log)
             worker.join(timeout=0)
