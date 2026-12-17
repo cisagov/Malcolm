@@ -449,7 +449,7 @@ Limits: 512 sections, 256 filter fields, title 1024 characters, description 4096
 
 ### For developers
 
-Source code is located in [`dashboards/custom-plugins/`](../dashboards/custom-plugins/) in the Malcolm source tree. The `custom-reports/` directory contains the plugin, and `custom-reports-core/` contains the shared UI and logic, which is written against a platform adapter so the same core can target a second host application. The plugin is built directly into the Malcolm dashboards container image by that image's Dockerfile.
+Source code is located in [`dashboards/custom-plugins/`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/dashboards/custom-plugins/) in the Malcolm source tree. The `custom-reports/` directory contains the plugin, and `custom-reports-core/` contains the shared UI and logic, which is written against a platform adapter so the same core can target a second host application. The plugin is built directly into the Malcolm dashboards container image by that image's [Dockerfile]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/Dockerfiles/dashboards.Dockerfile).
 
 Templates are saved objects of type `smart_report_template`, written through the plugin's own `/api/custom-reports/templates` routes, which perform server-side validation. PDF export is client-side (`html2canvas` + `jsPDF`); the server-side route is a stub.
 
