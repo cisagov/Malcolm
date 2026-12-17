@@ -681,7 +681,8 @@ def test_blank_in_settings_file_for_a_setting_that_cannot_be_blank_keeps_the_def
 
     imported = import_settings(tmp_path / "settings.json")
     assert imported.get_load_issues() == {}
-    assert validate_required(imported) == []
+    # (a fresh configuration has no administrator password yet; that's checked elsewhere)
+    assert validate_required(imported, include_admin_account=False) == []
     for key in (
         KEY_CONFIG_ITEM_LS_MEMORY,
         KEY_CONFIG_ITEM_OS_MEMORY,

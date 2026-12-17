@@ -7,6 +7,7 @@
 
 import os
 import sys
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
@@ -29,7 +30,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
 )
 
 
-class TestPhase(Enum):
+class InstallerPhase(Enum):
     """Test phases for jumping to specific points in the installer."""
 
     CONFIGURATION_PHASE = "config"
@@ -250,18 +251,16 @@ class BaseInstallerTest(unittest.TestCase):
         self.mock_filesystem.add_directory("/etc/security/limits.d")
         self.mock_filesystem.add_directory("/etc/systemd/system.conf.d")
 
-        # Mock InstallerYesOrNo to avoid interactive prompts
+        # Mock InstallerYesOrNo to avoid interactive prompts. Cleanups run even when a subclass's
+        #   tearDown doesn't call this one, so the patch can't outlive the test (it once did, and
+        #   answered "no" for every later test in the run).
         self.installer_yes_or_no_patcher = patch("scripts.malcolm_common.InstallerYesOrNo", return_value=False)
         self.installer_yes_or_no_patcher.start()
+        self.addCleanup(self.installer_yes_or_no_patcher.stop)
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
 
     def tearDown(self):
-        """Clean up test fixtures."""
-        import shutil
-
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-        # Stop the InstallerYesOrNo patcher
-        self.installer_yes_or_no_patcher.stop()
+        """Clean up test fixtures (the patch and temporary directory go in cleanups set up by setUp)."""
 
     def create_test_config(self, **overrides) -> MalcolmConfig:
         """Create a test Malcolm configuration."""
@@ -350,7 +349,7 @@ def create_test_flags():
     parser = argparse.ArgumentParser(description="Test specific installer phases")
     parser.add_argument(
         "--test-phase",
-        choices=[p.value for p in TestPhase],
+        choices=[p.value for p in InstallerPhase],
         help="Jump to specific installer phase for testing",
     )
     parser.add_argument(

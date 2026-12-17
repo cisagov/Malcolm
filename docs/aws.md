@@ -285,16 +285,8 @@ inflating: malcolm_utils.py
     - After a few minutes, reconnect via Session Manager or SSH
 
 * Set up authentication
-    - [Configure authentication](authsetup.md#AuthSetup) using `./scripts/auth_setup` in the Malcolm installation directory.
-    - [This example](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) can guide users through the remaining prompts.
-
-```bash
-$ cd ~/Malcolm
-
-$ ./scripts/auth_setup
-
-all        Configure all authentication-related settings
-```
+    - Authentication is configured in the **Authentication Settings** section of the configuration done with `install.py` above. To [change it](authsetup.md#AuthSetup) later, run `./scripts/auth_setup` in the Malcolm installation directory.
+    - [This example](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) describes those settings.
 
 ### <a name="AWSEC2Run"></a> Running Malcolm
 
@@ -961,7 +953,7 @@ $ ssh -o IdentitiesOnly=yes -i ./malcolm-key.pem ec2-user@$INSTANCE_IP
 
 * Upon connection, Malcolm will automatically prompt the user to complete [configuration](malcolm-config.md#ConfigAndTuning) and set up [authentication](authsetup.md#AuthSetup).
     - Users should answer the remaining [configuration questions](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig) as they apply to their use case.
-    - [This example](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) can guide users through the authentication setup prompts.
+    - [This example](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) describes the authentication settings.
 
 * Start Malcolm
     - Running `~/Malcolm/scripts/start` will [start Malcolm](running.md#Starting).

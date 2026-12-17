@@ -16,6 +16,24 @@ class InstallerResult(Enum):
     SKIPPED = auto()
 
 
+# the user's answer on the final configuration summary
+class SummaryChoice(Enum):
+    PROCEED = "proceed"  # save (and install)
+    BACK = "back"  # return to the configuration settings, keeping every change
+    CANCEL = "cancel"  # discard the changes and stop
+
+    @classmethod
+    def from_result(cls, result) -> "SummaryChoice":
+        """A SummaryChoice from a UI's answer (a SummaryChoice, or True/False from older code)."""
+        if isinstance(result, cls):
+            return result
+        return cls.PROCEED if result else cls.CANCEL
+
+
+# label for the summary's "go back" choice, the same in every UI
+BACK_TO_SETTINGS_LABEL = "Back to Settings"
+
+
 # top-level control flow for the installer
 class ControlFlow(Enum):
     """High-level control over what the installer should do.
@@ -93,6 +111,15 @@ class NetboxMode(Enum):
     REMOTE = "remote"
 
 
+# Authentication method (NGINX_AUTH_MODE)
+class NginxAuthMode(Enum):
+    BASIC = "basic"
+    LDAP = "ldap"
+    KEYCLOAK = "keycloak"
+    KEYCLOAK_REMOTE = "keycloak_remote"
+    NO_AUTHENTICATION = "no_authentication"
+
+
 # Open ports selection constants
 class OpenPortsChoices(Enum):
     NO = "no"
@@ -100,17 +127,58 @@ class OpenPortsChoices(Enum):
     CUSTOMIZE = "customize"
 
 
-# Docker installation method constants
+# Docker installation method constants (Linux): how to install Docker when it isn't installed
 class DockerInstallMethod(Enum):
-    REPOSITORY = "repository"
-    CONVENIENCE_SCRIPT = "convenience_script"
-    SKIP = "skip"
+    REPOSITORY = "repository"  # Docker's package repository
+    REPOSITORY_THEN_CONVENIENCE_SCRIPT = "repository_then_convenience_script"  # ...and the script if that fails
+    CONVENIENCE_SCRIPT = "convenience_script"  # Docker's convenience script (get.docker.com)
+    SKIP = "skip"  # don't install Docker
 
 
-# Docker Compose installation method constants
+DOCKER_INSTALL_METHOD_LABELS = {
+    DockerInstallMethod.REPOSITORY: "Docker's package repository",
+    DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT: "Docker's package repository, then the convenience script if that fails",
+    DockerInstallMethod.CONVENIENCE_SCRIPT: "Docker's convenience script",
+    DockerInstallMethod.SKIP: "Don't install Docker",
+}
+
+
+def docker_install_method_from_legacy(install_if_missing, try_repository, try_convenience_script):
+    """The DockerInstallMethod equivalent to the settings it replaced (installDockerIfMissing,
+    tryDockerRepository, tryDockerConvenienceScript), for settings files saved before. None for a
+    setting means it wasn't given (defaults: install, repository yes, convenience script no)."""
+
+    def as_bool(value, default):
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ("true", "yes", "y", "1", "on")
+
+    if not as_bool(install_if_missing, True):
+        return DockerInstallMethod.SKIP
+    repository = as_bool(try_repository, True)
+    script = as_bool(try_convenience_script, False)
+    if repository and script:
+        return DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT
+    if repository:
+        return DockerInstallMethod.REPOSITORY
+    if script:
+        return DockerInstallMethod.CONVENIENCE_SCRIPT
+    return DockerInstallMethod.SKIP
+
+
+# Docker Compose installation method constants (Linux): what to do if Compose is still missing
+#   after Docker is installed (installing Docker normally includes the Compose plugin)
 class DockerComposeInstallMethod(Enum):
-    GITHUB = "github"
-    SKIP = "skip"
+    GITHUB = "github"  # download it from Docker's GitHub releases
+    SKIP = "skip"  # don't install it
+
+
+DOCKER_COMPOSE_INSTALL_METHOD_LABELS = {
+    DockerComposeInstallMethod.GITHUB: "Download it from Docker Compose's GitHub releases",
+    DockerComposeInstallMethod.SKIP: "Don't install it",
+}
 
 
 # Image/Runtime handling constants

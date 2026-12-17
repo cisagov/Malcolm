@@ -55,6 +55,7 @@ from scripts.malcolm_common import (
     OPENSEARCH_DATA_CONTAINER_PATH,
     PCAP_DATA_CONTAINER_PATH,
     SURICATA_LOG_CONTAINER_PATH,
+    LoadComposeYamlSafe,
     YAMLDynamic,
 )
 from scripts.malcolm_utils import deep_get, get_main_script_path, same_file_or_dir, touch, unwrap_method
@@ -65,6 +66,8 @@ from scripts.installer.configs.configuration_items import (
     ALL_CONFIG_ITEMS_DICT,
     CONFIG_ITEM_DEFINITION_NAME_BY_KEY,
 )
+from scripts.installer.configs.menu_items import ALL_MENU_ITEMS_DICT
+from scripts.installer.core.menu_item import MenuItem
 from scripts.installer.configs.constants.constants import (
     COMPOSE_FILENAME,
     LABEL_MALCOLM_CERTRESOLVER,
@@ -83,7 +86,7 @@ from scripts.installer.configs.constants.constants import (
 )
 from scripts.installer.configs.constants.enums import ContainerRuntime, OpenPortsChoices
 from scripts.installer.utils.logger_utils import InstallerLogger
-from scripts.installer.core.config_item import ConfigItem
+from scripts.installer.core.config_item import ConfigItem, META_WRITE_ONLY, is_not_exported
 from scripts.installer.core.config_env_mapper import EnvMapper, EnvVariable
 from scripts.installer.utils.exceptions import (
     ConfigItemNotFoundError,
@@ -93,6 +96,10 @@ from scripts.installer.utils.exceptions import (
 )
 from scripts.installer.core.observable import ObservableStoreMixin
 from scripts.installer.core.transform_registry import apply_inbound
+from scripts.installer.core.profile_scope import (
+    choice_allowed_for_profile,
+    choice_value,
+)
 
 
 class LoadSource(IntEnum):
@@ -158,46 +165,96 @@ class MalcolmConfig(ObservableStoreMixin):
 
     def __init__(self):
         self.config_dir_loaded = None  # only set when items are loaded from .env files in a config_dir
+        # install.py --auth: only authentication is being configured (see enable_auth_only)
+        self.auth_only = False
+        # a line about the configuration around what's being configured, for the UIs' headers
+        self.context_note: Optional[str] = None
+        # write-only items (META_WRITE_ONLY) whose loaded .env files have something stored
+        self._stored_secrets: Dict[str, bool] = {}
         self.config_dir_written = None  # only set when items are written to .env files in a config_dir
         self._items: Dict[str, ConfigItem] = copy.deepcopy(ALL_CONFIG_ITEMS_DICT)
+        self._menu_items: Dict[str, MenuItem] = copy.deepcopy(ALL_MENU_ITEMS_DICT)
         self._env_mapper: EnvMapper = (
             EnvMapper()
         )  # contains the mapping of config items <--> environment variables as well as environment variables to .env files
         self._observers: Dict[str, List[Callable[[Any], None]]] = {}
+        self._visibility_listeners: Dict[str, List[Callable[[bool], None]]] = {}  # see observe_visibility
         self._modified_keys: List[str] = []  # list instead of a set to preserve change order for display
         self._parent_map: Dict[str, List[str]] = {}
+        self._expanded_menu_items: set[str] = set()  # Track which MenuItems are expanded
 
         # load state (see bulk_load and load_value)
         self._load_depth = 0  # > 0 while inside bulk_load()
         self._loaded_from: Dict[str, Tuple[LoadSource, str]] = {}  # key -> (source, detail) of the winning value
         self._loaded_values: Dict[str, Any] = {}  # key -> the winning value as loaded, before any rules ran
         self._loaded_keys: Set[str] = set()  # keys whose loaded value is protected from value rules
+        self._keys_being_set: Set[str] = set()  # keys whose set_value is still applying its rules
         self._load_issues: Dict[str, LoadIssue] = {}  # key -> problem with a value that couldn't be used
 
-        # all items default to visible unless overridden
+        # Set default visibility: items with MenuItem parents are hidden by default
+        # Top-level items (like MALCOLM_PROFILE) remain visible
+        menu_item_keys = set(self._menu_items.keys())
         for item in self._items.values():
-            item._visible = True
+            # If item has a MenuItem as parent, hide it by default
+            # Visibility rules will show it when conditions are met
+            if item.ui_parent and item.ui_parent in menu_item_keys:
+                item._visible = False
+            else:
+                item._visible = True
 
         # initialize declarative dependency system
         from scripts.installer.core.dependency_manager import DependencyManager
 
         self._dependency_manager = DependencyManager(self)
         self._dependency_manager.register_all_dependencies()
+        self.observe(KEY_CONFIG_ITEM_MALCOLM_PROFILE, lambda _value: self._enforce_profile_choice_scopes())
+        self._enforce_profile_choice_scopes()
+
+    def _enforce_profile_choice_scopes(self) -> None:
+        """Ensure profile-scoped select choices are valid for the active profile."""
+        profile = self.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE)
+        if not isinstance(profile, str) or not profile:
+            return
+
+        for key, item in self._items.items():
+            if not getattr(item, "choices", None):
+                continue
+            current_value = item.get_value()
+            if choice_allowed_for_profile(item, current_value, profile):
+                continue
+
+            allowed_values = []
+            for raw_choice in item.choices:
+                if choice_allowed_for_profile(item, raw_choice, profile):
+                    allowed_values.append(choice_value(raw_choice))
+
+            if allowed_values:
+                self.apply_default(key, allowed_values[0], ignore_errors=True)
 
     def _set_item_visible(self, key: str, visible: bool) -> None:
         """Set item visibility and propagate changes to dependents."""
 
+        # Check if it's a menu item or config item
         item = self._items.get(key)
-        if not item:
+        menu_item = self._menu_items.get(key) if not item else None
+
+        if not item and not menu_item:
             return
 
-        if item.is_visible == visible:
+        target_item = item if item else menu_item
+
+        if target_item.is_visible == visible:
             return
 
-        item.set_visible(visible)
+        target_item.set_visible(visible)
 
-        # ensure parent map entries exist for ad-hoc relationships
-        if item.ui_parent:
+        # Tell visibility listeners (the GUI) about the change. This is a separate channel from the value
+        #   observers: the dependency rules observe values, and firing them on visibility changes would
+        #   re-run value rules at points the rule engine doesn't expect.
+        self._notify_visibility_listeners(key, visible)
+
+        # For config items, ensure parent map entries exist for ad-hoc relationships
+        if item and item.ui_parent:
             children = self._parent_map.setdefault(item.ui_parent, [])
             if key not in children:
                 children.append(key)
@@ -288,6 +345,117 @@ class MalcolmConfig(ObservableStoreMixin):
         """
         return self._items.get(key)
 
+    def get_menu_item(self, key: str) -> Optional[MenuItem]:
+        """Get a MenuItem instance by its key.
+
+        Args:
+            key: Menu item key
+
+        Returns:
+            MenuItem instance or None if not found
+        """
+        return self._menu_items.get(key)
+
+    def is_menu_item_visible(self, key: str) -> bool:
+        """Check if a menu item should be shown.
+
+        A menu item is shown when its own visibility rule allows it and at least one item under it
+        (a config item, or a nested menu item that is itself shown) is visible, so a menu node with
+        nothing to show for the current settings is hidden without needing a rule of its own.
+
+        Args:
+            key: Menu item key
+
+        Returns:
+            True if the menu item should be visible, False otherwise
+        """
+        return self._menu_rule_visible(key) and self._menu_has_visible_child(key, set())
+
+    def _menu_rule_visible(self, key: str) -> bool:
+        """Visibility of a menu item according to its own rule only (what child propagation uses)."""
+        menu_item = self._menu_items.get(key)
+        return bool(menu_item and menu_item.is_visible)
+
+    def _menu_has_visible_child(self, key: str, seen: Set[str]) -> bool:
+        """True if any config item or shown menu item has this menu item as its UI parent."""
+        seen.add(key)
+        for child_key in self._parent_map.get(key, []):
+            child = self._items.get(child_key)
+            if child and child.is_visible:
+                return True
+        for child_key, child_menu in self._menu_items.items():
+            if (
+                (child_menu.ui_parent == key)
+                and (child_key not in seen)
+                and self._menu_rule_visible(child_key)
+                and self._menu_has_visible_child(child_key, seen)
+            ):
+                return True
+        return False
+
+    def get_all_menu_items(self) -> Dict[str, MenuItem]:
+        """Get all menu items.
+
+        Returns:
+            Dictionary of all menu items
+        """
+        return copy.deepcopy(self._menu_items)
+
+    def get_visible_menu_items(self) -> Dict[str, MenuItem]:
+        """Get all menu items that should be visible.
+
+        Returns:
+            Dictionary of visible menu items
+        """
+        visible_items = {}
+        for key, item in self._menu_items.items():
+            if self.is_menu_item_visible(key):
+                visible_items[key] = item
+        return visible_items
+
+    def is_menu_item_expanded(self, key: str) -> bool:
+        """Check if a menu item is expanded.
+
+        Args:
+            key: Menu item key
+
+        Returns:
+            True if the menu item is expanded, False otherwise
+        """
+        menu_item = self.get_menu_item(key)
+        if menu_item:
+            return menu_item.is_expanded
+        return key in self._expanded_menu_items
+
+    def set_menu_item_expanded(self, key: str, expanded: bool) -> None:
+        """Set the expanded state of a menu item.
+
+        Args:
+            key: Menu item key
+            expanded: Whether the menu item should be expanded
+        """
+        menu_item = self.get_menu_item(key)
+        if menu_item:
+            menu_item.set_expanded(expanded)
+            if expanded:
+                self._expanded_menu_items.add(key)
+            else:
+                self._expanded_menu_items.discard(key)
+
+    def toggle_menu_item_expanded(self, key: str) -> None:
+        """Toggle the expanded state of a menu item.
+
+        Args:
+            key: Menu item key
+        """
+        menu_item = self.get_menu_item(key)
+        if menu_item:
+            menu_item.toggle_expanded()
+            if menu_item.is_expanded:
+                self._expanded_menu_items.add(key)
+            else:
+                self._expanded_menu_items.discard(key)
+
     def get_value(self, key: str) -> Optional[Any]:
         """Get the current value of a configuration item.
 
@@ -320,6 +488,10 @@ class MalcolmConfig(ObservableStoreMixin):
         """
         item = self.get_item(key)
         return bool(item and item.is_modified) or (key in self._loaded_keys)
+
+    def is_being_set(self, key: str) -> bool:
+        """True while set_value(key) is still applying the rules that depend on it."""
+        return key in self._keys_being_set
 
     def release_to_rules(self, key: str) -> None:
         """Let a setting follow its value rules again after a forced rule replaced its value.
@@ -479,6 +651,10 @@ class MalcolmConfig(ObservableStoreMixin):
         else:
             item.value = value
 
+    def loaded_from(self, key: str) -> Optional[Tuple[LoadSource, str]]:
+        """(source, detail) the item's current loaded value came from, or None if no source supplied one."""
+        return self._loaded_from.get(key)
+
     def loggable_value(self, key: str, value: Any) -> Any:
         """The value as it may appear in a log or message (masked for password items)."""
         item = self.get_item(key)
@@ -546,7 +722,12 @@ class MalcolmConfig(ObservableStoreMixin):
             # the user has now chosen this value themselves, so any problem loading it no longer applies
             self._load_issues.pop(key, None)
 
-            self._notify_observers(key, item.get_value())
+            self._keys_being_set.add(key)
+            try:
+                self._notify_observers(key, item.get_value())
+                self._enforce_profile_choice_scopes()
+            finally:
+                self._keys_being_set.discard(key)
         except Exception as e:
             if ignore_errors:
                 InstallerLogger.error(f'Ignored exception setting "{key}"="{value}": "{e}"')
@@ -610,7 +791,12 @@ class MalcolmConfig(ObservableStoreMixin):
             else:
                 raise
 
-    def generate_env_files(self, config_dir: str, templates_dir: Optional[str] = None):
+    def generate_env_files(
+        self,
+        config_dir: str,
+        templates_dir: Optional[str] = None,
+        env_var_filter: Optional[Callable[[str, str], bool]] = None,
+    ):
         """Generate environment files from current configuration.
 
         Args:
@@ -657,6 +843,10 @@ class MalcolmConfig(ObservableStoreMixin):
         # iterate over all known environment variables
         for map_key, env_var_obj in self._env_mapper.env_var_by_map_key.items():
             value_to_write = None
+
+            # only the variables the caller wants written (e.g., authentication's, for --auth)
+            if env_var_filter and not env_var_filter(env_var_obj.file_name, env_var_obj.variable_name):
+                continue
 
             # gather the config items that map to this environment variable
             config_items = [self._items.get(item_key) for item_key in env_var_obj.config_items]
@@ -743,8 +933,110 @@ class MalcolmConfig(ObservableStoreMixin):
             env_values = self._collect_env_values(config_dir)
             candidates = self._build_candidates_from_env(env_values, source)
             self._apply_env_candidates(candidates, source)
+            self._note_stored_secrets(env_values)
         if source == LoadSource.ENV_FILES:
             self.config_dir_loaded = config_dir
+
+    def _note_stored_secrets(self, env_values: Dict[str, str]) -> None:
+        """Remember which write-only items have something stored in the loaded .env files."""
+        for key, item in self._items.items():
+            if env_var := item.metadata.get(META_WRITE_ONLY):
+                stored = str(env_values.get(env_var) or '')
+                # the .env.example templates hold placeholders like XXXX...== instead of a value
+                if stored and not all(c in 'xX=' for c in stored):
+                    self._stored_secrets[key] = True
+                else:
+                    self._stored_secrets.setdefault(key, False)
+
+    def enable_auth_only(self, context_note: Optional[str] = None) -> None:
+        """Set up for configuring authentication alone (install.py --auth).
+
+        The credentials Malcolm uses to reach other services (a remote NetBox's token, remote
+        OpenSearch accounts and whether their connections verify certificates) normally sit next to
+        those services' URLs; for this run they move to the end of the Authentication tab, the only
+        tab shown.
+        """
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_NETBOX_TOKEN,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+        )
+        from scripts.installer.configs.constants.menu_item_keys import KEY_MENU_ITEM_AUTHENTICATION
+
+        self.auth_only = True
+        self.context_note = context_note
+        for priority, key in enumerate(
+            (
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_SSL_VERIFY,
+                KEY_CONFIG_ITEM_NETBOX_TOKEN,
+            ),
+            start=80,
+        ):
+            if item := self.get_item(key):
+                item.ui_parent = KEY_MENU_ITEM_AUTHENTICATION
+                item.sort_priority = priority
+
+    def is_write_only(self, key: str) -> bool:
+        """Whether key is a write-only item (its stored value can't be read back)."""
+        item = self.get_item(key)
+        return bool(item and item.metadata.get(META_WRITE_ONLY))
+
+    def is_secret_stored(self, key: str) -> bool:
+        """For a write-only item: whether the loaded configuration already has a value stored."""
+        return bool(self._stored_secrets.get(key))
+
+    def load_from_auth_files(self, malcolm_path: str) -> None:
+        """Load the remote OpenSearch/Elasticsearch accounts from the .opensearch.*.curlrc files in
+        malcolm_path (they're kept there, not in .env files). Same precedence as .env files."""
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+            KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+        )
+        from scripts.malcolm_auth import read_curlrc
+
+        with self.bulk_load():
+            for instance, username_key, password_key in (
+                ('primary', KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD),
+                (
+                    'secondary',
+                    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+                    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+                ),
+            ):
+                # with a local primary OpenSearch, the primary file holds the internal account Malcolm
+                #   generated, which isn't a setting. Any other stored account is loaded whether or not
+                #   its setting is showing right now (e.g., a Hedgehog's, while forwarding is off), so
+                #   it's in hand if the setting comes back rather than taken to be blank
+                if (instance == 'primary') and self._uses_local_primary_opensearch():
+                    continue
+                file_name = f'.opensearch.{instance}.curlrc'
+                username, password, _ = read_curlrc(os.path.join(malcolm_path, file_name))
+                if username:
+                    self.load_value(username_key, username, LoadSource.ENV_FILES, file_name)
+                    self.load_value(password_key, password, LoadSource.ENV_FILES, file_name)
+
+    def _uses_local_primary_opensearch(self) -> bool:
+        from scripts.installer.configs.constants.configuration_item_keys import (
+            KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+        )
+        from scripts.installer.configs.constants.enums import SearchEngineMode
+        from scripts.malcolm_constants import PROFILE_HEDGEHOG
+
+        return (self.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE) != PROFILE_HEDGEHOG) and (
+            self.get_value(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE) == SearchEngineMode.OPENSEARCH_LOCAL.value
+        )
 
     def _collect_env_values(self, config_dir: str) -> Dict[str, str]:
         env_values: Dict[str, str] = {}
@@ -755,7 +1047,9 @@ class MalcolmConfig(ObservableStoreMixin):
                 if not os.path.exists(filepath):
                     continue
                 try:
-                    env_values.update(dotenv_lib.dotenv_values(filepath))
+                    # read values exactly as written: with interpolation, a ${VAR} in a value
+                    #   would be expanded from the installer's own environment and saved that way
+                    env_values.update(dotenv_lib.dotenv_values(filepath, interpolate=False))
                 except Exception as e:
                     InstallerLogger.warning(f"Could not read {filepath}: {e}")
                     # Continue to try and load from other files
@@ -879,12 +1173,12 @@ class MalcolmConfig(ObservableStoreMixin):
         if not compose_file_name or not os.path.isfile(compose_file_name):
             return None  # Nothing to load
 
-        if yamlImported := YAMLDynamic():
+        if YAMLDynamic():
             try:
-                with open(compose_file_name, 'r') as f, self.bulk_load():
-                    if compose_data := yamlImported.YAML(typ='safe', pure=True).load(f):
-                        # set settings from compose file, gracefully ignoring validation errors
-                        #   (meaning we'll just end up with the defaults)
+                with self.bulk_load():
+                    # cached: install.py may have parsed this file already (IsDockerComposeFile)
+                    if compose_data := LoadComposeYamlSafe(compose_file_name):
+                        # seed settings from compose file; invalid values fall through to defaults
 
                         # container runtime docker vs. podman
                         self._load_compose_value(
@@ -1152,6 +1446,31 @@ class MalcolmConfig(ObservableStoreMixin):
         if custom_path:
             self._load_compose_value(KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS, False)
 
+    def observe_visibility(self, key: str, callback: Callable[[bool], None]) -> None:
+        """Register a callback for changes to an item's (or menu item's) visibility.
+
+        Value observers registered with observe() are not called for visibility changes.
+        """
+        listeners = self._visibility_listeners.setdefault(key, [])
+        if callback not in listeners:
+            listeners.append(callback)
+
+    def unobserve_visibility(self, key: str, callback: Callable[[bool], None]) -> None:
+        """Remove a callback registered with observe_visibility."""
+        listeners = self._visibility_listeners.get(key)
+        if listeners and callback in listeners:
+            listeners.remove(callback)
+            if not listeners:
+                del self._visibility_listeners[key]
+
+    def _notify_visibility_listeners(self, key: str, visible: bool) -> None:
+        """Call the visibility listeners for a key. A failing listener is logged, not raised."""
+        for callback in list(self._visibility_listeners.get(key, [])):
+            try:
+                callback(visible)
+            except Exception as e:
+                InstallerLogger.error(f"Error in visibility listener for key '{key}': {e}")
+
     def _notify_observers(self, key: str, value: Any):
         """Notify all registered observers for a given key."""
         if key in self._observers:
@@ -1163,7 +1482,7 @@ class MalcolmConfig(ObservableStoreMixin):
                     raise DependencyError(f"Observer for {key} failed: {e}") from e
 
     def search_items(self, search_term: str) -> List[Dict[str, Any]]:
-        """Search for configuration items across key, label, question, and definition name.
+        """Search for configuration items and menu sections across key, label, question, and definition name.
 
         Args:
             search_term: The term to search for in item keys, labels, questions, or CONFIG_ITEM constants
@@ -1177,6 +1496,7 @@ class MalcolmConfig(ObservableStoreMixin):
             - 'dependency_chain': List of keys that need to be enabled for this item to be visible
             - 'definition_name': CONFIG_ITEM_* constant associated with the item
             - 'question': The prompt/question text tied to the item (may be empty)
+            - 'item_type': "config" for ConfigItems, "menu" for MenuItems (tab/section groupings)
         """
         search_term = search_term.lower()
         results = []
@@ -1195,7 +1515,6 @@ class MalcolmConfig(ObservableStoreMixin):
             if not any(search_term in target for target in search_targets if target):
                 continue
 
-            # Find dependency chain for invisible items
             dependency_chain = []
             if not item.is_visible:
                 dependency_chain = self._get_dependency_chain(key)
@@ -1209,6 +1528,27 @@ class MalcolmConfig(ObservableStoreMixin):
                     "dependency_chain": dependency_chain,
                     "definition_name": definition_name,
                     "question": question_text,
+                    "item_type": "config",
+                }
+            )
+
+        for key, menu_item in self._menu_items.items():
+            label_text = menu_item.label or ""
+            search_targets = (key.lower(), label_text.lower())
+
+            if not any(search_term in target for target in search_targets if target):
+                continue
+
+            results.append(
+                {
+                    "key": key,
+                    "label": menu_item.label,
+                    "visible": menu_item.is_visible,
+                    "ui_parent": menu_item.ui_parent,
+                    "dependency_chain": [],
+                    "definition_name": "",
+                    "question": "",
+                    "item_type": "menu",
                 }
             )
 
@@ -1239,11 +1579,31 @@ class MalcolmConfig(ObservableStoreMixin):
 
         return chain
 
+    def get_children(self, key: str) -> List[str]:
+        """Get list of config item keys that have this key as ui_parent.
+
+        Args:
+            key: Configuration item or menu item key
+
+        Returns:
+            List of config item keys that are direct children of this key
+        """
+        children = []
+        for item_key, item in self._items.items():
+            if item.ui_parent == key:
+                children.append(item_key)
+        return children
+
     def to_dict_values_only(self) -> Dict[str, Any]:
         """Convert configuration to a nested dictionary of keys and their current values."""
         output: Dict[str, Any] = {}
         for key, item in self._items.items():
             value = item.get_value()
+
+            # a write-only item's value is a new secret to store, and a one-shot item is a request
+            #   for one run; neither is part of the configuration
+            if is_not_exported(item):
+                continue
 
             # Skip None values and empty strings (for non-accept_blank items) to avoid validation issues on import
             if value is None or (isinstance(value, str) and value == "" and not item.accept_blank):

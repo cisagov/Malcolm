@@ -1,4 +1,4 @@
-FROM ghcr.io/idaholab/strelka/backend:malcolm@sha256:1031630fb712f941bc3d903c09e3d785d172bfbc000680a6d672d9d2f035cf29
+FROM ghcr.io/idaholab/strelka/backend:malcolm@sha256:aeecb14ff3a77e9a6e7d5bab99376847e5552773dcde6d4824da8129805888da
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"
@@ -27,7 +27,7 @@ ENV RULES_UPDATE_ENABLED=$RULES_UPDATE_ENABLED
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TERM=xterm
 
-ENV YQ_VERSION="4.54.3"
+ENV YQ_VERSION="4.55.1"
 ENV YQ_URL="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_"
 
 ENV JQ_VERSION="1.8.2"

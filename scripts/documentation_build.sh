@@ -118,6 +118,17 @@ pushd "$WORKDIR" >/dev/null 2>&1
 # if the revision commit has been specified, replace references to site.github.build_revision with it
 [[ -n "$REVISION" ]] && $FIND . -type f -name "*.md" -exec $SED -i "s/{{[[:space:]]*site.github.build_revision[[:space:]]*}}/$REVISION/g" "{}" \;
 
+# convert documentation PNG images to lossless WebP and rewrite references to them,
+#   in a throwaway container so the host doesn't need ImageMagick (or care whether it's v6 or v7)
+#   DOCS_IMAGES_EXCLUDE, DOCS_IMAGES_WEBP_METHOD and DOCS_IMAGES_JOBS pass through if set
+$DOCKER_BIN run --rm \
+  -v "$(pwd)":/site \
+  -v "$SCRIPT_PATH/../shared/bin/docs-convert-images.sh":/usr/local/bin/docs-convert-images.sh:ro \
+  -e DOCS_IMAGES_EXCLUDE -e DOCS_IMAGES_WEBP_METHOD -e DOCS_IMAGES_JOBS \
+  --entrypoint=/bin/sh \
+  alpine:3.25 \
+  -c "apk add --no-cache --quiet bash imagemagick imagemagick-webp sed && bash /usr/local/bin/docs-convert-images.sh $VERBOSE_FLAG /site"
+
 # Only load yq if we need to change _config.yml. A clean documentation build
 # should not make an unnecessary network request just to fetch the tool.
 if [[ -n "$REPOSITORY_NAME" || -n "$DEFAULT_BRANCH" || -n "$SITEMAP_URL" || -n "$MALCOLM_VERSION" ]]; then

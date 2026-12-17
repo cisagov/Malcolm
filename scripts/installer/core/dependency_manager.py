@@ -78,25 +78,29 @@ class DependencyManager:
         """Register a visibility dependency rule.
 
         Args:
-            item_key: The target configuration item key
+            item_key: The target configuration item or menu item key
             visibility_rule: The visibility rule specification
         """
         item = self.config.get_item(item_key)
-        if not item:
+        menu_item = self.config.get_menu_item(item_key) if not item else None
+        
+        if not item and not menu_item:
             InstallerLogger.warning(f"Cannot register visibility rule for unknown item: {item_key}")
             return
+        
+        target_item = item if item else menu_item
 
-        # Set UI parent if specified
-        if visibility_rule.ui_parent is not None:
+        # Set UI parent if specified (only for config items, not menu items)
+        if item and visibility_rule.ui_parent is not None:
             item.ui_parent = visibility_rule.ui_parent
-        elif not visibility_rule.is_top_level:
+        elif item and not visibility_rule.is_top_level:
             # For non-top-level items, set the first dependency as the parent
             if isinstance(visibility_rule.depends_on, list):
                 item.ui_parent = visibility_rule.depends_on[0]
             else:
                 item.ui_parent = visibility_rule.depends_on
 
-        if item.ui_parent:
+        if item and item.ui_parent:
             children = self.config._parent_map.setdefault(item.ui_parent, [])
             if item_key not in children:
                 children.append(item_key)
@@ -117,8 +121,21 @@ class DependencyManager:
                 else:
                     visible = bool(visibility_rule.condition)
 
-                if item.ui_parent and not self.config.is_item_visible(item.ui_parent):
-                    visible = False
+                # Check parent visibility (could be menu item or config item)
+                if item and item.ui_parent:
+                    parent_visible = (
+                        self.config._menu_rule_visible(item.ui_parent) 
+                        or self.config.is_item_visible(item.ui_parent)
+                    )
+                    if not parent_visible:
+                        visible = False
+                elif menu_item and menu_item.ui_parent:
+                    parent_visible = (
+                        self.config._menu_rule_visible(menu_item.ui_parent)
+                        or self.config.is_item_visible(menu_item.ui_parent)
+                    )
+                    if not parent_visible:
+                        visible = False
 
                 self.config._set_item_visible(item_key, visible)
 
@@ -155,6 +172,19 @@ class DependencyManager:
                 observer = self._visibility_observers.get(child_key)
                 if observer:
                     observer(None)
+        
+        # Also handle menu item children
+        for menu_key, menu_item in self.config._menu_items.items():
+            if menu_item.ui_parent == parent_key:
+                if not visible:
+                    self.config._set_item_visible(menu_key, False)
+                else:
+                    # Re-evaluate menu item visibility
+                    menu_dep = DEPENDENCY_CONFIG.get(menu_key)
+                    if menu_dep and menu_dep.visibility:
+                        observer = self._visibility_observers.get(menu_key)
+                        if observer:
+                            observer(None)
 
     def _register_value_rule(self, item_key: str, value_rule: ValueRule):
         """Register a value dependency rule.
@@ -182,8 +212,20 @@ class DependencyManager:
                 # while a load is in progress, rules wait for refresh_after_load()
                 if self.config.is_loading():
                     return
+                if value_rule.kind == RuleKind.DERIVED:
+                    # computed from the settings beneath it whoever set it last (turning live capture
+                    #   on yourself and then every capture method off turns it off), as at the end of
+                    #   a load; but not while it's being set itself, when the rules it sets off are
+                    #   still changing those settings one at a time
+                    if self.config.is_being_set(item_key):
+                        return
+                elif value_rule.kind == RuleKind.CASCADE and self.config.is_being_set(item_key):
+                    # the setting is being set to the value just chosen, and this cascade is one of
+                    #   that choice's own consequences (e.g., setting the threat feed cron with feeds
+                    #   off turns feeds on, and feeds' cascade would put the default cron back over it)
+                    return
                 # a value the user set, in this session or via a load, is left alone unless the rule is forced
-                if value_rule.only_if_unmodified and self.config.is_user_set(item_key):
+                elif value_rule.only_if_unmodified and self.config.is_user_set(item_key):
                     return
                 new_val = self._compute_rule_value(item_key, value_rule)
                 if new_val is not DEFAULT_VALUE_UNCHANGED:
@@ -252,7 +294,13 @@ class DependencyManager:
         for _ in range(MAX_REFRESH_PASSES):
             changed = False
             for item_key, value_rule in self._value_rules:
-                protects_user_value = value_rule.only_if_unmodified or (value_rule.kind == RuleKind.CASCADE)
+                if value_rule.kind == RuleKind.DERIVED:
+                    # computed from the settings beneath it whoever set it last, as value_observer
+                    #   does (only_if_unmodified, which DERIVED rules leave at its default, would
+                    #   otherwise keep a summary the user set in this session from following a load)
+                    protects_user_value = False
+                else:
+                    protects_user_value = value_rule.only_if_unmodified or (value_rule.kind == RuleKind.CASCADE)
                 if protects_user_value and self.config.is_user_set(item_key):
                     continue
                 new_val = self._compute_rule_value(item_key, value_rule)

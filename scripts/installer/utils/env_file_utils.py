@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, Iterator, Optional
 
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.core.config_env_mapper import EnvMapper
-from scripts.malcolm_utils import base64_decode_files_to_dir
+from scripts.malcolm_utils import base64_decode_files_to_dir, secure_secret_env_file
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -39,6 +39,10 @@ def staged_env_dir(output_dir: str) -> Iterator[str]:
     always writable and on the same filesystem (os.replace can't cross filesystems), and things that
     read the configuration (which look for *.env, skipping hidden directories) never see it. It is
     always removed.
+
+    Files holding secrets (auth.env, postgres.env, *-secret.env, ...) are made owner-only (0600)
+    before they're moved in, whether they're new (created from a template) or already existed.
+    Other files keep the mode they had.
     """
     output_dir = os.path.realpath(output_dir)
     staging_dir = tempfile.mkdtemp(prefix=".staging-", dir=output_dir)
@@ -47,7 +51,10 @@ def staged_env_dir(output_dir: str) -> Iterator[str]:
             shutil.copy2(env_file, staging_dir)  # copy2 keeps the file's permissions
         yield staging_dir
         for staged_file in glob.glob(os.path.join(staging_dir, "*.env")):
-            os.replace(staged_file, os.path.join(output_dir, os.path.basename(staged_file)))
+            target_file = os.path.join(output_dir, os.path.basename(staged_file))
+            if secure_secret_env_file(staged_file) and os.path.isfile(target_file):
+                InstallerLogger.info(f"Restricted {os.path.basename(staged_file)} to owner read/write")
+            os.replace(staged_file, target_file)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 
@@ -94,6 +101,7 @@ def write_configuration_files(
     output_dir: str,
     raw_envs: Optional[Dict[str, Any]] = None,
     extras: Optional[Iterable[str]] = None,
+    env_var_filter=None,
 ) -> None:
     """Save the configuration to the .env files in output_dir, all or nothing.
 
@@ -108,7 +116,7 @@ def write_configuration_files(
         if raw_envs:
             restored = restore_raw_env_files(raw_envs, staging_dir)
             InstallerLogger.info(f"Restored {restored} of {len(raw_envs)} .env file(s) from the imported settings file")
-        malcolm_config.generate_env_files(staging_dir)
+        malcolm_config.generate_env_files(staging_dir, env_var_filter=env_var_filter)
         if extras:
             apply_extra_env_settings(staging_dir, extras, malcolm_config.get_env_mapper())
     malcolm_config.config_dir_written = output_dir

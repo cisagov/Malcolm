@@ -20,7 +20,7 @@ from scripts.malcolm_constants import (
 from scripts.malcolm_utils import isipaddress
 
 from scripts.installer.configs.constants.enums import ContainerRuntime
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_DASHBOARDS_DARK_MODE,
     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
@@ -68,13 +68,13 @@ CONFIG_ITEM_DASHBOARDS_DARK_MODE = ConfigItem(
     widget_type=WidgetType.CHECKBOX,
 )
 
-CONFIG_ITEM_REACHBACK_REQUEST_ACL = ListOfStringsConfigItem(
+CONFIG_ITEM_REACHBACK_REQUEST_ACL = WordListConfigItem(
     key=KEY_CONFIG_ITEM_REACHBACK_REQUEST_ACL,
     label="Malcolm Reachback ACL",
     default_value=[],
     accept_blank=True,
     validator=lambda x: (isinstance(x, list) and all(isinstance(addr, str) and isipaddress(addr) for addr in x)),
-    question="Comma-separated list of IP addresses for ACL for artifact reachback from Malcolm",
+    question="IP addresses for the ACL for artifact reachback from Malcolm, separated by commas or spaces",
     widget_type=WidgetType.TEXT,
 )
 
