@@ -54,6 +54,9 @@ class InstallContext:
     # User confirmation
     user_confirmed_install: bool = False
 
+    # set once the save has updated the compose files, so the installation steps don't do it again
+    compose_files_updated: bool = field(default=False, init=False)
+
     # Installation ConfigItems - populated based on platform
     items: Dict[str, Any] = field(default_factory=dict)
     # Cached cross-store runtime inputs

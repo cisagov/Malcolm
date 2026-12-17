@@ -627,7 +627,9 @@ class LinuxInstaller(BaseInstaller):
             InstallerLogger.info("Dry run/config-only: would install Docker Compose")
 
         # 4) Compose files (shared)
-        if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
+        if getattr(ctx, "compose_files_updated", False):
+            InstallerLogger.info("Compose files were updated when the configuration was saved")
+        elif not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
             return False
 
         # 5) Linux tweaks (only in install mode)

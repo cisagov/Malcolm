@@ -99,6 +99,7 @@ from scripts.installer.ui.tui.tui_installer_ui import TUIInstallerUI
 from scripts.installer.utils.artifact_utils import decide_and_handle_artifacts
 from scripts.installer.utils.env_file_utils import write_configuration_files
 from scripts.installer.actions.auth_provisioning import ProvisionStatus, compose_context_for, provision_auth_files
+from scripts.installer.actions.shared import update_compose_files
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.utils.host_memory_preflight import (
     host_memory_check_applies,
@@ -1335,6 +1336,18 @@ def main():
             saved["error"] = f"Failed to save configuration to {dirs.output_dir}, no files were changed: {e}"
             InstallerLogger.error(saved["error"])
             return False
+
+        # the compose files hold settings too (restart policy, open ports, storage paths, Traefik, ...),
+        #   so they're updated right after the .env files, before the slower steps below: a save that's
+        #   interrupted while certificates are being made leaves the two matching, rather than new .env
+        #   files beside an old compose file that the next run would read back and keep
+        if update_compose_files(
+            malcolm_config, dirs.output_dir, parsed_args.malcolmComposeFile, platform_installer, install_context
+        ) == InstallerResult.FAILURE:
+            saved["error"] = f"The .env files in {dirs.output_dir} were saved, but the compose files could not be updated"
+            InstallerLogger.error(saved["error"])
+            return False
+        install_context.compose_files_updated = True
 
         # Adjust ownership if running as root
         puid = malcolm_config.get_value(KEY_CONFIG_ITEM_PROCESS_USER_ID) or SYSTEM_INFO.get(
