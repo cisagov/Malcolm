@@ -289,7 +289,13 @@ class DependencyManager:
         for _ in range(MAX_REFRESH_PASSES):
             changed = False
             for item_key, value_rule in self._value_rules:
-                protects_user_value = value_rule.only_if_unmodified or (value_rule.kind == RuleKind.CASCADE)
+                if value_rule.kind == RuleKind.DERIVED:
+                    # computed from the settings beneath it whoever set it last, as value_observer
+                    #   does (only_if_unmodified, which DERIVED rules leave at its default, would
+                    #   otherwise keep a summary the user set in this session from following a load)
+                    protects_user_value = False
+                else:
+                    protects_user_value = value_rule.only_if_unmodified or (value_rule.kind == RuleKind.CASCADE)
                 if protects_user_value and self.config.is_user_set(item_key):
                     continue
                 new_val = self._compute_rule_value(item_key, value_rule)
