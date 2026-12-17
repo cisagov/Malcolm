@@ -57,6 +57,10 @@ class InstallContext:
     # set once the save has updated the compose files, so the installation steps don't do it again
     compose_files_updated: bool = field(default=False, init=False)
 
+    # a container images archive to load once the container runtime is installed (chosen with a
+    #   Malcolm tarball, or named with --image-file)
+    image_archive: Optional[str] = field(default=None, init=False)
+
     # Installation ConfigItems - populated based on platform
     items: Dict[str, Any] = field(default_factory=dict)
     # Cached cross-store runtime inputs

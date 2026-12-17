@@ -284,10 +284,10 @@ def create_config_item_widget(
             input_widget = _create_password_entry(widget_frame, key, item, malcolm_config)
         else:
             input_widget = _create_entry(widget_frame, key, item, malcolm_config, is_password=True)
-    elif item.widget_type == WidgetType.SELECT:
+    elif item.widget_type in (WidgetType.SELECT, WidgetType.RADIO):
+        # RADIO has no rendering of its own (yet): a setting that asks for it gets the dropdown, which
+        #   handles choices fully (filtered by profile, display text, confirmation, errors)
         input_widget = _create_dropdown(widget_frame, key, item, malcolm_config, accent_colors, confirm_change)
-    elif item.widget_type == WidgetType.RADIO:
-        input_widget = _create_radio_group(widget_frame, key, item, malcolm_config, accent_colors)
     elif item.widget_type == WidgetType.NUMBER:
         input_widget = _create_number_entry(widget_frame, key, item, malcolm_config)
     elif item.widget_type == WidgetType.DIRECTORY:
@@ -711,122 +711,6 @@ def _create_dropdown(
     container.pack(fill="x", expand=True)
 
     return dropdown
-
-
-def _create_radio_group(
-    parent: customtkinter.CTkFrame,
-    key: str,
-    item: "ConfigItem",
-    malcolm_config: "MalcolmConfig",
-    accent_colors: Optional[dict] = None,
-):
-    """Create radio button group with two-way binding and inline error display."""
-    choices = item.choices
-    if not choices and isinstance(item.default_value, bool):
-        choices = [(True, "Yes"), (False, "No")]
-
-    if not choices:
-        return
-
-    container = customtkinter.CTkFrame(parent, **LAYOUT_FRAME)
-
-    value_map = {}
-    var = customtkinter.StringVar(value=str(item.get_value()))
-    _updating = [False]  # Guard flag to prevent observer loops
-
-    # Radio buttons container
-    radio_container = customtkinter.CTkFrame(container, **LAYOUT_FRAME)
-    radio_container.grid(row=0, column=0, sticky="w")
-
-    # Store all radio buttons for visibility control
-    radio_buttons = []
-
-    def on_change():
-        if _updating[0]:
-            return
-        selected_key = var.get()
-        new_value = value_map.get(selected_key, selected_key)
-        _handle_set_value(radio_buttons[0] if radio_buttons else None, error_label, key, new_value, malcolm_config)
-
-    for choice in choices:
-        if isinstance(choice, tuple) and len(choice) >= 2:
-            raw_value, label = choice[0], choice[1]
-        else:
-            raw_value, label = choice, str(choice)
-        value_map[str(raw_value)] = raw_value
-
-        # Apply accent colors if provided
-        radio_kwargs = {
-            "text": str(label),
-            "variable": var,
-            "value": str(raw_value),
-            "command": on_change,
-        }
-        if accent_colors:
-            radio_kwargs["fg_color"] = accent_colors.get("primary")
-            radio_kwargs["hover_color"] = accent_colors.get("hover")
-
-        radio = customtkinter.CTkRadioButton(radio_container, **radio_kwargs)
-        radio.pack(side="left", padx=(0, 12))
-        radio_buttons.append(radio)
-
-    # Error label below radio group
-    error_label = customtkinter.CTkLabel(
-        container,
-        text="",
-        font=("", 10),
-        anchor="w"
-    )
-    error_label.grid(row=1, column=0, sticky="w", padx=(5, 0))
-    error_label.grid_remove()  # Hidden by default
-
-    if hasattr(malcolm_config, 'observe'):
-        def update_from_model(value):
-            _updating[0] = True
-            var.set(str(malcolm_config.get_value(key)))
-            _updating[0] = False
-
-        observe_while_alive(malcolm_config, key, container, update_from_model)
-
-    # Set up visibility observer for entire radio group
-    if radio_buttons:
-        def on_visibility_change(_):
-            """Update state and tooltip for entire radio group."""
-            visible = malcolm_config.is_item_visible(key)
-
-            for radio in radio_buttons:
-                if visible:
-                    # Enable all radio buttons
-                    radio.configure(state="normal")
-                else:
-                    # Disable all radio buttons
-                    radio.configure(state="disabled")
-
-            # Tooltip only on first radio button (logical group indicator)
-            first_radio = radio_buttons[0]
-            if visible:
-                remove_tooltip(first_radio)
-            else:
-                # Get dependency info to explain why disabled
-                dep_info = malcolm_config.get_dependency_info(key)
-                if dep_info.get("has_visibility_rule"):
-                    depends_on = dep_info.get("visibility_depends_on")
-                    if isinstance(depends_on, list):
-                        depends_str = ", ".join(depends_on)
-                    else:
-                        depends_str = str(depends_on)
-
-                    tooltip_text = f"Disabled: depends on {depends_str}"
-                    add_tooltip(first_radio, tooltip_text)
-
-        if hasattr(malcolm_config, 'observe_visibility'):
-            observe_visibility_while_alive(malcolm_config, key, container, on_visibility_change)
-            on_visibility_change(None)
-
-    container.pack(anchor="w")
-
-    # Return first radio button for focus
-    return radio_buttons[0] if radio_buttons else None
 
 
 def _create_number_entry(

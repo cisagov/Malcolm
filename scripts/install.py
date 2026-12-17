@@ -778,10 +778,12 @@ def python_dialog_available() -> bool:
     if not DoDynamicImport("dialog", "pythondialog"):
         return False
     try:
-        from scripts.malcolm_common import DialogInit, MainDialog
+        import scripts.malcolm_common as malcolm_common
 
-        DialogInit()
-        return MainDialog is not None
+        malcolm_common.DialogInit()
+        # read from the module: DialogInit sets the module's MainDialog, which a name imported
+        #   from it beforehand wouldn't follow
+        return malcolm_common.MainDialog is not None
     except Exception:
         return False
 
@@ -811,7 +813,7 @@ def determine_presentation_mode(parsed_args: argparse.Namespace) -> Presentation
     if parsed_args.dui:
         if python_dialog_available():
             return PresentationMode.MODE_DUI
-        raise RuntimeError("DUI mode was requested but python-dialog is not available")
+        raise RuntimeError("DUI mode was requested but python-dialog or the dialog program is not available")
 
     if parsed_args.gui:
         # asked for explicitly: only the libraries are checked; Tk reports any display problem
@@ -1113,11 +1115,19 @@ def main():
             if os.path.isfile(new_installer_py):
                 # exec the new installer and abandon this one (replace the process)
                 cleaned_argv = remove_malcolm_file_args(sys.argv[1:])
-                # send something bogus that doesn't exist for --malcolm-file/--image-file so we don't loop
+                # something bogus that doesn't exist for --malcolm-file, so the new installer knows
+                #   the tarball is handled and doesn't look for anything; the images archive chosen
+                #   here (if any) goes by its path, for its installation steps to load (bogus too
+                #   when there's none, so it isn't asked about again)
                 cleaned_argv.extend(["--malcolm-file", secrets.token_hex(32)])
-                cleaned_argv.extend(["--image-file", secrets.token_hex(32)])
+                cleaned_argv.extend(["--image-file", os.path.abspath(sel_i) if sel_i else secrets.token_hex(32)])
+                # what this one logged (held back by the terminal UIs until the end) would go with it
+                InstallerLogger.flush_buffer_to_console()
                 os.execv(sys.executable, [sys.executable, new_installer_py, *cleaned_argv])
         return
+
+    if sel_i:
+        install_context.image_archive = sel_i
 
     if cfg_override:
         dirs.output_dir = cfg_override
@@ -1536,6 +1546,18 @@ def main():
         )
         sys.exit(1)
 
+    # a step that failed fails the run, as the save and provisioning do above, so an unattended
+    #   install (or anything else running the installer) can tell from its exit status
+    if not install_ok:
+        if control_flow.is_dry_run():
+            failed = "Dry run: a step failed (see the messages above)"
+        elif control_flow.is_config_only():
+            failed = "The configuration was saved, but a step that followed failed (see the messages above)"
+        else:
+            failed = "Installation failed (see the messages above)"
+        InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, failed)
+        sys.exit(1)
+
     # report final status according to control flow
     if control_flow.is_dry_run():
         InstallerLogger.end(
@@ -1550,14 +1572,11 @@ def main():
             "Configuration-only: installation steps skipped",
         )
     else:
-        if install_ok:
-            InstallerLogger.end(
-                "INSTALLER",
-                InstallerResult.SUCCESS,
-                "Installation completed successfully",
-            )
-        else:
-            InstallerLogger.end("INSTALLER", InstallerResult.FAILURE, "Installation failed")
+        InstallerLogger.end(
+            "INSTALLER",
+            InstallerResult.SUCCESS,
+            "Installation completed successfully",
+        )
 
 
 def _save_terminal_settings():
