@@ -52,6 +52,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_URL,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL,
     KEY_CONFIG_ITEM_PCAP_IFACE,
     KEY_CONFIG_ITEM_PCAP_NETSNIFF,
@@ -189,6 +190,14 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
 
 
 def _validate_secondary_remote(malcolm_config, add_issue) -> None:
+    # the secondary store's type is blank until one is chosen, and without one nothing is written
+    #   (OPENSEARCH_SECONDARY is empty), so the store would quietly be off again after a reload
+    if malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE):
+        if not _is_non_empty_str(malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE)):
+            add_issue(
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+                "Required when forwarding logs to a remote secondary store",
+            )
     if malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL):
         sval = malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL)
         if not _is_non_empty_str(sval):
@@ -343,7 +352,7 @@ def validate_required(malcolm_config, include_admin_account: bool = True) -> Lis
     except Exception as e:
         InstallerLogger.error(f"Error validating configuration (_validate_local_vs_remote_urls): {e}")
 
-    # 2) Secondary remote -> require URL (enforced by visibility)
+    # 2) Secondary document store -> require its type, then a remote one's URL (enforced by visibility)
     try:
         _validate_secondary_remote(malcolm_config, add_issue)
     except Exception as e:
