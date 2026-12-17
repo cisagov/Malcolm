@@ -129,6 +129,7 @@ from scripts.installer.configs.constants.constants import (
 )
 from scripts.installer.configs.constants.enums import InstallerResult, OpenPortsChoices
 from scripts.installer.utils import InstallerLogger
+from scripts.installer.utils.file_utils import extract_image_files
 
 
 def filesystem_prepare(malcolm_config, config_dir: str, platform, ctx) -> InstallerResult:
@@ -659,12 +660,24 @@ def perform_docker_operations(malcolm_config, config_dir: str, platform, ctx) ->
         if profile:
             InstallerLogger.info(f"Malcolm profile: {profile}")
 
+        image_archive = getattr(ctx, "image_archive", None)
         if platform.is_dry_run():
+            if image_archive:
+                InstallerLogger.info(f"Dry run: would load container images from {os.path.basename(image_archive)}")
             InstallerLogger.info("Dry run: would perform Docker image operations and compose actions")
             InstallerLogger.info("Dry run: would pull images using compose")
             InstallerLogger.info("Dry run: would start Malcolm with 'compose up -d'")
             return InstallerResult.SKIPPED, "Docker operations skipped (dry run)"
 
+        if image_archive:
+            # loaded here, with the container runtime installed by now; failing is a warning only,
+            #   since the images can still be pulled or loaded later
+            InstallerLogger.info("Loading container images from archive... This may take several minutes.")
+            if not extract_image_files(image_archive, os.path.dirname(config_dir), runtime_bin):
+                InstallerLogger.warning(
+                    f"Container images from {os.path.basename(image_archive)} weren't loaded; continuing. "
+                    f"They can be loaded later with: {runtime_bin} load -i {image_archive}"
+                )
         compose_cmd: Optional[List[str]] = None
         if os.path.isfile(compose_file):
             pull_requested = bool(ctx.pull_malcolm_images)
