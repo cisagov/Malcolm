@@ -32,10 +32,63 @@ from scripts.installer.configs.constants.enums import (
     FileExtractionMode,
     SearchEngineMode,
     NetboxMode,
+    NginxAuthMode,
     OpenPortsChoices,
 )
 
 from scripts.installer.configs.constants.configuration_item_keys import *
+from scripts.installer.configs.constants.menu_item_keys import (
+    KEY_MENU_ITEM_NETWORK,
+    KEY_MENU_ITEM_ANALYSIS,
+    KEY_MENU_ITEM_ANALYSIS_HISTORICAL,
+    KEY_MENU_ITEM_ANALYSIS_ARKIME,
+    KEY_MENU_ITEM_ANALYSIS_ZEEK,
+    KEY_MENU_ITEM_ANALYSIS_SURICATA,
+    KEY_MENU_ITEM_STORAGE,
+    KEY_MENU_ITEM_ENRICHMENT,
+    KEY_MENU_ITEM_ENRICHMENT_NETBOX,
+    KEY_MENU_ITEM_RUNTIME_SETTINGS,
+    KEY_MENU_ITEM_RUNTIME_CONTAINERS,
+    KEY_MENU_ITEM_RUNTIME_RESOURCES,
+    KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE,
+    KEY_MENU_ITEM_AUTHENTICATION,
+    KEY_MENU_ITEM_AUTHENTICATION_ARKIME,
+    KEY_MENU_ITEM_AUTHENTICATION_EMAIL,
+    KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
+)
+
+# authentication methods that use Keycloak (embedded or remote)
+KEYCLOAK_AUTH_MODES = frozenset((NginxAuthMode.KEYCLOAK.value, NginxAuthMode.KEYCLOAK_REMOTE.value))
+# authentication methods that use the local administrator account
+ADMIN_ACCOUNT_AUTH_MODES = frozenset(m.value for m in NginxAuthMode if m != NginxAuthMode.NO_AUTHENTICATION)
+REMOTE_SEARCH_ENGINE_MODES = frozenset(
+    (SearchEngineMode.OPENSEARCH_REMOTE.value, SearchEngineMode.ELASTICSEARCH_REMOTE.value)
+)
+
+
+def primary_opensearch_account_used(profile, mode, forward_logs=True) -> bool:
+    """A Hedgehog's primary is the Malcolm it forwards to; a Malcolm with a remote primary logs in
+    to it. A local primary OpenSearch uses an internal account Malcolm generates instead. A sensor
+    that forwards nothing reaches no OpenSearch at all (auth provisioning writes the placeholder
+    .opensearch.primary.curlrc that startup still checks for).
+
+    Forwarding is only ever off on the Hedgehog profile (an invariant rule keeps it on for Malcolm),
+    but this answers no for either profile when it's off, so the GUI greys these settings out
+    instead of taking them to belong to the other profile and leaving them out of the tab.
+    """
+    if not forward_logs:
+        return False
+    return (profile == PROFILE_HEDGEHOG) or (mode != SearchEngineMode.OPENSEARCH_LOCAL.value)
+
+
+def secondary_opensearch_account_used(profile, enabled, mode) -> bool:
+    return (profile == PROFILE_MALCOLM) and bool(enabled) and (mode in REMOTE_SEARCH_ENGINE_MODES)
+
+
+def _malcolm_auth_mode_in(*modes):
+    """Visibility condition: the Malcolm profile with one of these authentication methods."""
+    allowed = frozenset(modes)
+    return lambda profile, mode: (profile == PROFILE_MALCOLM) and (mode in allowed)
 
 
 @dataclass
@@ -124,112 +177,236 @@ DEFAULT_VALUE_UNCHANGED = _UnchangedType()
 
 DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
+    # MENU ITEM VISIBILITY RULES
+    # -------------------------------------------------------------------------
+    KEY_MENU_ITEM_NETWORK: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_ANALYSIS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_ANALYSIS_HISTORICAL: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        )
+    ),
+    KEY_MENU_ITEM_ANALYSIS_ARKIME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # both profiles; hidden automatically when nothing under it is visible
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        )
+    ),
+    KEY_MENU_ITEM_ANALYSIS_ZEEK: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # both profiles; hidden automatically when nothing under it is visible
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        )
+    ),
+    KEY_MENU_ITEM_ANALYSIS_SURICATA: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # both profiles; hidden automatically when nothing under it is visible
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        )
+    ),
+    KEY_MENU_ITEM_STORAGE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_ENRICHMENT: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_ENRICHMENT_NETBOX: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # Always visible, parent relationship handled via ui_parent
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT,
+        )
+    ),
+    KEY_MENU_ITEM_RUNTIME_SETTINGS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_RUNTIME_CONTAINERS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # Always visible, parent relationship handled via ui_parent
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_SETTINGS,
+        )
+    ),
+    KEY_MENU_ITEM_RUNTIME_RESOURCES: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_SETTINGS,
+        )
+    ),
+    KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # Always visible, parent relationship handled via ui_parent
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_SETTINGS,
+        )
+    ),
+    KEY_MENU_ITEM_AUTHENTICATION: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    KEY_MENU_ITEM_AUTHENTICATION_ARKIME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # both profiles
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        )
+    ),
+    # OpenSearch Alerting's email accounts live in the local OpenSearch's keystore
+    KEY_MENU_ITEM_AUTHENTICATION_EMAIL: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            condition=lambda profile, mode: (profile == PROFILE_MALCOLM)
+            and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value),
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        )
+    ),
+    KEY_MENU_ITEM_MALCOLM_OS_PLATFORM: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,  # System-level, not config-dependent
+            condition=SYSTEM_INFO["malcolm_iso_install"],
+            is_top_level=True,
+        )
+    ),
+    # -------------------------------------------------------------------------
     # PROFILE AND RUNTIME DEPENDENCIES
     # -------------------------------------------------------------------------
     KEY_CONFIG_ITEM_PROCESS_USER_ID: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
             condition=lambda runtime: bool(runtime) and (not SYSTEM_INFO["malcolm_iso_install"]),
-            ui_parent=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
     KEY_CONFIG_ITEM_PROCESS_GROUP_ID: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
             condition=lambda runtime: bool(runtime) and (not SYSTEM_INFO["malcolm_iso_install"]),
-            ui_parent=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
             condition=lambda _runtime: True,
-            ui_parent=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
     KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_RUNTIME_BIN,
             condition=lambda _runtime: True,
-            ui_parent=KEY_CONFIG_ITEM_RUNTIME_BIN,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
         )
     ),
-    # Malcolm profile top-level items
+    # Network menu items
     KEY_CONFIG_ITEM_NGINX_SSL: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         )
     ),
     KEY_CONFIG_ITEM_NGINX_RESOLVER_IPV4: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         )
     ),
     KEY_CONFIG_ITEM_NGINX_RESOLVER_IPV6: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         )
     ),
     KEY_CONFIG_ITEM_USE_DEFAULT_STORAGE_LOCATIONS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=None,
             condition=True,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_STORAGE,
         )
     ),
     KEY_CONFIG_ITEM_TRAEFIK_LABELS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: (profile == PROFILE_MALCOLM) and (not SYSTEM_INFO["malcolm_iso_install"]),
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         )
     ),
     KEY_CONFIG_ITEM_REVERSE_DNS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT,
         )
     ),
     KEY_CONFIG_ITEM_AUTO_OUI: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT,
         )
     ),
     KEY_CONFIG_ITEM_AUTO_FREQ: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT,
         )
     ),
     KEY_CONFIG_ITEM_AUTO_ZEEK_COMMUNITY_ID: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT,
         )
     ),
     KEY_CONFIG_ITEM_OPEN_PORTS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         ),
     ),
     KEY_CONFIG_ITEM_NETBOX_MODE: DependencySpec(
         visibility=VisibilityRule(
             depends_on=None,
             condition=True,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT_NETBOX,
         ),
         # NetBox mode only matters for the Malcolm profile. Hedgehog sends its NetBox site name along with
         #   its data, but that setting's visibility depends on the profile alone, so Hedgehog leaves this be.
@@ -245,7 +422,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_STORAGE,
         )
     ),
     KEY_CONFIG_ITEM_CLEAN_UP_OLD_ARTIFACTS: DependencySpec(
@@ -253,7 +430,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             depends_on=None,
             # actually visible in both profiles, as "hedgehog mode" arkime viewer manages PCAP too
             condition=True,
-            is_top_level=True,
+            ui_parent=KEY_MENU_ITEM_STORAGE,
         ),
         value=ValueRule(
             kind=RuleKind.DERIVED,
@@ -274,12 +451,12 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             ),
         ),
     ),
-    # Hedgehog profile items
+    # Hedgehog profile items (visible only in Hedgehog mode, shown in Network tab)
     KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_HEDGEHOG,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_NETWORK,
         ),
         value=ValueRule(
             kind=RuleKind.INVARIANT,
@@ -293,7 +470,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_HEDGEHOG,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST,
         ),
         value=[
             # the Malcolm profile always uses its own Logstash
@@ -321,7 +498,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: (profile == PROFILE_HEDGEHOG) and SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
         value=[
             # the reachback ACL only exists for a Hedgehog installed from the ISO
@@ -351,70 +528,70 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_AUDITLOG: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_CPU: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_DF: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_DISK: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_KMSG: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_MEM: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_NETWORK: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_SYSTEMD: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_AUX_FW_THERMAL: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=SYSTEM_INFO["malcolm_iso_install"],
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_MALCOLM_OS_PLATFORM,
         ),
     ),
     KEY_CONFIG_ITEM_TRAEFIK_HOST: DependencySpec(
@@ -454,14 +631,14 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile in (PROFILE_HEDGEHOG, PROFILE_MALCOLM),
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
         )
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE: DependencySpec(
         visibility=VisibilityRule(
             depends_on=None,
             condition=True,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE,
         ),
         value=[
             # Hedgehog doesn't run OpenSearch, so it can't use a local one (remote OpenSearch or
@@ -478,34 +655,30 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 default_value=SearchEngineMode.OPENSEARCH_REMOTE.value,
                 only_if_unmodified=False,
             ),
-            # the Malcolm profile starts out with its own OpenSearch (remote can be chosen instead)
+            # switching to the Malcolm profile starts it out with its own OpenSearch (remote can be
+            #   chosen after), like the other settings Hedgehog changes. Forced, because a Hedgehog
+            #   configuration that was saved and loaded again has a remote store nobody chose here.
             ValueRule(
                 kind=RuleKind.CASCADE,
                 depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
                 condition=lambda profile: profile == PROFILE_MALCOLM,
                 default_value=SearchEngineMode.OPENSEARCH_LOCAL.value,
+                only_if_unmodified=False,
             ),
         ],
-    ),
-    KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE: DependencySpec(
-        visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
-            condition=lambda profile: profile == PROFILE_MALCOLM,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
-        )
     ),
     KEY_CONFIG_ITEM_LS_MEMORY: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
         ),
     ),
     KEY_CONFIG_ITEM_LS_WORKERS: DependencySpec(
         visibility=VisibilityRule(
             depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             condition=lambda profile: profile == PROFILE_MALCOLM,
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
         ),
     ),
     # -------------------------------------------------------------------------
@@ -513,12 +686,21 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_SSL_VERIFY: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
-            condition=lambda mode: mode
-            in [
-                SearchEngineMode.OPENSEARCH_REMOTE.value,
-                SearchEngineMode.ELASTICSEARCH_REMOTE.value,
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
             ],
+            condition=lambda profile, mode, forward_logs: (
+                primary_opensearch_account_used(profile, mode, forward_logs)
+                and (
+                    mode
+                    in [
+                        SearchEngineMode.OPENSEARCH_REMOTE.value,
+                        SearchEngineMode.ELASTICSEARCH_REMOTE.value,
+                    ]
+                )
+            ),
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         )
     ),
@@ -539,18 +721,32 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda profile, mode: (
                 (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
             ),
-            ui_parent=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_RESOURCES,
         ),
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
-            condition=lambda profile, mode: (
-                (profile == PROFILE_HEDGEHOG) or (mode != SearchEngineMode.OPENSEARCH_LOCAL.value)
-            ),
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
+            condition=primary_opensearch_account_used,
             ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
         ),
         value=[
+            # a sensor that forwards nothing has no OpenSearch to reach (the auth provisioning step
+            #   clears OPENSEARCH_URL too, since install.py --auth doesn't write that variable)
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=[
+                    KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+                ],
+                condition=lambda profile, forward_logs: (profile == PROFILE_HEDGEHOG) and (not bool(forward_logs)),
+                default_value="",
+                only_if_unmodified=False,
+            ),
             # the Malcolm profile with local OpenSearch always uses its own OpenSearch
             ValueRule(
                 kind=RuleKind.INVARIANT,
@@ -564,21 +760,70 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 default_value=LOCAL_OPENSEARCH_URL,
                 only_if_unmodified=False,
             ),
-            # remote OpenSearch starts from the remote Malcolm host (the URL can be changed)
+            # remote OpenSearch starts from the remote Malcolm host (the URL can be changed); not on a
+            #   sensor that forwards nothing, which can still have that host for its reachback ACL.
+            #   Turning forwarding back on fills the URL in again from the host.
             ValueRule(
                 kind=RuleKind.CASCADE,
                 depends_on=[
                     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
                     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
                     KEY_CONFIG_ITEM_REMOTE_MALCOLM_HOST,
+                    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
                 ],
-                condition=lambda _profile, mode, malcolm_host: (
-                    bool(malcolm_host) and (mode == SearchEngineMode.OPENSEARCH_REMOTE.value)
+                condition=lambda _profile, mode, malcolm_host, forward_logs: (
+                    bool(malcolm_host) and (mode == SearchEngineMode.OPENSEARCH_REMOTE.value) and bool(forward_logs)
                 ),
-                default_value=lambda _profile, _mode, malcolm_host: f"https://{malcolm_host}:{SERVICE_PORT_OSMALCOLM}",
+                default_value=lambda _profile, _mode, malcolm_host, _forward_logs: (
+                    f"https://{malcolm_host}:{SERVICE_PORT_OSMALCOLM}"
+                ),
                 only_if_unmodified=False,
             ),
         ],
+    ),
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
+            condition=primary_opensearch_account_used,
+            ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS,
+            ],
+            condition=primary_opensearch_account_used,
+            ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+            ],
+            condition=secondary_opensearch_account_used,
+            ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE,
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+            ],
+            condition=secondary_opensearch_account_used,
+            ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+        )
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL: DependencySpec(
         visibility=VisibilityRule(
@@ -597,7 +842,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda profile, mode: (
                 (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.ELASTICSEARCH_REMOTE.value)
             ),
-            ui_parent=KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE,
         ),
         value=ValueRule(
             kind=RuleKind.INVARIANT,
@@ -618,6 +863,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda profile, mode: (
                 profile == PROFILE_MALCOLM and mode != SearchEngineMode.ELASTICSEARCH_REMOTE.value
             ),
+            ui_parent=KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE,
         )
     ),
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE: DependencySpec(
@@ -625,6 +871,13 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             depends_on=KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE,
             condition=lambda enabled: bool(enabled),
             ui_parent=KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE,
+        )
+    ),
+    KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_DOCUMENT_STORE,
         )
     ),
     # Index management
@@ -675,6 +928,11 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     # Parent item: automatically enabled when any capture/analysis method is enabled
     KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        ),
         value=ValueRule(
             kind=RuleKind.DERIVED,
             depends_on=[
@@ -793,6 +1051,21 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 default_value=False,
                 only_if_unmodified=False,
             ),
+            # Arkime captures live traffic itself only for Hedgehog or remote OpenSearch (with local
+            #   OpenSearch, Malcolm's Arkime reads the PCAP files netsniff-ng or tcpdump write), so
+            #   switching to Malcolm with local OpenSearch turns it off even if it was loaded on
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=[
+                    KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+                ],
+                condition=lambda profile, mode: (
+                    (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
+                ),
+                default_value=False,
+                only_if_unmodified=False,
+            ),
             # with live capture on, Arkime is the default capture engine for Hedgehog or remote OpenSearch,
             #   unless netsniff-ng or tcpdump has been chosen
             ValueRule(
@@ -868,12 +1141,22 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda enabled: bool(enabled),
             ui_parent=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
         ),
-        value=ValueRule(
-            kind=RuleKind.CASCADE,
-            depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
-            condition=lambda enabled: bool(enabled),
-            default_value=True,
-        ),
+        value=[
+            # no capture statistics without live capture (as for the capture engines)
+            ValueRule(
+                kind=RuleKind.INVARIANT,
+                depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
+                condition=lambda enabled: not bool(enabled),
+                default_value=False,
+                only_if_unmodified=False,
+            ),
+            ValueRule(
+                kind=RuleKind.CASCADE,
+                depends_on=KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
+                condition=lambda enabled: bool(enabled),
+                default_value=True,
+            ),
+        ],
     ),
     # Live Arkime node host (Malcolm profile + live arkime enabled)
     KEY_CONFIG_ITEM_LIVE_ARKIME_NODE_HOST: DependencySpec(
@@ -903,7 +1186,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTO_ARKIME],
             condition=lambda profile, _auto_arkime: profile == PROFILE_MALCOLM,
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ARKIME,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_ARKIME,
         ),
         value=[
             # Hedgehog never exposes WISE
@@ -928,7 +1211,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTO_ARKIME],
             condition=lambda profile, _auto_arkime: profile == PROFILE_MALCOLM,
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ARKIME,
+            ui_parent=KEY_CONFIG_ITEM_ARKIME_EXPOSE_WISE,
         ),
         value=ValueRule(
             kind=RuleKind.INVARIANT,
@@ -945,7 +1228,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_LIVE_ARKIME,
             ],
             condition=lambda profile, live_arkime: (profile != PROFILE_MALCOLM) or bool(live_arkime),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ARKIME,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_ARKIME,
         ),
         value=[
             # the Malcolm profile without live Arkime capture always uses its own WISE
@@ -988,6 +1271,13 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # Only meaningful for a remote NetBox reached over https://. The bundled NetBox container is
     #   reached over plain HTTP inside the internal container network, so there's nothing to verify
     #   in local mode and no cert infrastructure for it.
+    KEY_CONFIG_ITEM_NETBOX_TOKEN: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_NETBOX_MODE],
+            condition=lambda profile, mode: ((profile == PROFILE_MALCOLM) and (mode == NetboxMode.REMOTE.value)),
+            ui_parent=KEY_CONFIG_ITEM_NETBOX_MODE,
+        )
+    ),
     KEY_CONFIG_ITEM_NETBOX_SSL_VERIFY: DependencySpec(
         visibility=VisibilityRule(
             depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_NETBOX_MODE],
@@ -1029,7 +1319,8 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             condition=lambda profile, mode: (
                 (profile == PROFILE_HEDGEHOG) or ((profile == PROFILE_MALCOLM) and (mode != NetboxMode.DISABLED.value))
             ),
-            ui_parent=KEY_CONFIG_ITEM_NETBOX_MODE,
+            # beside NetBox mode (not under it): Hedgehog needs the site name whatever the mode is
+            ui_parent=KEY_MENU_ITEM_ENRICHMENT_NETBOX,
         )
     ),
     KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES: DependencySpec(
@@ -1044,9 +1335,13 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     KEY_CONFIG_ITEM_FILE_CARVE_MODE: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_AUTO_ZEEK, KEY_CONFIG_ITEM_LIVE_ZEEK],
-            condition=lambda auto, live: bool(auto) or bool(live),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ZEEK,
+            depends_on=[
+                KEY_CONFIG_ITEM_AUTO_ZEEK,
+                KEY_CONFIG_ITEM_LIVE_ZEEK,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ],
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         )
     ),
     KEY_CONFIG_ITEM_FILE_PRESERVE_MODE: DependencySpec(
@@ -1123,7 +1418,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_FILE_CARVE_MODE,
             ],
             condition=lambda enabled, mode: bool(enabled) and (mode != FileExtractionMode.NONE.value),
-            ui_parent=KEY_CONFIG_ITEM_FILE_CARVE_MODE,
+            ui_parent=KEY_CONFIG_ITEM_PIPELINE_ENABLED,
         )
     ),
     KEY_CONFIG_ITEM_PIPELINE_SCANNERS: DependencySpec(
@@ -1272,7 +1567,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=[KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP, KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS],
             condition=lambda exposed, defaults: bool(exposed) and not bool(defaults),
-            ui_parent=KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP,
+            ui_parent=KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS,
         )
     ),
     KEY_CONFIG_ITEM_FILEBEAT_TCP_PARSE_SOURCE_FIELD: DependencySpec(
@@ -1318,7 +1613,7 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
         visibility=VisibilityRule(
             depends_on=[KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP, KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS],
             condition=lambda exposed, defaults: bool(exposed) and not bool(defaults),
-            ui_parent=KEY_CONFIG_ITEM_EXPOSE_FILEBEAT_TCP,
+            ui_parent=KEY_CONFIG_ITEM_FILEBEAT_TCP_DEFAULTS,
         )
     ),
     # -------------------------------------------------------------------------
@@ -1469,23 +1764,34 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
                 KEY_CONFIG_ITEM_AUTO_SURICATA,
                 KEY_CONFIG_ITEM_LIVE_SURICATA,
                 KEY_CONFIG_ITEM_SURICATA_RULE_UPDATE,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
             ],
-            condition=lambda auto, live, rule_update: bool(auto) or bool(live) or bool(rule_update),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_SURICATA,
+            condition=lambda auto, live, rule_update, profile: (
+                (bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live) or bool(rule_update)
+            ),
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_SURICATA,
         ),
     ),
     KEY_CONFIG_ITEM_SURICATA_DISABLE_SIDS: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_AUTO_SURICATA, KEY_CONFIG_ITEM_LIVE_SURICATA],
-            condition=lambda auto, live: bool(auto) or bool(live),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_SURICATA,
+            depends_on=[
+                KEY_CONFIG_ITEM_AUTO_SURICATA,
+                KEY_CONFIG_ITEM_LIVE_SURICATA,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ],
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_SURICATA,
         ),
     ),
     KEY_CONFIG_ITEM_MALCOLM_ICS: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_AUTO_ZEEK, KEY_CONFIG_ITEM_LIVE_ZEEK],
-            condition=lambda auto, live: bool(auto) or bool(live),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ZEEK,
+            depends_on=[
+                KEY_CONFIG_ITEM_AUTO_ZEEK,
+                KEY_CONFIG_ITEM_LIVE_ZEEK,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ],
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         )
     ),
     KEY_CONFIG_ITEM_ZEEK_ICS_BEST_GUESS: DependencySpec(
@@ -1500,9 +1806,13 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
     # -------------------------------------------------------------------------
     KEY_CONFIG_ITEM_ZEEK_PULL_INTELLIGENCE_FEEDS: DependencySpec(
         visibility=VisibilityRule(
-            depends_on=[KEY_CONFIG_ITEM_AUTO_ZEEK, KEY_CONFIG_ITEM_LIVE_ZEEK],
-            condition=lambda auto, live: bool(auto) or bool(live),
-            ui_parent=KEY_CONFIG_ITEM_AUTO_ZEEK,
+            depends_on=[
+                KEY_CONFIG_ITEM_AUTO_ZEEK,
+                KEY_CONFIG_ITEM_LIVE_ZEEK,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            ],
+            condition=lambda auto, live, profile: ((bool(auto) and (profile == PROFILE_MALCOLM)) or bool(live)),
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_ZEEK,
         ),
         value=ValueRule(
             kind=RuleKind.DERIVED,
@@ -1577,6 +1887,348 @@ DEPENDENCY_CONFIG: Dict[str, DependencySpec] = {
             depends_on=KEY_CONFIG_ITEM_ZEEK_PULL_INTELLIGENCE_FEEDS,
             condition=lambda enabled: bool(enabled),
             ui_parent=KEY_CONFIG_ITEM_ZEEK_PULL_INTELLIGENCE_FEEDS,
+        )
+    ),
+    # Historical Analysis items (always visible, mapped to menu)
+    KEY_CONFIG_ITEM_AUTO_ARKIME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_HISTORICAL,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTO_SURICATA: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_HISTORICAL,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTO_ZEEK: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS_HISTORICAL,
+        )
+    ),
+    # Runtime Settings - Containers (always visible, mapped to menu)
+    KEY_CONFIG_ITEM_RUNTIME_BIN: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_RUNTIME_CONTAINERS,
+        )
+    ),
+    # Malcolm Profile (top-level, no menu parent - appears before menu groups)
+    KEY_CONFIG_ITEM_MALCOLM_PROFILE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            is_top_level=True,
+        )
+    ),
+    # PCAP Node Name (used by both live and historical)
+    KEY_CONFIG_ITEM_PCAP_NODE_NAME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_ANALYSIS,
+        )
+    ),
+    # -------------------------------------------------------------------------
+    # AUTHENTICATION DEPENDENCIES
+    # -------------------------------------------------------------------------
+    # Whether this sensor forwards its logs to Malcolm. Hedgehog-only, and first on the tab: with
+    #   it off there's no Malcolm to have an account on, so the primary OpenSearch connection and
+    #   its account hide (they hang off it in the GUI) and auth provisioning writes the standalone
+    #   placeholders instead.
+    KEY_CONFIG_ITEM_FILEBEAT_MAIN_LOGS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_HEDGEHOG,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        ),
+        value=ValueRule(
+            # the Malcolm profile runs Filebeat for its own pipeline; only a sensor can opt out
+            kind=RuleKind.INVARIANT,
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            default_value=True,
+            only_if_unmodified=False,
+        ),
+    ),
+    # The authentication method (and everything that depends on it) is Malcolm-only: a Hedgehog
+    #   serves no web interface of its own. The method's settings are its children, like NetBox
+    #   mode's: the GUI shows them in the method's expandable container (greyed out when they
+    #   don't apply), and the TUI/DUI list them under it only when they apply.
+    KEY_CONFIG_ITEM_AUTH_MODE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+            condition=lambda profile: profile == PROFILE_MALCOLM,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        )
+    ),
+    # the local administrator account: every method but no_authentication (with LDAP or Keycloak,
+    #   Hedgehogs and the file upload service still log in with it)
+    KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*ADMIN_ACCOUNT_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*ADMIN_ACCOUNT_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_LDAP_START_TLS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(NginxAuthMode.LDAP.value),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REALM: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REDIRECT_URI: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_URL: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_SSL_VERIFY: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(NginxAuthMode.KEYCLOAK_REMOTE.value),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_ID: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_CLIENT_SECRET: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_USER: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(NginxAuthMode.KEYCLOAK.value),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(NginxAuthMode.KEYCLOAK.value),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_REQUIRE_GROUP: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_REQUIRE_ROLE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_ROLE_BASED_ACCESS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(*KEYCLOAK_AUTH_MODES),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_LDAP_SERVER_TYPE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=_malcolm_auth_mode_in(NginxAuthMode.LDAP.value),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_MODE,
+        )
+    ),
+    # one-shot requests to regenerate: each shows under the parent request when it applies, and
+    #   turning the parent off turns them all off
+    KEY_CONFIG_ITEM_AUTH_REGENERATE: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_WEBCERTS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_AUTH_REGENERATE, KEY_CONFIG_ITEM_MALCOLM_PROFILE],
+            condition=lambda on, profile: bool(on) and (profile == PROFILE_MALCOLM),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_FWCERTS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_AUTH_REGENERATE, KEY_CONFIG_ITEM_MALCOLM_PROFILE],
+            condition=lambda on, profile: bool(on) and (profile == PROFILE_MALCOLM),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_LOCALOS: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[
+                KEY_CONFIG_ITEM_AUTH_REGENERATE,
+                KEY_CONFIG_ITEM_MALCOLM_PROFILE,
+                KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
+            ],
+            condition=lambda on, profile, mode: (
+                bool(on) and (profile == PROFILE_MALCOLM) and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value)
+            ),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_POSTGRES: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_AUTH_REGENERATE, KEY_CONFIG_ITEM_MALCOLM_PROFILE],
+            condition=lambda on, profile: bool(on) and (profile == PROFILE_MALCOLM),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_NETBOX: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_AUTH_REGENERATE, KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_NETBOX_MODE],
+            condition=lambda on, profile, mode: (
+                bool(on) and (profile == PROFILE_MALCOLM) and (mode == NetboxMode.LOCAL.value)
+            ),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_KEYCLOAKDB: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_AUTH_REGENERATE, KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_AUTH_MODE],
+            condition=lambda on, profile, mode: (
+                bool(on) and (profile == PROFILE_MALCOLM) and (mode == NginxAuthMode.KEYCLOAK.value)
+            ),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_REGENERATE_VALKEY: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: bool(on),
+            ui_parent=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        ),
+        value=ValueRule(
+            depends_on=KEY_CONFIG_ITEM_AUTH_REGENERATE,
+            condition=lambda on: not on,
+            default_value=False,
+            only_if_unmodified=False,
+            kind=RuleKind.CASCADE,
+        ),
+    ),
+    KEY_CONFIG_ITEM_AUTH_EMAIL_SENDER: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            condition=lambda profile, mode: (profile == PROFILE_MALCOLM)
+            and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value),
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION_EMAIL,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_EMAIL_USERNAME: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            condition=lambda profile, mode: (profile == PROFILE_MALCOLM)
+            and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value),
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION_EMAIL,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_EMAIL_PASSWORD: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=[KEY_CONFIG_ITEM_MALCOLM_PROFILE, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE],
+            condition=lambda profile, mode: (profile == PROFILE_MALCOLM)
+            and (mode == SearchEngineMode.OPENSEARCH_LOCAL.value),
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION_EMAIL,
+        )
+    ),
+    # Arkime's secrets apply to both profiles (Hedgehog's live Arkime capture uses them too)
+    KEY_CONFIG_ITEM_AUTH_ARKIME_PASSWORD_SECRET: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION_ARKIME,
+        )
+    ),
+    KEY_CONFIG_ITEM_AUTH_ARKIME_WISE_PIN: DependencySpec(
+        visibility=VisibilityRule(
+            depends_on=None,
+            condition=True,
+            ui_parent=KEY_MENU_ITEM_AUTHENTICATION_ARKIME,
         )
     ),
 }

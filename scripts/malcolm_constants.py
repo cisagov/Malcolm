@@ -14,6 +14,12 @@ PROFILE_HEDGEHOG = "hedgehog"
 CONTAINER_RUNTIME_KEY = "MALCOLM_CONTAINER_RUNTIME"
 
 ###################################################################################################
+# .env files in the config directory that hold passwords, keys or tokens (only the owner may read them)
+SECRET_ENV_FILE_SUFFIX = "-secret.env"
+SECRET_ENV_FILE_NAMES = frozenset(("auth.env", "keycloak.env", "postgres.env", "valkey.env"))
+SECRET_ENV_FILE_MODE = 0o600
+
+###################################################################################################
 PLATFORM_WINDOWS = "Windows"
 PLATFORM_MAC = "Darwin"
 PLATFORM_LINUX = "Linux"
@@ -55,7 +61,7 @@ class PresentationMode(Enum):
 ###################################################################################################
 # Constants for Malcolm image prefix and version
 MALCOLM_IMAGE_PREFIX = "ghcr.io/idaholab/malcolm/"
-MALCOLM_VERSION = "26.12.0"
+MALCOLM_VERSION = "26.12.1"
 
 ###################################################################################################
 # Directory path constants

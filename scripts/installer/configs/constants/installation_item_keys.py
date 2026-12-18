@@ -15,10 +15,13 @@ KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES = "loadMalcolmImages"
 KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES = "pullMalcolmImages"
 KEY_INSTALLATION_ITEM_AUTO_TWEAKS = "autoTweaks"
 
-# Docker installation questions (Linux)
+# Docker installation (macOS; on Linux, KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD covers it)
 KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING = "installDockerIfMissing"
-KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY = "tryDockerRepository"
-KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT = "tryDockerConvenienceScript"
+
+# replaced on Linux by KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD; still read from settings files
+#   saved before (see docker_install_method_from_legacy), so not KEY_INSTALLATION_ITEM_ names
+LEGACY_KEY_TRY_DOCKER_REPOSITORY = "tryDockerRepository"
+LEGACY_KEY_TRY_DOCKER_CONVENIENCE_SCRIPT = "tryDockerConvenienceScript"
 
 # macOS installation questions
 KEY_INSTALLATION_ITEM_USE_HOMEBREW = "useHomebrew"

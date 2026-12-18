@@ -1,4 +1,4 @@
-FROM postgres:18-alpine
+FROM postgres:18-alpine3.24
 
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 LABEL maintainer="malcolm@inl.gov"

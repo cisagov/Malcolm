@@ -19,6 +19,7 @@ from importlib import import_module
 from scripts.installer.core.config_item import ConfigItem
 
 from .analysis import ALL_ANALYSIS_CONFIG_ITEMS_DICT
+from .auth import ALL_AUTH_CONFIG_ITEMS_DICT
 from .capture import ALL_CAPTURE_CONFIG_ITEMS_DICT
 from .docker import ALL_DOCKER_CONFIG_ITEMS_DICT
 from .file_carve import ALL_FILE_CARVE_CONFIG_ITEMS_DICT
@@ -36,6 +37,7 @@ from .zeek_intel import ALL_ZEEK_INTEL_CONFIG_ITEMS_DICT
 # Combine all config item dictionaries into a single dictionary
 ALL_CONFIG_ITEMS_DICT = {
     **ALL_ANALYSIS_CONFIG_ITEMS_DICT,
+    **ALL_AUTH_CONFIG_ITEMS_DICT,
     **ALL_CAPTURE_CONFIG_ITEMS_DICT,
     **ALL_DOCKER_CONFIG_ITEMS_DICT,  # these map to docker-compose.yml via MalcolmConfig.generate_docker_compose_file()
     **ALL_FILE_CARVE_CONFIG_ITEMS_DICT,
@@ -53,6 +55,7 @@ ALL_CONFIG_ITEMS_DICT = {
 # Map back to the CONFIG_ITEM_* constant name for search and debugging helpers.
 _CONFIG_ITEM_MODULE_PATHS = (
     "scripts.installer.configs.configuration_items.analysis",
+    "scripts.installer.configs.configuration_items.auth",
     "scripts.installer.configs.configuration_items.capture",
     "scripts.installer.configs.configuration_items.docker",
     "scripts.installer.configs.configuration_items.file_carve",
