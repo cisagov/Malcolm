@@ -344,7 +344,9 @@ class MacInstaller(BaseInstaller):
             InstallerLogger.info(f"Dry run/config-only: would install {runtime_bin} and Compose")
 
         # 3) Compose files (shared)
-        if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
+        if getattr(ctx, "compose_files_updated", False):
+            InstallerLogger.info("Compose files were updated when the configuration was saved")
+        elif not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
             return False
 
         # 4) Docker operations (shared) [install mode only]

@@ -1,13 +1,12 @@
 """Safety and integration regressions for opt-in PCAP re-ingestion."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
-
-import pytest
+from pathlib import Path
 
 import control_reingest as replay
+import pytest
 
 PCAP_MAGIC = b'\xd4\xc3\xb2\xa1'
 PCAPNG_MAGIC = b'\x0a\x0d\x0d\x0a'
@@ -148,10 +147,23 @@ def test_empty_publish_has_no_side_effects(paths):
     assert not list(processed.parent.glob('.malcolm-reingest-*'))
 
 
-def control(*args, cwd=ROOT):
+# CI runs pytest as root inside a Debian container. Model both callers in the
+# child process against synthetic captures, leaving the real CLI guard in place.
+CONTROL_LAUNCHER = """
+import getpass, os, runpy, sys
+uid = int(sys.argv.pop(1))
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+os.getuid = os.geteuid = lambda: uid
+getpass.getuser = lambda: 'root' if uid == 0 else 'analyst'
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+def control(*args, cwd=ROOT, uid=1000):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
     return subprocess.run(
-        [sys.executable, str(ROOT / 'scripts' / 'control.py'), *args],
+        [sys.executable, '-c', CONTROL_LAUNCHER, str(uid), str(ROOT / 'scripts' / 'control.py'), *args],
         cwd=cwd,
         env=env,
         text=True,
@@ -178,6 +190,17 @@ def test_control_preview_is_read_only_without_docker_or_config_bootstrap(paths, 
     assert result.returncode == 0, result.stderr
     assert 'preview.pcap' in result.stdout
     assert 'dry run' in result.stdout.lower()
+    assert not list(upload.iterdir())
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='The root check applies to POSIX hosts')
+def test_control_refuses_root_before_publishing(paths, tmp_path):
+    processed, upload = paths
+    original = capture(processed)
+    result = control('--file', str(compose_fixture(tmp_path)), '--reingest-pcaps', '--reingest-apply', uid=0)
+    assert result.returncode != 0
+    assert 'must not run as root' in result.stderr
+    assert original.is_file()
     assert not list(upload.iterdir())
 
 
@@ -247,9 +270,10 @@ def test_reingest_staging_cleanup_when_publishing_link_fails(paths, monkeypatch)
     assert not list(processed.parent.glob('.malcolm-reingest-*'))
 
 
-def test_control_rejects_plugin_fetch_and_reingest_combination(paths, tmp_path):
+@pytest.mark.parametrize('operation', ['--netbox-fetch-plugin-requirements', '--transfer-certs', '--auth'])
+def test_control_rejects_other_operations_with_reingest(paths, tmp_path, operation):
     result = control(
-        "--file", str(compose_fixture(tmp_path)), "--netbox-fetch-plugin-requirements",
+        "--file", str(compose_fixture(tmp_path)), operation,
         "--reingest-pcaps", "--reingest-apply",
     )
     assert result.returncode != 0

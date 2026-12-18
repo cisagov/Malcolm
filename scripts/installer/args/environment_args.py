@@ -50,6 +50,40 @@ def add_environment_args(parser):
         const="",
         help="Export configuration to JSON/YAML settings file (auto-generates filename if not specified)",
     )
+    environment_arg_group.add_argument(
+        "--settings-scope",
+        required=False,
+        dest="settingsScope",
+        metavar="all|auth|config",
+        type=str.lower,
+        choices=["all", "auth", "config"],
+        default="all",
+        help=(
+            "What a settings file export or import covers: everything (all), only authentication (auth), "
+            "or everything but authentication (config)"
+        ),
+    )
+    environment_arg_group.add_argument(
+        "--settings-password-file",
+        required=False,
+        dest="settingsPasswordFile",
+        metavar="<path>",
+        type=str,
+        default=None,
+        help=(
+            "File whose first line is the password for encrypting an exported settings file or decrypting "
+            "an imported one (or set MALCOLM_SETTINGS_PASSWORD). An encrypted export also holds this "
+            "Malcolm's certificates, users and accounts, unless --export-without-identity is given"
+        ),
+    )
+    environment_arg_group.add_argument(
+        "--export-without-identity",
+        required=False,
+        dest="exportWithoutIdentity",
+        action="store_true",
+        default=False,
+        help="Leave the certificates, users and accounts out of an encrypted settings file export",
+    )
 
     # exclusive configuration source selection (one of: import file, load existing env, or defaults)
     env_source_exclusive_group = environment_arg_group.add_mutually_exclusive_group()

@@ -162,6 +162,8 @@ FILES = {
         {BBB}  tini_v0.19.0_linux_arm64
         {CCC}  yq_4.54.3_linux_amd64
         {AAA}  yq_4.54.3_linux_arm64
+        {BBB}  yq_4.54.3_darwin_amd64
+        {CCC}  yq_4.54.3_darwin_arm64
         """,
     'api/requirements.txt': """\
         requests==2.33.1
@@ -193,8 +195,11 @@ FILES = {
           yq:
             version_var: YQ_VERSION
             repo: mikefarah/yq
-            key: yq_{{version}}_linux_{{arch}}
-            asset: yq_linux_{{arch}}
+            artifacts:
+              - key: yq_{{version}}_linux_{{arch}}
+                asset: yq_linux_{{arch}}
+              - key: yq_{{version}}_darwin_{{arch}}
+                asset: yq_darwin_{{arch}}
           tini:
             version_var: TINI_VERSION
             var_format: v{{version}}
@@ -340,8 +345,15 @@ def test_binaries_update_manifest_and_vars(tree):
         'tini_v0.20.0_linux_arm64',
         'yq_4.55.0_linux_amd64',
         'yq_4.55.0_linux_arm64',
+        'yq_4.55.0_darwin_amd64',
+        'yq_4.55.0_darwin_arm64',
     ]
-    assert manifest[3].split()[0] == fake_sha('mikefarah/yq', 'v4.55.0', 'yq_linux_amd64', n=64)
+    hashes = {key: digest for digest, key in (line.split() for line in manifest[1:])}
+    for platform in ('linux', 'darwin'):
+        for arch in ('amd64', 'arm64'):
+            assert hashes[f'yq_4.55.0_{platform}_{arch}'] == fake_sha(
+                'mikefarah/yq', 'v4.55.0', f'yq_{platform}_{arch}', n=64
+            )
     assert 'ENV YQ_VERSION="4.55.0"' in (tree / 'Dockerfiles/zeek.Dockerfile').read_text()
     assert 'ENV TINI_VERSION=v0.20.0' in (tree / 'Dockerfiles/zeek.Dockerfile').read_text()
     assert (tree / 'scripts/hook.sh').read_text() == 'YQ_VERSION="4.55.0"\n'

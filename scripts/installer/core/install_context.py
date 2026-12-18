@@ -29,8 +29,8 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES,
     KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
+    KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
+    KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS,
     KEY_INSTALLATION_ITEM_USE_HOMEBREW,
 )
 from scripts.installer.core.visibility import install_item_is_visible
@@ -53,6 +53,13 @@ class InstallContext:
 
     # User confirmation
     user_confirmed_install: bool = False
+
+    # set once the save has updated the compose files, so the installation steps don't do it again
+    compose_files_updated: bool = field(default=False, init=False)
+
+    # a container images archive to load once the container runtime is installed (chosen with a
+    #   Malcolm tarball, or named with --image-file)
+    image_archive: Optional[str] = field(default=None, init=False)
 
     # Installation ConfigItems - populated based on platform
     items: Dict[str, Any] = field(default_factory=dict)
@@ -84,6 +91,7 @@ class InstallContext:
         """Register Linux tweak items from the Tweak Registry as first-class items."""
         from scripts.installer.core.tweak_registry import get_linux_tweak_definitions
         from scripts.installer.core.config_item import ConfigItem
+        from scripts.malcolm_constants import WidgetType
 
         tweak_defs = get_linux_tweak_definitions()
         sysctl_children_ids: list[str] = []
@@ -97,6 +105,7 @@ class InstallContext:
                 label=label,
                 default_value=False,
                 choices=[True, False],
+                widget_type=WidgetType.CHECKBOX,
             )
             # parent relationships
             ui_parent = tweak_def.get("ui_parent")
@@ -158,17 +167,27 @@ class InstallContext:
                 InstallerLogger.warning(f"Failed to set value for {key}: {value}")
                 return False
 
+            if key == KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS:
+                # the installation reads docker_extra_users; keep it in step with the item (as the
+                #   item parsed it), whichever UI or settings file set it
+                self.docker_extra_users = list(self.items[key].get_value() or [])
+
             if key == "sysctl" and bool(value):
                 for cid in self._sysctl_children_ids:
                     it = self.items.get(cid)
                     if it and not it.is_modified:
                         it.set_value(True)
 
+            self._notify_observers(key, value)
             return True
         return False
 
     def set_docker_extra_users(self, users: List[str]) -> None:
-        self.docker_extra_users = users or []
+        item = self.items.get(KEY_INSTALLATION_ITEM_DOCKER_EXTRA_USERS)
+        if item is not None and item.set_value(users or [])[0]:
+            self.docker_extra_users = list(item.get_value() or [])
+        else:
+            self.docker_extra_users = list(users or [])
 
     def get_item(self, key: str):
         return self.items.get(key)
@@ -184,6 +203,28 @@ class InstallContext:
         if item is None:
             return False
         return install_item_is_visible(self, key, item)
+
+    def observe(self, key: str, callback) -> None:
+        """Register `callback(value)` to fire when `key`'s value changes."""
+        if not hasattr(self, "_observers"):
+            self._observers: Dict[str, list] = {}
+        self._observers.setdefault(key, []).append(callback)
+
+    def get_all_config_items(self, modified_only: bool = False):
+        if modified_only:
+            return {k: v for k, v in self.items.items() if getattr(v, "is_modified", False)}
+        return self.items
+
+    def _notify_observers(self, key: str, value: Any) -> None:
+        """Call the observers for key. These are UI refreshes (the GUI): a failing one is logged and
+        the rest still run, so a widget problem can't stop the value from being set."""
+        if not hasattr(self, "_observers"):
+            return
+        for cb in list(self._observers.get(key, ())):
+            try:
+                cb(value)
+            except Exception as e:
+                InstallerLogger.error(f"Error in observer for installation item '{key}': {e}")
 
     @property
     def auto_tweaks(self) -> bool:
@@ -206,14 +247,15 @@ class InstallContext:
         return self.get_item_value(KEY_INSTALLATION_ITEM_CONFIGURE_DOCKER_RESOURCES, default=True)
 
     @property
-    def try_docker_repository_install(self) -> bool:
-        """Get try_docker_repository_install value from items or default."""
-        return self.get_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY, default=True)
+    def docker_install_method(self) -> "DockerInstallMethod":
+        """How to install Docker on Linux if it's missing (a DockerInstallMethod)."""
+        from scripts.installer.configs.constants.enums import DockerInstallMethod
 
-    @property
-    def try_docker_convenience_script(self) -> bool:
-        """Get try_docker_convenience_script value from items or default."""
-        return self.get_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT, default=False)
+        value = apply_inbound(
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
+            self.get_item_value(KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD, default=DockerInstallMethod.REPOSITORY),
+        )
+        return value if isinstance(value, DockerInstallMethod) else DockerInstallMethod.REPOSITORY
 
     @property
     def pull_malcolm_images(self) -> bool:

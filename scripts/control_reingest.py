@@ -7,11 +7,11 @@ skipped. Existing processed captures are never deleted or overwritten.
 
 import errno
 import os
-from pathlib import Path
 import secrets
 import shutil
 import stat
 import tempfile
+from pathlib import Path
 
 PCAP_MAGIC = {
     b'\xa1\xb2\xc3\xd4',

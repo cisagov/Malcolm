@@ -33,19 +33,11 @@ elif $GREP -q Microsoft /proc/version; then
   fi
 fi
 
-IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
-CONFIG_FILE_TMP=
 if [[ -f "$1" ]]; then
   CONFIG_FILE="$1"
-  IMAGE_ARCH_SUFFIX_NEEDED=0
   shift # use remainder of arguments for services
 else
   CONFIG_FILE="docker-compose-dev.yml"
-  if [[ -n "$IMAGE_ARCH_SUFFIX" ]]; then
-    TMP_UID="$(tr -dc A-Za-z0-9 </dev/urandom 2>/dev/null | head -c 8; echo)"
-    (( ${#TMP_UID} == 8 )) || TMP_UID=$RANDOM
-    CONFIG_FILE_TMP="docker-compose-dev-$TMP_UID.yml"
-  fi
 fi
 if [[ -d "${MALCOLM_CONFIG_DIR:-}" ]]; then
   CONFIG_ENV_DIR=${MALCOLM_CONFIG_DIR}
@@ -77,21 +69,9 @@ function dirsize_in_image() {
   fi
 }
 
-function _cleanup {
-  [[ -f "$CONFIG_FILE_TMP" ]] && rm -f "$CONFIG_FILE_TMP"
-}
-
 # force-navigate to Malcolm base directory (parent of scripts/ directory)
 SCRIPT_PATH="$($DIRNAME $($REALPATH -e "${BASH_SOURCE[0]}"))"
 pushd "$SCRIPT_PATH/.." >/dev/null 2>&1
-
-# if we need to, make sure the images in the config file has the right arch suffix on them
-if [[ -n "$CONFIG_FILE_TMP" ]] && [[ -n "$IMAGE_ARCH_SUFFIX" ]]; then
-  cp "$CONFIG_FILE" "$CONFIG_FILE_TMP"
-  sed -i "/^[[:space:]]*image:/ s/\$/$IMAGE_ARCH_SUFFIX/" "$CONFIG_FILE_TMP"
-  CONFIG_FILE="$CONFIG_FILE_TMP"
-fi
-trap "_cleanup" EXIT
 
 # make sure docker is installed, at this point it's required
 if ! $DOCKER_BIN info >/dev/null 2>&1 ; then
