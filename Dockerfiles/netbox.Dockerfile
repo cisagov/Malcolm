@@ -29,7 +29,7 @@ ENV NETBOX_INITIALIZERS_VERSION="v4.6.2"
 ENV NETBOX_TOPOLOGY_VERSION="4.5.1"
 ENV NETBOX_HEALTHCHECK_VERSION="0.4.0"
 
-ENV YQ_VERSION="4.54.3"
+ENV YQ_VERSION="4.55.1"
 ENV YQ_URL="https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_"
 
 ENV JQ_VERSION="1.8.2"
@@ -45,7 +45,7 @@ ENV NETBOX_DEVICETYPE_LIBRARY_SHA256="bda86147b9170d2bf1a502633f05fb990df8963220
 ENV NETBOX_DEVICETYPE_LIBRARY_URL="https://codeload.github.com/netbox-community/devicetype-library/tar.gz/${NETBOX_DEVICETYPE_LIBRARY_COMMIT}"
 
 # pip for NetBox's venv, installed from its PyPI wheel (verified against binaries.sha256)
-ENV NETBOX_PIP_VERSION="26.3"
+ENV NETBOX_PIP_VERSION="26.3.1"
 ENV NETBOX_PIP_URL="https://files.pythonhosted.org/packages/py3/p/pip/pip-${NETBOX_PIP_VERSION}-py3-none-any.whl"
 
 ARG NETBOX_DEVICETYPE_LIBRARY_IMPORT_PATH="/opt/netbox-devicetype-library-import"

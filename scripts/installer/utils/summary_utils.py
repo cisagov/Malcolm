@@ -6,26 +6,70 @@
 
 """Build and format configuration summaries for UI display."""
 
-from typing import List, Tuple
+from typing import Any, List, Tuple
 from enum import Enum
 
 
-def _normalize_display_string(value: str) -> str:
-    """Normalize common enum-like strings for consistent UI display.
+_DISPLAY_STRING_MAPPING = {
+    "yes": "Yes",
+    "no": "No",
+    "always": "Always",
+    "unless-stopped": "Unless stopped",
+    "customize": "Customize",
+    "disabled": "Disabled",
+    "enabled": "Enabled",
+    "local": "Local",
+    "remote": "Remote",
+}
 
-    Standardizes values like yes/no and restart policies to Title case so that
-    booleans (rendered as Yes/No) match enum strings (e.g., "no").
-    """
+
+def normalize_display_string(value: Any) -> str:
+    """Title-case common enum-like strings (yes/no, restart policies, etc.) for UI display."""
     if value is None:
         return "Not set"
-    lower = str(value).strip().lower()
-    mapping = {
-        "yes": "Yes",
-        "no": "No",
-        "always": "Always",
-        "unless-stopped": "Unless stopped",
-    }
-    return mapping.get(lower, value)
+    return _DISPLAY_STRING_MAPPING.get(str(value).strip().lower(), value)
+
+
+def format_scalar(value: Any, *, empty_label: str) -> str:
+    """Format primitive, enum, and scalar values consistently for display.
+
+    - bool -> Yes/No
+    - Enum -> enum .value (or prettified .name fallback)
+    - list -> its items separated by commas (as the GUI shows them), or empty_label if none
+    - None/empty -> empty_label
+    - other -> normalized string
+
+    For display only: nothing reads this back.
+    """
+    try:
+        from scripts.installer.core.transform_registry import apply_outbound
+
+        value = apply_outbound("", value)
+    except Exception:
+        pass
+
+    if value is None or value == "":
+        return empty_label
+    if isinstance(value, (list, tuple)):
+        items = [str(item) for item in value if item not in (None, "")]
+        return normalize_display_string(", ".join(items)) if items else empty_label
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, Enum):
+        try:
+            enum_value = value.value
+            if isinstance(enum_value, str):
+                return normalize_display_string(enum_value)
+        except Exception:
+            pass
+        try:
+            name = getattr(value, "name", str(value))
+            if isinstance(name, str) and name:
+                return normalize_display_string(name.replace("_", " ").strip().title())
+        except Exception:
+            pass
+        return normalize_display_string(str(value))
+    return normalize_display_string(str(value))
 
 
 def _get_restart_policy_display(malcolm_config) -> str:
@@ -41,14 +85,12 @@ def _get_restart_policy_display(malcolm_config) -> str:
         KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
     )
 
-    # If auto-restart is enabled, use the configured policy or default to "unless-stopped"
     if restart_policy := malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY):
-        # Handle enum values explicitly
         if isinstance(restart_policy, Enum):
-            return _normalize_display_string(restart_policy.value)
-        return _normalize_display_string(str(restart_policy))
+            return normalize_display_string(restart_policy.value)
+        return normalize_display_string(str(restart_policy))
 
-    return _normalize_display_string("unless-stopped")  # Default when auto-restart is enabled
+    return normalize_display_string("unless-stopped")
 
 
 def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[Tuple[str, str]]:
@@ -110,44 +152,54 @@ def build_configuration_summary_items(malcolm_config, config_dir: str) -> List[T
 
     summary_items.append(("Node Name", malcolm_config.get_value(KEY_CONFIG_ITEM_PCAP_NODE_NAME)))
 
+    # regenerate requests are summarized in one line below
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_AUTH_REGENERATE,
+        REGENERATE_ITEM_KEYS_BY_TARGET,
+    )
+
+    regenerate_keys = [KEY_CONFIG_ITEM_AUTH_REGENERATE, *REGENERATE_ITEM_KEYS_BY_TARGET.values()]
+    used_keys.extend(regenerate_keys)
+
     for changed_config_key in malcolm_config.get_all_config_items(modified_only=True):
         if changed_config_key not in used_keys:
             try:
                 if item := malcolm_config.get_item(str(changed_config_key)):
-                    summary_items.append((item.label, item.get_value()))
+                    # secrets are masked here, so no summary display can show them
+                    summary_items.append(
+                        (item.label, malcolm_config.loggable_value(str(changed_config_key), item.get_value()))
+                    )
                 used_keys.append(changed_config_key)
             except Exception:
                 pass
 
+    if malcolm_config.get_value(KEY_CONFIG_ITEM_AUTH_REGENERATE):
+        # what will actually be replaced: the requests that are on and apply to this configuration
+        requested = [
+            item.label
+            for key in REGENERATE_ITEM_KEYS_BY_TARGET.values()
+            if (item := malcolm_config.get_item(key))
+            and malcolm_config.get_value(key)
+            and malcolm_config.is_item_visible(key)
+        ]
+        regenerate_item = malcolm_config.get_item(KEY_CONFIG_ITEM_AUTH_REGENERATE)
+        summary_items.append(
+            (
+                regenerate_item.label if regenerate_item else "Regenerate Certificates or Passwords",
+                ", ".join(requested) if requested else "nothing selected",
+            )
+        )
+
     return summary_items
 
 
-def format_summary_value(label: str, value) -> str:
-    """Format a configuration value for display, handling passwords and None values.
+def format_summary_value(label: str, value: Any, secret: bool = False) -> str:
+    """Format a configuration value for summary display (secret=True masks it).
 
-    Args:
-        label: The configuration item label
-        value: The configuration value to format
-
-    Returns:
-        Formatted string suitable for display
+    The summary's settings are masked before they get here, by is_password
+    (MalcolmConfig.loggable_value in build_configuration_summary_items), so the label isn't used to
+    guess: "Regenerate Certificates or Passwords: New PostgreSQL Superuser Password" isn't a secret.
     """
-    if value and (("password" in label.lower()) or ("api key" in label.lower())):
+    if value and secret:
         return "********"
-    # Use centralized outbound formatting, then apply simple scalar normalization
-    try:
-        from scripts.installer.core.transform_registry import apply_outbound
-
-        value = apply_outbound("", value)
-    except Exception:
-        pass
-    if isinstance(value, bool):
-        return "Yes" if value else "No"
-    if isinstance(value, Enum):
-        try:
-            return _normalize_display_string(value.value)
-        except Exception:
-            return _normalize_display_string(str(value))
-    if value is None or value == "":
-        return "Not set"
-    return _normalize_display_string(str(value))
+    return format_scalar(value, empty_label="Not set")

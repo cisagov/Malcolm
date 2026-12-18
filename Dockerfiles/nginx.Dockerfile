@@ -2,16 +2,28 @@
 # Copyright (c) 2026 Battelle Energy Alliance, LLC.  All rights reserved.
 
 ####################################################################################
-# first build documentation with jekyll
+# convert documentation PNG images to lossless WebP and rewrite references to them
+FROM alpine:3.25 AS docimages
+
+RUN apk add --no-cache bash imagemagick imagemagick-webp sed
+
+ADD --chmod=644 README.md _config.yml /site/
+ADD _includes/ /site/_includes/
+ADD _layouts/ /site/_layouts/
+ADD docs/ /site/docs/
+
+RUN --mount=type=bind,source=shared/bin/docs-convert-images.sh,target=/usr/local/bin/docs-convert-images.sh,ro \
+    bash /usr/local/bin/docs-convert-images.sh /site
+
+####################################################################################
+# then build documentation with jekyll
 FROM ghcr.io/mmguero-dev/jekyll:latest@sha256:8649ddf866df7b79d1d297b3b6eaff91cde1fbde01f1f4406625e254584c9eca AS docbuild
 
 ARG VCS_REVISION
 ENV VCS_REVISION=$VCS_REVISION
 
-ADD --chmod=644 README.md _config.yml Gemfile /site/
-ADD _includes/ /site/_includes/
-ADD _layouts/ /site/_layouts/
-ADD docs/ /site/docs/
+ADD --chmod=644 Gemfile /site/
+COPY --from=docimages /site/ /site/
 ADD --chmod=644 https://use.fontawesome.com/285a5794ed.js /site/_js/fontawesome_285a5794ed.js
 ADD --chmod=644 https://use.fontawesome.com/releases/v4.7.0/css/font-awesome-css.min.css /site/_css/font-awesome-css.min.css
 
@@ -49,7 +61,7 @@ RUN --mount=type=secret,id=GITHUB_TOKEN,env=JEKYLL_GITHUB_TOKEN \
     find /site/_site -type f -name "*.html" -exec sed -i 's@\(href=\)"/"@\1"/readme/"@g' "{}" \;
 
 # obtain openresty source code bundle from download site or Git
-FROM alpine:3.24 AS getresty
+FROM alpine:3.25 AS getresty
 
 # OPENRESTY_VERSION can be like "1.29.2.4" or "318a52b814ef903066002ffa3166b7714b3b9c6f"
 ARG OPENRESTY_VERSION=1.31.9.1
@@ -79,7 +91,7 @@ RUN set -e; \
     fi
 
 # build NGINX image
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL maintainer="malcolm@inl.gov"
 LABEL org.opencontainers.image.authors='malcolm@inl.gov'

@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - configure-gui
       - staging
     paths:
       - 'nginx/**'
@@ -36,6 +35,8 @@ jobs:
         run: lua5.4 nginx/lua/test_extracted_files_location.lua
       - name: Run mapi passthrough RBAC tests
         run: lua5.4 nginx/lua/test_mapi_passthrough_rbac.lua
+      - name: Run Keycloak basic auth translation regression tests
+        run: lua5.4 nginx/lua/test_keycloak_basic_auth.lua
 
   docker:
     needs: test-lua

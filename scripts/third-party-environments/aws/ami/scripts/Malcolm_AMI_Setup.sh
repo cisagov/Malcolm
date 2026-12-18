@@ -32,7 +32,7 @@ fi
 # -u UID      (user UID, e.g., 1000)
 VERBOSE_FLAG=
 MALCOLM_REPO=${MALCOLM_REPO:-idaholab/Malcolm}
-MALCOLM_TAG=${MALCOLM_TAG:-v26.12.0}
+MALCOLM_TAG=${MALCOLM_TAG:-v26.12.1}
 [[ -z "$MALCOLM_UID" ]] && ( [[ $EUID -eq 0 ]] && MALCOLM_UID=1000 || MALCOLM_UID="$(id -u)" )
 while getopts 'vr:t:u:' OPTION; do
   case "$OPTION" in
@@ -78,7 +78,6 @@ MALCOLM_USER_GROUP="$(id -gn $MALCOLM_UID)"
 MALCOLM_USER_HOME="$(getent passwd "$MALCOLM_USER" | cut -d: -f6)"
 MALCOLM_URL="https://codeload.github.com/$MALCOLM_REPO/tar.gz/$MALCOLM_TAG"
 LINUX_CPU=$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/')
-IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
 
 ###################################################################################
 # InstallEssentialPackages
@@ -361,7 +360,6 @@ function InstallMalcolm {
     if [[ -s ./Malcolm/docker-compose.yml ]]; then
         pushd ./Malcolm >/dev/null 2>&1
         for ENVEXAMPLE in ./config/*.example; do ENVFILE="${ENVEXAMPLE%.*}"; cp "$ENVEXAMPLE" "$ENVFILE"; done
-        sed -i "s@\(/malcolm/.*\):\(.*\)@\1:\2${IMAGE_ARCH_SUFFIX}@g" docker-compose.yml
         echo "Pulling Docker images..." >&2
         grep 'image:' docker-compose.yml | awk '{print $2}' | xargs -r -l docker pull
         rm -f ./config/*.env
@@ -393,7 +391,6 @@ function InstallMalcolm {
 if [[ $- == *i* ]] && [[ -d ~/Malcolm ]] &&  [[ ! -f ~/Malcolm/.configured ]]; then
     pushd ~/Malcolm >/dev/null 2>&1
     ./scripts/install.py --configure
-    ./scripts/auth_setup
     popd >/dev/null 2>&1
     clear
     cat << 'EOT'
@@ -406,6 +403,7 @@ To start, stop, restart, etc. Malcolm:
    - logs          (monitor Malcolm logs)
    - wipe          (stop Malcolm and clear its database)
    - auth_setup    (change authentication-related settings)
+   - transfer_certs  (send or receive client certificates for log forwarding)
 
 Malcolm services can be accessed at https://<IP or hostname>/
 

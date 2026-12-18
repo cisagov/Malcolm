@@ -253,16 +253,32 @@ $ sudo apt-get install -y \
     python3-ruamel.yaml \
     python3-dotenv \
     python3-dialog \
-    dialog
+    dialog \
+    python3-tk \
+    python3-venv
+…
+
+$ cd Malcolm
+
+$ python3 -m venv ./.venv
+
+$ ./.venv/bin/python3 -m pip install -r ./scripts/installer/requirements-gui.txt
 …
 
 $ sudo ./scripts/install.py --skip-splash
 ```
 
+Select **6** and **7** to expand **Runtime Settings** and **Containers Settings**, then set **Container Runtime** to `podman`:
+
 ```
 --- Malcolm Configuration Menu ---
 Select an item number to configure, or an action:
-├── 1. Container Runtime (current: docker)
+├── 1. Run Profile (current: malcolm)
+…
+├── 6. Runtime Settings
+│   ├── 7. Containers Settings
+│   │   ├── 8. Container Network Name (current: empty)
+│   │   ├── 9. Container Runtime (current: docker)
 …
 --- Actions ---
   s. Save and Continue Installation
@@ -270,7 +286,7 @@ Select an item number to configure, or an action:
   x. Exit Installer
 ---------------------------------
 
-Enter item number or action: 1
+Enter item number or action: 9
 Container Runtime (current: docker)
 1: docker
 2: podman
@@ -280,7 +296,12 @@ Enter choice number (docker): 2
 ```
 --- Malcolm Configuration Menu ---
 Select an item number to configure, or an action:
-├── 1. Container Runtime (current: podman)
+├── 1. Run Profile (current: malcolm)
+…
+├── 6. Runtime Settings
+│   ├── 7. Containers Settings
+│   │   ├── 8. Container Network Name (current: empty)
+│   │   ├── 9. Container Runtime (current: podman)
 …
 --- Actions ---
   s. Save and Continue Installation
@@ -320,7 +341,7 @@ HTTPS/SSL                                         : Yes
 Node Name                                         : ubuntu-noble-191
 ============================================================
 
-Proceed with Malcolm installation using the above configuration? (y / N): y
+Proceed with Malcolm installation using the above configuration? (y / N / b (Back to Settings)): y
 …
 [2025-11-05 18:17:34] (SUCCESS) [INSTALLER]: Installation completed successfully
 ```
@@ -534,7 +555,7 @@ Docker Compose version v2.40.3
 At this point, users may:
 
 * re-run the [configuration script](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig) to further adjust any Malcolm runtime settings,
-* run [`auth_setup`](authsetup.md#AuthSetup) to configure authentication,
+* run [`auth_setup`](authsetup.md#AuthSetup) to change the authentication settings,
 * pull the Malcolm images (`podman compose --profile malcolm pull`), and,
 * [start Malcolm](running.md#Running).
 

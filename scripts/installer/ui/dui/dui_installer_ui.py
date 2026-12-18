@@ -10,6 +10,8 @@ DUI (python3-dialog) implementation for installer UI.
 from typing import Optional, TYPE_CHECKING
 
 from scripts.malcolm_common import (
+    DialogBackException,
+    DialogCanceledException,
     InstallerYesOrNo,
     InstallerAskForString,
     InstallerAskForPassword,
@@ -17,6 +19,7 @@ from scripts.malcolm_common import (
     UserInterfaceMode,
 )
 from scripts.installer.utils.logger_utils import InstallerLogger
+from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 
 from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.dui.dialog_configuration_menu import DialogConfigurationMenu
@@ -94,7 +97,7 @@ class DialogInstallerUI(InstallerUI):
         config_dir: str,
         install_context: "InstallContext",
         is_dry_run: bool = False,
-    ) -> bool:
+    ) -> "SummaryChoice":
         from scripts.installer.utils.summary_utils import (
             build_configuration_summary_items,
             format_summary_value,
@@ -122,15 +125,23 @@ class DialogInstallerUI(InstallerUI):
                 else f"Proceed {'' if install_context.config_only else 'with Malcolm installation '}using the above configuration?"
             )
             lines.append(prompt)
-            proceed_response = self.ask_yes_no("\n".join(lines), default=False, force_interaction=True)
-            if (not proceed_response) and (not is_dry_run):
-                if self.ask_yes_no(
-                    "The changes to configuration will be discarded, are you sure?",
+            try:
+                proceed_response = InstallerYesOrNo(
+                    "\n".join(lines),
                     default=False,
-                    force_interaction=True,
-                ):
-                    break
-            else:
-                break
-
-        return proceed_response
+                    forceInteraction=True,
+                    uiMode=self.ui_mode,
+                    extraLabel=BACK_TO_SETTINGS_LABEL,
+                )
+            except DialogBackException:
+                return SummaryChoice.BACK
+            except DialogCanceledException:
+                proceed_response = False
+            if proceed_response:
+                return SummaryChoice.PROCEED
+            if is_dry_run or self.ask_yes_no(
+                "The changes to configuration will be discarded, are you sure?",
+                default=False,
+                force_interaction=True,
+            ):
+                return SummaryChoice.CANCEL
