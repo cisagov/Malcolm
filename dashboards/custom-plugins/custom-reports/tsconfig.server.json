@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2019",
+    "module": "commonjs",
+    "lib": ["ES2019"],
+    "strict": false,
+    "skipLibCheck": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "esModuleInterop": true,
+    // The server validates templates with the same module the browser uses, so
+    // the two cannot drift. At runtime the specifier resolves from the plugin's
+    // own node_modules, where the build places a compiled copy of the library;
+    // for typechecking it has to point at the library's source, which is what
+    // this mapping does.
+    //
+    // Emit is unaffected: tsc does not rewrite specifiers, so the bare
+    // `custom-reports-core/...` require survives into the output, which is
+    // exactly what must happen — see the comment in server/routes/templates.ts.
+    // No "baseUrl": OSD 3.9.0 ships TypeScript 6, where it is a hard error
+    // (TS5101, deprecated and removed in 7.0). Modern tsc resolves `paths`
+    // relative to this file, which is what the relative targets below rely on.
+    "paths": {
+      "custom-reports-core/dist/*": ["../custom-reports-core/*"]
+    }
+  },
+  "include": [
+    "server/**/*.ts",
+    "common/**/*.ts"
+  ]
+}

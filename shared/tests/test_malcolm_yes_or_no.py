@@ -3,9 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pytest
-
 import malcolm_common as common
+import pytest
 
 ACCEPT = common.UserInputDefaultsBehavior.DefaultsAccept
 PROMPT = common.UserInputDefaultsBehavior.DefaultsPrompt
@@ -86,9 +85,11 @@ def test_empty_without_acceptance_retries(monkeypatch):
 
 
 def test_extra_choice_raises_back(monkeypatch):
-    monkeypatch.setattr('builtins.input', lambda _: 'back')
+    ask = Mock(return_value='b')
+    monkeypatch.setattr('builtins.input', ask)
     with pytest.raises(common.DialogBackException):
         common.YesOrNo('Go?', uiMode=INPUT, extraLabel='Previous')
+    ask.assert_called_once_with('\nGo? (Y / N / b (Previous)): ')
 
 
 def test_clear_screen_after_terminal_choice(monkeypatch):
@@ -121,13 +122,22 @@ def fake_dialog(monkeypatch):
     ],
 )
 def test_dialog_default_button_mapping(fake_dialog, default, reply, expected):
-    codes, dialog = fake_dialog
+    _, dialog = fake_dialog
     dialog.yesno.return_value = reply
     assert common.YesOrNo('Proceed?', default=default, uiMode=DIALOG) is expected
     _, kwargs = dialog.yesno.call_args
     assert kwargs['height'] == 15
     assert kwargs['width'] == 72
     assert kwargs['extra_button'] is False
+
+
+def test_dialog_sizes_for_all_three_labels(fake_dialog, monkeypatch):
+    _, dialog = fake_dialog
+    width = Mock(return_value=87)
+    monkeypatch.setattr(common, '_dialog_width_for_buttons', width)
+    common.YesOrNo('Proceed?', default=False, uiMode=DIALOG, extraLabel='Back to Settings')
+    width.assert_called_once_with(72, ['No', 'Yes', 'Back to Settings'])
+    assert dialog.yesno.call_args.kwargs['width'] == 87
 
 
 def test_dialog_extra_label_uses_existing_button_swap(fake_dialog):

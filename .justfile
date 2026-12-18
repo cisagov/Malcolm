@@ -13,11 +13,14 @@ _base_config +CAPTURE_FLAG:
   JQ_FILE="$(mktemp --suffix=.jq)"
   ( [[ -n "${VERBOSE}" ]] && [[ "${VERBOSE}" != "false" ]] && [[ "${VERBOSE}" != "0" ]] ) && DEBUG=true || DEBUG=false
 
+  # the configuration only: authentication is just auth-setup's (a config-scope import keeps it as it is)
   python3 ./scripts/install.py --verbose "${DEBUG}" --configure --dry-run --non-interactive --defaults \
+    --settings-scope config \
     --configure-file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir-input "${MALCOLM_CONFIG_DIR:-config}" \
     --environment-dir-output "${MALCOLM_CONFIG_DIR:-config}" \
     --export-malcolm-config-file "${SETTINGS_FILE}"
+  [[ -s "${SETTINGS_FILE}" ]] || { echo "The configuration wasn't exported" >&2; rm -f "${SETTINGS_FILE}" "${JQ_FILE}"; exit 1; }
 
   if [[ "{{CAPTURE_FLAG}}" == "true" ]]; then
     CAPTURE_LIVE=true
@@ -118,7 +121,6 @@ _base_config +CAPTURE_FLAG:
     | .configuration.filePreserveMode = "${FILE_PRESERVATION:-quarantined}"
     | .configuration.filescanLogDir = "${FILESCAN_PATH}"
     | .configuration.fileScanRuleUpdate = ${FILE_SCAN_RULE_UPDATE:-false}
-    | if "${IMAGE_ARCH}" == "" then . else .configuration.imageArch = "${IMAGE_ARCH}" end
     | .configuration.indexDir = "${OPENSEARCH_PATH}"
     | .configuration.indexManagementHistoryInWeeks = ${INDEX_MANAGEMENT_WEEKS_OF_HISTORY:-13}
     | .configuration.indexManagementHotWarm = ${INDEX_MANAGEMENT_HOT_WARM_ENABLE:-false}
@@ -233,6 +235,7 @@ _base_config +CAPTURE_FLAG:
   [[ "$DEBUG" == "true" ]] && jq < "${SETTINGS_FILE}" >&2
 
   python3 ./scripts/install.py --verbose "${DEBUG}" --configure --non-interactive \
+    --settings-scope config \
     --configure-file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
     --environment-dir-output "${MALCOLM_CONFIG_DIR:-config}" \
     --import-malcolm-config-file "${SETTINGS_FILE}" \
@@ -272,36 +275,84 @@ config-nocap:
 
 auth-setup:
   #!/usr/bin/env bash
-  ( [[ -n "${VERBOSE}" ]] && [[ "${VERBOSE}" != "false" ]] && [[ "${VERBOSE}" != "0" ]] ) && DEBUG='-vvvv' || DEBUG=''
-  ./scripts/auth_setup ${DEBUG} --auth-noninteractive true \
-    --file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
-    --environment-dir "${MALCOLM_CONFIG_DIR:-config}" \
-    --runtime "${MALCOLM_CONTAINER_RUNTIME:-docker}" \
-    --profile "${MALCOLM_PROFILE:-malcolm}" \
-    --auth-method "${AUTH_METHOD:-basic}" \
-    --auth-generate-opensearch-internal-creds "${AUTH_GENERATE_OPENSEARCH_CREDS}" \
-    --auth-generate-netbox-passwords "${AUTH_GENERATE_NETBOX_PASSWORDS:-false}" \
-    --auth-generate-valkey-password "${AUTH_GENERATE_VALKEY_PASSWORD:-true}" \
-    --auth-generate-postgres-password "${AUTH_GENERATE_POSTGRES_PASSWORD:-false}" \
-    --auth-generate-keycloak-db-password "${AUTH_GENERATE_KEYCLOAK_DB_PASSWORD:-true}" \
-    --auth-admin-username "${AUTH_ADMIN_USERNAME}" \
-    --auth-admin-password-openssl "$(echo -n "${AUTH_ADMIN_PASSWORD}" | openssl passwd -6 --stdin)" \
-    --auth-admin-password-htpasswd "$(echo -n "${AUTH_ADMIN_PASSWORD}" | htpasswd -i -n -B username | cut -d: -f2 | head -n 1)" \
-    --auth-arkime-password "${AUTH_ARKIME_PASSWORD:-}" \
-    --auth-arkime-wise-pin "${AUTH_ARKIME_WISE_PIN:-}" \
-    --auth-generate-webcerts "${AUTH_GENERATE_WEBCERTS:-true}" \
-    --auth-generate-fwcerts "${AUTH_GENERATE_FWCERTS:-true}" \
-    --auth-keycloak-realm "${AUTH_KEYCLOAK_REALM:-master}" \
-    --auth-keycloak-redirect-uri "${AUTH_KEYCLOAK_REDIRECT_URI:-/index.html}" \
-    --auth-keycloak-url "${AUTH_KEYCLOAK_URL}" \
-    --auth-keycloak-client-id "${AUTH_KEYCLOAK_CLIENT_ID}" \
-    --auth-keycloak-client-secret "${AUTH_KEYCLOAK_CLIENT_SECRET}" \
-    --auth-keycloak-bootstrap-user "${AUTH_KEYCLOAK_BOOTSTRAP_USERNAME}" \
-    --auth-keycloak-bootstrap-password "${AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD}" \
-    --auth-require-group "${AUTH_REQUIRE_GROUP}" \
-    --auth-require-role "${AUTH_REQUIRE_ROLE}" \
-    --auth-netbox-token "${NETBOX_TOKEN}" \
-    --auth-role-based-access-control "${ROLE_BASED_ACCESS:-true}"
+
+  # the authentication settings only: exported, changed from the environment, and imported (the rest of
+  #   the configuration, which is just config's, is left as it is)
+  set -o pipefail
+  SETTINGS_FILE="$(mktemp --suffix=.json)"
+  trap 'rm -f "${SETTINGS_FILE}"' EXIT
+  ( [[ -n "${VERBOSE}" ]] && [[ "${VERBOSE}" != "false" ]] && [[ "${VERBOSE}" != "0" ]] ) && DEBUG=true || DEBUG=false
+
+  python3 ./scripts/install.py --verbose "${DEBUG}" --auth --dry-run --non-interactive \
+    --settings-scope auth \
+    --configure-file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
+    --environment-dir-input "${MALCOLM_CONFIG_DIR:-config}" \
+    --environment-dir-output "${MALCOLM_CONFIG_DIR:-config}" \
+    --export-malcolm-config-file "${SETTINGS_FILE}" || exit 1
+  [[ -s "${SETTINGS_FILE}" ]] || { echo "The authentication settings weren't exported" >&2; exit 1; }
+
+  # certificates and passwords to replace (anything missing is created regardless). The database
+  #   passwords (PostgreSQL, NetBox, Keycloak's) are never replaced here, since a database that
+  #   already has data can't be reached with new ones.
+  REGENERATE=()
+  [[ "${AUTH_GENERATE_WEBCERTS:-false}" == "true" ]] && REGENERATE+=(webcerts)
+  [[ "${AUTH_GENERATE_FWCERTS:-false}" == "true" ]] && REGENERATE+=(fwcerts)
+  [[ "${AUTH_GENERATE_OPENSEARCH_CREDS:-false}" == "true" ]] && REGENERATE+=(localos)
+  [[ "${AUTH_GENERATE_VALKEY_PASSWORD:-false}" == "true" ]] && REGENERATE+=(valkey)
+
+  # values are passed with --arg so they're kept as they are. A blank administrator username or
+  #   password, or a blank secret (Arkime's, the WISE code, Keycloak's client secret and bootstrap
+  #   password, the NetBox token), leaves the current one in place.
+  jq \
+    --arg method "${AUTH_METHOD:-basic}" \
+    --arg adminUsername "${AUTH_ADMIN_USERNAME}" \
+    --arg adminPassword "${AUTH_ADMIN_PASSWORD}" \
+    --arg ldapServerType "${AUTH_LDAP_SERVER_TYPE:-winldap}" \
+    --argjson ldapStartTls "${AUTH_LDAP_START_TLS:-false}" \
+    --arg arkimePassword "${AUTH_ARKIME_PASSWORD}" \
+    --arg arkimeWisePin "${AUTH_ARKIME_WISE_PIN}" \
+    --arg keycloakRealm "${AUTH_KEYCLOAK_REALM:-master}" \
+    --arg keycloakRedirectUri "${AUTH_KEYCLOAK_REDIRECT_URI:-/index.html}" \
+    --arg keycloakUrl "${AUTH_KEYCLOAK_URL}" \
+    --argjson keycloakSslVerify "${AUTH_KEYCLOAK_SSL_VERIFY:-false}" \
+    --arg keycloakClientId "${AUTH_KEYCLOAK_CLIENT_ID}" \
+    --arg keycloakClientSecret "${AUTH_KEYCLOAK_CLIENT_SECRET}" \
+    --arg keycloakBootstrapUser "${AUTH_KEYCLOAK_BOOTSTRAP_USERNAME}" \
+    --arg keycloakBootstrapPassword "${AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD}" \
+    --arg requireGroup "${AUTH_REQUIRE_GROUP}" \
+    --arg requireRole "${AUTH_REQUIRE_ROLE}" \
+    --argjson rbac "${ROLE_BASED_ACCESS:-false}" \
+    --arg netboxToken "${NETBOX_TOKEN}" \
+    --argjson regenerate "$(jq -cn '$ARGS.positional' --args "${REGENERATE[@]}")" \
+    'def set_unless_blank($key; $value): if $value == "" then . else .configuration[$key] = $value end;
+     .configuration.authMode = $method
+     | set_unless_blank("authAdminUsername"; $adminUsername)
+     | set_unless_blank("authAdminPassword"; $adminPassword)
+     | .configuration.authLdapServerType = $ldapServerType
+     | .configuration.authLdapStartTls = $ldapStartTls
+     | set_unless_blank("authArkimePasswordSecret"; $arkimePassword)
+     | set_unless_blank("authArkimeWisePin"; $arkimeWisePin)
+     | .configuration.authKeycloakRealm = $keycloakRealm
+     | .configuration.authKeycloakRedirectUri = $keycloakRedirectUri
+     | .configuration.authKeycloakUrl = $keycloakUrl
+     | .configuration.authKeycloakSslVerify = $keycloakSslVerify
+     | .configuration.authKeycloakClientId = $keycloakClientId
+     | set_unless_blank("authKeycloakClientSecret"; $keycloakClientSecret)
+     | .configuration.authKeycloakBootstrapUser = $keycloakBootstrapUser
+     | set_unless_blank("authKeycloakBootstrapPassword"; $keycloakBootstrapPassword)
+     | .configuration.authRequireGroup = $requireGroup
+     | .configuration.authRequireRole = $requireRole
+     | .configuration.authRoleBasedAccess = $rbac
+     | set_unless_blank("netboxToken"; $netboxToken)
+     | .regenerate = $regenerate' \
+    "${SETTINGS_FILE}" | sponge "${SETTINGS_FILE}" || exit 1
+
+  python3 ./scripts/install.py --verbose "${DEBUG}" --auth --non-interactive \
+    --settings-scope auth \
+    --configure-file "${MALCOLM_COMPOSE_FILE:-docker-compose.yml}" \
+    --environment-dir-input "${MALCOLM_CONFIG_DIR:-config}" \
+    --environment-dir-output "${MALCOLM_CONFIG_DIR:-config}" \
+    --import-malcolm-config-file "${SETTINGS_FILE}"
 
 logs *SERVICES:
   #!/usr/bin/env bash

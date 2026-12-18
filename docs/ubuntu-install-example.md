@@ -69,7 +69,16 @@ Setting up python3-ruamel.yaml (0.17.21-1) ...
 …
 ```
 
-Additionally, `install.py` can use a dialog-driven user interface if the `dialog` tool and corresponding Python library [`pythondialog`](https://pypi.org/project/pythondialog/) (packaged as `python3-dialog` by most Linux distributions) are installed:
+On a system with a desktop, `install.py` shows its settings in a graphical user interface (GUI) when Python's tkinter module (packaged as `python3-tk`) and the [customtkinter](https://customtkinter.tomschimansky.com/) and [Pillow](https://python-pillow.org/) modules are installed. Ubuntu doesn't package customtkinter, so install the GUI's modules with `pip` in a virtual environment named `.venv` in the Malcolm directory, which Malcolm's scripts use automatically, without it being activated (even when run with `sudo`):
+```
+$ sudo apt-get -y install python3-tk python3-venv
+…
+$ python3 -m venv ./.venv
+$ ./.venv/bin/python3 -m pip install -r ./scripts/installer/requirements-gui.txt
+…
+```
+
+Otherwise (e.g., on a server without a desktop, or over SSH), `install.py` can use a dialog-driven user interface if the `dialog` tool and corresponding Python library [`pythondialog`](https://pypi.org/project/pythondialog/) (packaged as `python3-dialog` by most Linux distributions) are installed:
 ```
 $ sudo apt-get -y install python3-dialog dialog
 Reading package lists... Done
@@ -81,7 +90,7 @@ Setting up python3-dialog (3.5.1-4) ...
 
 ## <a name="UIOpts"></a>Running `install.py`
 
-The dialog- and terminal-based user interfaces provide identical configuration workflows with only slightly different presentations. This document will use the terminal-based ("TUI") interface, which can be forced by running `install.py` with the `--tui` flag, as opposed to the dialog-based ("DUI") interface, which can be forced with the `--dui` flag.
+The graphical, dialog-based, and terminal-based user interfaces show the same settings with different presentations. `install.py` uses the GUI when it can, then the dialog-based ("DUI") interface, then the terminal-based ("TUI") one; the `--gui`, `--dui`, and `--tui` flags choose one explicitly. This document uses the TUI, as on a server without a desktop. If `sudo ./scripts/install.py` can't open the desktop's display as root, it falls back to the DUI or TUI; `./scripts/configure`, which doesn't need `sudo`, can then be used for the GUI.
 
 Use `sudo` to run the `install.py` script to configure the system, as elevated privileges are required to install Docker and make performance-related changes to the system configuration. Users will first be presented with a Malcolm logo splash screen unless the `--skip-splash` flag is specified.
 ```
@@ -119,14 +128,23 @@ The [**Malcolm Configuration Menu**'s options](malcolm-hedgehog-e2e-iso-install.
 
 Once the desired Malcolm configuration options have been selected, select **s** to save the settings and proceed to the **Malcolm Installation Options**.
 ```
-…
+--- Malcolm Configuration Menu ---
+Select an item number to configure, or an action:
+├── 1. Run Profile (current: malcolm)
+├── 2. Analysis Settings
+├── 3. Enrichment Settings
+├── 4. Network Settings
+├── 5. Storage Settings
+├── 6. Runtime Settings
+└── 7. Authentication Settings
+
 --- Actions ---
-  s. Save and Continue
+  s. Save and Continue Installation
   w. Where Is...? (search for settings)
   x. Exit Installer
 ---------------------------------
 
-Enter item number or action: s
+Enter item number or action:
 ```
 
 ## <a name="InstallMenu"></a>The Malcolm installation menu
@@ -136,20 +154,19 @@ The **Malcolm Installation Options** menu is used to configure system-wide packa
 --- Malcolm Installation Options ---
 Select an item number to configure, or an action:
 ├── 1. Automatically Apply System Tweaks (current: Yes)
-├── 2. Docker Compose Installation Method (current: github)
-├── 3. Docker Installation Method (current: repository)
-├── 4. Docker Users (current: ['ubuntu'])
-├── 5. Install Docker if Missing (current: Yes)
-├── 6. Pull Malcolm Images (current: No)
-├── 7. Try Docker Convenience Script (current: No)
-└── 8. Try Docker Repository Installation (current: Yes)
+├── 2. Docker Installation Method (current: repository)
+├── 3. Docker Users (current: user)
+├── 4. Fallback Docker Compose Installation Method (current: github)
+└── 5. Pull Malcolm Images (current: No)
 
 --- Actions ---
   s. Save and Continue
   x. Exit Installer
 
-Enter item number or action: 
+Enter item number or action:
 ```
+
+The Docker settings are only listed when Docker is the container runtime, and **Fallback Docker Compose Installation Method** only when Docker Compose isn't already available.
 
 * **Automatically Apply System Tweaks**
   - Selecting **Y** will apply recommended [system tweaks](host-config-linux.md) automatically without confirmation. Selecting **N** will allow the user to enable or disable these settings individually:
@@ -157,15 +174,16 @@ Enter item number or action:
   - Enable [cgroup kernel parameters](https://docs.kernel.org/admin-guide/cgroup-v2.html) in the bootloader
   - [Security Limits](https://www.man7.org/linux/man-pages/man5/limits.conf.5.html)
   - [Systemd Limits](https://manpages.debian.org/stable/systemd/systemd-system.conf.5.en.html)
-* **Docker Compose Installation Method**
-  - If the Docker installation step fails to install Docker Compose, the Malcolm installer can attempt to [download it directly from GitHub](https://docs.docker.com/compose/install/linux/#install-the-plugin-manually) as a fallback.
-* **Install Docker if Missing**, **Docker Installation Method**, **Try Docker Convenience Script**, and **Try Docker Repository Installation**
-  - If the system does not already have Docker (or Podman, if it was selected during configuration) installed, the Malcolm installer will attempt to install it for you. The installation options include:
+* **Docker Installation Method**
+  - If the system does not already have Docker installed, the Malcolm installer will attempt to install it for you. The installation options include:
     + `repository` - Install Docker [using its `apt` repository](https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository)
-    + `convenience_script` - Install Docker [using convenience script](https://docs.docker.com/engine/install/ubuntu/#install-using-the-convenience-script)
+    + `repository_then_convenience_script` - Install Docker using its repository, falling back to the convenience script if that fails
+    + `convenience_script` - Install Docker [using its convenience script](https://docs.docker.com/engine/install/ubuntu/#install-using-the-convenience-script)
+    + `skip` - Don't install Docker
 * **Docker Users**
-  - When using the Docker runtime, because Malcolm's containers' processes should run without superuser permissions, the username of the non-root user under which Malcolm will be run should be specified here to be added to the `docker` group.
-  - Select **Y** to attempt to install Docker using the installation method specified above.
+  - When using the Docker runtime, because Malcolm's containers' processes should run without superuser permissions, the username of the non-root user under which Malcolm will be run should be specified here to be added to the `docker` group (separated by commas or spaces, blank for none).
+* **Fallback Docker Compose Installation Method**
+  - Installing Docker normally includes Docker Compose. If it is still missing afterward, the Malcolm installer can [download it directly from GitHub](https://docs.docker.com/compose/install/linux/#install-the-plugin-manually) (`github`), or leave it alone (`skip`).
 * **Pull Malcolm Images**
   - Select **Y** for the installer to attempt to pull the Malcolm container images after installation. This can always be done later by running `docker compose --profile malcolm pull` or the [`./scripts/github_image_helper.sh`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/scripts/github_image_helper.sh) convenience script.
 
@@ -174,9 +192,7 @@ Once the installation options have been selected, select **s** to save the setti
 …
 --- Actions ---
   s. Save and Continue
-  w. Where Is...? (search for settings)
   x. Exit Installer
----------------------------------
 
 Enter item number or action: s
 ```
@@ -196,78 +212,54 @@ Container Network                                 : default
 Default Storage Locations                         : Yes
 HTTPS/SSL                                         : Yes
 Node Name                                         : host
+Administrator Password                            : ********
 ============================================================
 
-Proceed with Malcolm installation using the above configuration? (y / N):  y
+Proceed with Malcolm installation using the above configuration? (y / N / b (Back to Settings)): y
+
+…
+
+Reboot this system before starting Malcolm. This installation:
+  - installed Docker
+  - added user to the docker group (takes effect at user's next login)
+  - set file and memory limits in /etc/security/limits.d/99-malcolm.conf (take effect at the next login)
+  - added cgroup kernel parameters (take effect at the next boot)
+
+Press Enter to continue:
 ```
 
 After the installation has completed, it is recommended to **reboot the system** so that the new system settings can be applied. After rebooting, log back in and return to the directory to which Malcolm was installed (or where the git working copy was cloned).
 
 ## <a name="AuthSetup"></a>Configuring authentication
 
-The next step is to [set up authentication](authsetup.md#AuthSetup) and generate some unique self-signed TLS certificates. Users may choose another username instead of `analyst` to log in to the Malcolm web interface.
-```
-user@host:~/Malcolm$ ./scripts/auth_setup 
-
-1: all - Configure all authentication-related settings
-2: method - Select authentication method (currently "basic")
-3: admin - Store administrator username/password for basic HTTP authentication
-4: webcerts - (Re)generate self-signed certificates for HTTPS access
-5: fwcerts - (Re)generate self-signed certificates for a remote log forwarder
-6: keycloak - Configure Keycloak
-7: remoteos - Configure remote primary or secondary OpenSearch/Elasticsearch instance
-8: email - Store username/password for OpenSearch Alerting email sender account
-9: netbox - (Re)generate internal passwords for NetBox
-10: keycloakdb - (Re)generate internal passwords for Keycloak's PostgreSQL database
-11: postgres - (Re)generate internal superuser passwords for PostgreSQL
-12: valkey - (Re)generate internal passwords for Valkey
-13: arkime - Store password hash secret for Arkime viewer cluster
-14: txfwcerts - Transfer self-signed client certificates to a remote log forwarder
-Configure Authentication (all): 1
-
-Select authentication method (currently "basic")? (Y / n): y
-1: basic - Use basic HTTP authentication
-2: ldap - Use Lightweight Directory Access Protocol (LDAP) for authentication
-3: keycloak - Use embedded Keycloak for authentication
-4: keycloak_remote - Use remote Keycloak for authentication
-5: no_authentication - Disable authentication
-Select authentication method (basic): 1
-
-Store administrator username/password for basic HTTP authentication? (Y / n): y
-
-Administrator username (between 4 and 32 characters; alphanumeric, _, -, and . allowed) (): analyst
-analyst password  (between 8 and 128 characters): :
-analyst password (again): :
-
-Additional local accounts can be created at https://localhost/auth/ when Malcolm is running
-
-(Re)generate self-signed certificates for HTTPS access? (Y / n): y
-
-(Re)generate self-signed certificates for a remote log forwarder? (Y / n): y
-
-Configure Keycloak? (Y / n): n
-
-Configure remote primary or secondary OpenSearch/Elasticsearch instance? (y / N): n
-
-Store username/password for OpenSearch Alerting email sender account? (y / N): n
-
-(Re)generate internal passwords for NetBox? (Y / n): y
-
-(Re)generate internal passwords for Keycloak's PostgreSQL database? (Y / n): y
-
-(Re)generate internal superuser passwords for PostgreSQL? (Y / n): y
-
-(Re)generate internal passwords for Valkey? (Y / n): y
-
-Store password hash secret for Arkime viewer cluster? (y / N): n
-
-Transfer self-signed client certificates to a remote log forwarder? (y / N): n
+[Authentication](authsetup.md#AuthSetup) is part of the configuration done above, in its last section (**Authentication Settings**): the interactive interfaces won't save the configuration without an administrator account (a `--non-interactive` run saves it with a warning, and `./scripts/start` asks for the account), and saving it generated unique self-signed TLS certificates and Malcolm's internal passwords. Users may choose another username instead of `analyst` to log in to the Malcolm web interface. To change these settings later without going through the rest of the configuration, run `./scripts/auth_setup`:
 
 ```
+user@host:~/Malcolm$ ./scripts/auth_setup
 
-Users planning to install and configure sensor devices running [Hedgehog Linux](hedgehog.md) must perform an additional step to allow communication between a Malcolm instance and an installation of Hedgehog Linux. In order for a sensor running Hedgehog Linux to securely communicate with Malcolm, it needs a copy of the client certificates generated when "(Re)generate self-signed certificates for a remote log forwarder" was selected above. The certificate authority, certificate, and key files to be copied to and used by the remote log forwarder are located in Malcolm's `filebeat/certs/` directory; these certificates should be copied to the `/opt/sensor/sensor_ctl/logstash-client-certificates` directory on the Hedgehog Linux sensor.
+--- Malcolm Authentication Menu ---
+Document store: opensearch-local · NetBox: local (change these with ./scripts/configure)
+Select an item number to configure, or an action:
+└── 1. Authentication Settings
+    ├── 2. Authentication Method (current: basic)
+    │   ├── 3. Administrator Username (current: admin)
+    │   └── 4. Administrator Password (current: (set))
+    ├── 5. Arkime Settings
+    ├── 6. Email Alert Sender Settings
+    └── 7. Regenerate Certificates or Passwords (current: No)
 
-As an alternative to manually copying the files to the sensor, Malcolm can facilitate the secure transfer of these certificates using [`croc`](https://github.com/schollz/croc), an open-source tool for secure file transfer between two computers. Malcolm does not automatically download and install `croc`, but it may be downloaded from its [releases page on GitHub](https://github.com/schollz/croc/releases) or [installed from the command line](https://github.com/schollz/croc#install). If `croc` exists in the `PATH` on the Malcolm system, the `auth_setup` script will prompt to "Transfer self-signed client certificates to a remote log forwarder." Users can follow the steps outlined in the **[End-to-end Malcolm and Hedgehog Linux ISO Installation](malcolm-hedgehog-e2e-iso-install.md#InstallationExample)** (see [the Malcolm portion](malcolm-hedgehog-e2e-iso-install.md#MalcolmAuthSetup) and [the sensor portion](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfigItems) of those instructions) to copy the certificates to the sensor.
+--- Actions ---
+  s. Save and Continue
+  w. Where Is...? (search for settings)
+  x. Exit Installer
+---------------------------------
+
+Enter item number or action:
+```
+
+Users planning to install and configure sensor devices running [Hedgehog Linux](hedgehog.md) must perform an additional step to allow communication between a Malcolm instance and an installation of Hedgehog Linux. In order for a sensor running Hedgehog Linux to securely communicate with Malcolm, it needs a copy of the client certificates Malcolm generated for remote log forwarders. The certificate authority, certificate, and key files to be copied to and used by the remote log forwarder are located in Malcolm's `filebeat/certs/` directory; on a Hedgehog Linux sensor, they go in its own `filebeat/certs/` directory (e.g., `~/Malcolm/filebeat/certs/`).
+
+As an alternative to manually copying the files to the sensor, Malcolm can facilitate the secure transfer of these certificates using [`croc`](https://github.com/schollz/croc), an open-source tool for secure file transfer between two computers. Malcolm does not automatically download and install `croc`, but it may be downloaded from its [releases page on GitHub](https://github.com/schollz/croc/releases) or [installed from the command line](https://github.com/schollz/croc#install). If `croc` exists in the `PATH` on both systems, running `./scripts/transfer_certs` on Malcolm and on the sensor transfers them. Users can follow the steps outlined in the **[End-to-end Malcolm and Hedgehog Linux ISO Installation](malcolm-hedgehog-e2e-iso-install.md#InstallationExample)** (see [the sensor portion](malcolm-hedgehog-e2e-iso-install.md#HedgehogCommConfig) of those instructions) to copy the certificates to the sensor.
 
 ## <a name="ContainerPull"></a>Pulling the container images
 
