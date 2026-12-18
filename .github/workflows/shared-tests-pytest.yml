@@ -40,11 +40,12 @@ jobs:
         # git comes before the checkout, so that's a real clone and pip can fetch the git+
         #   requirements. The rest is what the tests use: python3-tk, dialog and Xvfb (with the
         #   fonts it needs to start) for the installer's GUI and dialog tests, bsdtar and libmagic
-        #   for the archive and file-type code, and ruby, jq and lzip for tests that run them.
+        #   for the archive and file-type code, and curl, ruby, jq and lzip for tests that run them.
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates \
+            curl \
             dialog \
             file \
             fonts-dejavu-core \
