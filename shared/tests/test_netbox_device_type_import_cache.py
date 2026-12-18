@@ -11,9 +11,7 @@ import device_type_import_cache as cache
 
 
 def import_function(process):
-    return lambda args, python, nb: cache.import_device_type_library(
-        args, python, nb, process, lambda _: nullcontext()
-    )
+    return lambda args, python, nb: cache.import_device_type_library(args, python, nb, process, lambda _: nullcontext())
 
 
 class TagRecord:
@@ -83,9 +81,7 @@ class DeviceLibraryCacheTests(unittest.TestCase):
             self.assertIsNone(cache.library_fingerprint(empty))
 
     def test_vendor_normalization(self):
-        self.assertEqual(
-            cache.selected_vendors(" Cisco,Arista,cisco "), ("arista", "cisco")
-        )
+        self.assertEqual(cache.selected_vendors(" Cisco,Arista,cisco "), ("arista", "cisco"))
         self.assertEqual(cache.selected_vendors(""), ())
 
     def test_first_import_creates_marker_and_second_is_skipped(self):
@@ -142,9 +138,7 @@ class DeviceLibraryCacheTests(unittest.TestCase):
         process = Mock(return_value=(0, ["3 device types created"]))
         self.tags.filter = Mock(side_effect=RuntimeError("Search unavailable"))
         with self.assertLogs(cache.logger, level="WARNING") as warnings:
-            self.assertTrue(
-                import_function(process)(self.args, "/venv/python", self.nb)
-            )
+            self.assertTrue(import_function(process)(self.args, "/venv/python", self.nb))
         self.assertTrue(any("Could not enumerate" in x for x in warnings.output))
         self.assertIn(cache.library_fingerprint(self.path), self.tags.markers)
 
@@ -152,9 +146,7 @@ class DeviceLibraryCacheTests(unittest.TestCase):
         self.args.library_vendors = "Cisco,arista,cisco"
         process = Mock(return_value=(0, ["3 device types created"]))
         self.assertTrue(import_function(process)(self.args, "/venv/python", self.nb))
-        self.assertEqual(
-            process.call_args.args[0][-3:], ["--vendors", "arista", "cisco"]
-        )
+        self.assertEqual(process.call_args.args[0][-3:], ["--vendors", "arista", "cisco"])
 
     def test_force_import_bypasses_existing_marker(self):
         process = Mock(return_value=(0, ["3 device types created"]))

@@ -15,7 +15,6 @@ if ! (type "$REALPATH" && type "$DIRNAME" && type "$GREP" && type git) > /dev/nu
   exit 1
 fi
 SCRIPT_PATH="$($DIRNAME $($REALPATH -e "${BASH_SOURCE[0]}"))"
-IMAGE_ARCH_SUFFIX="$(uname -m | sed 's/^x86_64$//' | sed 's/^arm64$/-arm64/' | sed 's/^aarch64$/-arm64/')"
 MALCOLM_CONTAINER_RUNTIME="${MALCOLM_CONTAINER_RUNTIME:-docker}"
 
 set -uo pipefail
@@ -107,16 +106,39 @@ function _PullAndTagGithubWorkflowBuild() {
   OWNER="$(_gitowner)"
   IMAGE=$1
 
-  $MALCOLM_CONTAINER_RUNTIME pull $QUIET_PULL_FLAG ghcr.io/"$OWNER"/"$IMAGE":"${BRANCH}${IMAGE_ARCH_SUFFIX}" && \
-    $MALCOLM_CONTAINER_RUNTIME tag ghcr.io/"$OWNER"/"$IMAGE":"${BRANCH}${IMAGE_ARCH_SUFFIX}" ghcr.io/idaholab/"$IMAGE":"${VERSION}${IMAGE_ARCH_SUFFIX}"
+  $MALCOLM_CONTAINER_RUNTIME pull $QUIET_PULL_FLAG ghcr.io/"$OWNER"/"$IMAGE":"${BRANCH}" && \
+    $MALCOLM_CONTAINER_RUNTIME tag ghcr.io/"$OWNER"/"$IMAGE":"${BRANCH}" ghcr.io/idaholab/"$IMAGE":"${VERSION}"
+}
+
+# list the images in docker-compose.yml without registry/owner or tag (e.g., malcolm/arkime)
+function _composeimages() {
+  $GREP image: "$(_gittoplevel)"/docker-compose.yml | _cols 2 | cut -d: -f1 | sort -u | sed "s/.*\/\(malcolm\)/\1/"
+}
+
+# Raspberry Pi image variants as <model>-<os> (e.g., 4-trixie), read from the build matrix of
+#   the workflow that builds the ghcr.io/$OWNER/malcolm/hedgehog-raspi-<model>-<os> wrapper images
+function _raspivariants() {
+  awk '
+    /^[[:space:]]*-[[:space:]]*rpi_model:/ { model = $NF; gsub(/["\047]/, "", model) }
+    /^[[:space:]]*rpi_os:/ && model != "" { os = $NF; gsub(/["\047]/, "", os); print model "-" os; model = "" }
+  ' "$(_gittoplevel)"/.github/workflows/hedgehog-raspi-build-docker-wrap-push-ghcr.yml 2>/dev/null
+}
+
+# list the installer ISO and Raspberry Pi image wrapper images (e.g., malcolm/hedgehog-raspi-4-trixie)
+function _isowrapperimages() {
+  echo malcolm/malcolm
+  echo malcolm/hedgehog
+  for VARIANT in $(_raspivariants); do
+    echo "malcolm/hedgehog-raspi-$VARIANT"
+  done
 }
 
 function PullAndTagGithubWorkflowImages() {
   BRANCH="$(_gitbranch)"
   VERSION="$(_malcolmversion)"
   OWNER="$(_gitowner)"
-  echo "Pulling images with $MALCOLM_CONTAINER_RUNTIME from ghcr.io/$OWNER ($BRANCH) and tagging as ${VERSION}${IMAGE_ARCH_SUFFIX}..."
-  for IMG in $($GREP image: "$(_gittoplevel)"/docker-compose.yml | _cols 2 | cut -d: -f1 | sort -u | sed "s/.*\/\(malcolm\)/\1/"); do
+  echo "Pulling images with $MALCOLM_CONTAINER_RUNTIME from ghcr.io/$OWNER ($BRANCH) and tagging as ${VERSION}..."
+  for IMG in $(_composeimages); do
     _PullAndTagGithubWorkflowBuild "$IMG"
   done
   echo "done"
@@ -127,10 +149,130 @@ function PullAndTagGithubWorkflowISOImages() {
   VERSION="$(_malcolmversion)"
   OWNER="$(_gitowner)"
   echo "Pulling ISO wrapper images with $MALCOLM_CONTAINER_RUNTIME from ghcr.io/$OWNER ($BRANCH) and tagging as $VERSION ..."
-  for IMG in malcolm/{malcolm,hedgehog,hedgehog-raspi}; do
+  for IMG in $(_isowrapperimages); do
     _PullAndTagGithubWorkflowBuild "$IMG" 2>/dev/null
   done
   echo "done"
+}
+
+################################################################################
+# copy ghcr.io/$OWNER/$IMG:$BRANCH to ghcr.io/$RELEASE_OWNER/$IMG:$VERSION registry-to-registry,
+#   keeping the multi-arch manifest list intact (e.g., copy ghcr.io/johndoe/malcolm/arkime:main
+#   to ghcr.io/idaholab/malcolm/arkime:5.0.3). Nothing is pulled into the local image store.
+#   Pushing a locally re-tagged image instead would replace the release tag with a single-arch image.
+# You must already be logged in to ghcr.io with permission to push to $RELEASE_OWNER.
+# Set MALCOLM_RELEASE_OWNER to push somewhere other than idaholab (e.g., to test against your own namespace).
+RELEASE_OWNER="${MALCOLM_RELEASE_OWNER:-idaholab}"
+RELEASE_PLATFORMS=(linux/amd64 linux/arm64)
+
+function _copytool() {
+  if docker buildx imagetools --help >/dev/null 2>&1; then
+    echo imagetools
+  elif type skopeo >/dev/null 2>&1; then
+    echo skopeo
+  fi
+}
+
+# print the platforms (os/arch) in a remote image's manifest list, one per line (nothing for a single-arch image)
+function _remoteplatforms() {
+  local SRC="$1"
+  case "$(_copytool)" in
+    imagetools) docker buildx imagetools inspect --raw "$SRC" ;;
+    skopeo) skopeo inspect --raw "docker://$SRC" ;;
+  esac 2>/dev/null | jq -r '.manifests[]? | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"' 2>/dev/null
+}
+
+function _copyremoteimage() {
+  local SRC="$1"
+  local DST="$2"
+  case "$(_copytool)" in
+    imagetools) docker buildx imagetools create -t "$DST" "$SRC" ;;
+    skopeo) skopeo copy --all --preserve-digests "docker://$SRC" "docker://$DST" ;;
+    *) return 1 ;;
+  esac
+}
+
+function _pushprereqs() {
+  if [[ -z "$(_copytool)" ]]; then
+    echo "Pushing images requires docker buildx (imagetools) or skopeo" >&2
+    return 1
+  fi
+  if ! type jq >/dev/null 2>&1; then
+    echo "Pushing images requires jq" >&2
+    return 1
+  fi
+  return 0
+}
+
+function _confirmpush() {
+  local DESC="$1"
+  if [[ "$INTERACTIVE_SHELL" == "yes" ]]; then
+    local CONFIRMATION
+    read -p "Push $DESC to ghcr.io/$RELEASE_OWNER (overwriting existing tags) [y/N]? " CONFIRMATION
+    [[ ${CONFIRMATION:-N} =~ ^[Yy] ]] || return 1
+  fi
+  return 0
+}
+
+# check that ghcr.io/$OWNER/$1:$BRANCH carries every platform in RELEASE_PLATFORMS
+function _checkreleaseplatforms() {
+  local SRC="ghcr.io/$(_gitowner)/$1:$(_gitbranch)"
+  local PLATFORMS=( $(_remoteplatforms "$SRC") )
+  local MISSING=()
+  for PLATFORM in "${RELEASE_PLATFORMS[@]}"; do
+    [[ " ${PLATFORMS[*]:-} " == *" $PLATFORM "* ]] || MISSING+=("$PLATFORM")
+  done
+  if (( ${#MISSING[@]} > 0 )); then
+    echo "$SRC is missing ${MISSING[*]} (found: ${PLATFORMS[*]:-none})" >&2
+    return 1
+  fi
+  return 0
+}
+
+function _PushGithubWorkflowBuild() {
+  local SRC="ghcr.io/$(_gitowner)/$1:$(_gitbranch)"
+  local DST="ghcr.io/$RELEASE_OWNER/$1:$(_malcolmversion)"
+  echo "$SRC -> $DST"
+  _copyremoteimage "$SRC" "$DST" >/dev/null
+}
+
+# $1 is a description, $2 is "require" to check RELEASE_PLATFORMS for every image before pushing any,
+#   and the rest are the images (e.g., malcolm/arkime)
+function _PushGithubWorkflowBuilds() {
+  local DESC="$1"
+  local REQUIRE="$2"
+  shift 2
+  _pushprereqs || return 1
+  local FAILED=()
+  if [[ "$REQUIRE" == "require" ]]; then
+    echo "Checking ${RELEASE_PLATFORMS[*]} for $DESC..."
+    for IMG in "$@"; do
+      _checkreleaseplatforms "$IMG" || FAILED+=("$IMG")
+    done
+    if (( ${#FAILED[@]} > 0 )); then
+      echo "Nothing was pushed; fix these first: ${FAILED[*]}" >&2
+      return 1
+    fi
+  fi
+  _confirmpush "$DESC" || return 1
+  for IMG in "$@"; do
+    _PushGithubWorkflowBuild "$IMG" || FAILED+=("$IMG")
+  done
+  if (( ${#FAILED[@]} > 0 )); then
+    echo "Failed to push: ${FAILED[*]}" >&2
+    return 1
+  fi
+  echo "done"
+}
+
+function PushGithubWorkflowImages() {
+  _PushGithubWorkflowBuilds "Malcolm images from ghcr.io/$(_gitowner) ($(_gitbranch)) as $(_malcolmversion)" \
+    require $(_composeimages)
+}
+
+function PushGithubWorkflowISOImages() {
+  _PushGithubWorkflowBuilds "ISO wrapper images from ghcr.io/$(_gitowner) ($(_gitbranch)) as $(_malcolmversion)" \
+    require $(_isowrapperimages)
 }
 
 ################################################################################
@@ -145,11 +287,13 @@ function _ExtractISOFromGithubWorkflowBuild() {
   TOOL="$1"
   DEST_DIR="${2:-"$(pwd)"}"
 
-  if [[ "$TOOL" == "hedgehog-raspi" ]]; then
+  if [[ "$TOOL" == hedgehog-raspi-* ]]; then
+    # e.g., hedgehog-raspi-4-trixie serves raspi_4_trixie.img.xz and raspi_4_trixie.log
+    RASPI_FILE_BASE="raspi_$(echo "${TOOL#hedgehog-raspi-}" | tr '-' '_')"
     SRV_NAME="$TOOL-img-srv"
-    IMG_FILE_REMOTE=raspi_4_trixie.img.xz
-    LOG_FILE_REMOTE=raspi_4_trixie.log
-    IMG_NAME="${3:-"hedgehog-${VERSION}_raspi_4"}"
+    IMG_FILE_REMOTE="$RASPI_FILE_BASE".img.xz
+    LOG_FILE_REMOTE="$RASPI_FILE_BASE".log
+    IMG_NAME="${3:-"hedgehog-${VERSION}_${RASPI_FILE_BASE}"}"
     IMG_FILE_LOCAL="$IMG_NAME".img.xz
     LOG_FILE_LOCAL="$IMG_NAME".log
   else
@@ -162,7 +306,7 @@ function _ExtractISOFromGithubWorkflowBuild() {
   fi
 
   $MALCOLM_CONTAINER_RUNTIME run --rm -d --name "$SRV_NAME" -p 127.0.0.1:8000:8000/tcp -e QEMU_START=false -e NOVNC_START=false \
-      ghcr.io/"$OWNER"/malcolm/"$TOOL":"${BRANCH}${IMAGE_ARCH_SUFFIX}" 2>/dev/null && \
+      ghcr.io/"$OWNER"/malcolm/"$TOOL":"${BRANCH}" 2>/dev/null && \
     sleep 10 && \
     curl -sSL -o "$DEST_DIR"/"$IMG_FILE_LOCAL" http://localhost:8000/"$IMG_FILE_REMOTE" && \
     curl -sSL -o "$DEST_DIR"/"$LOG_FILE_LOCAL" http://localhost:8000/"$LOG_FILE_REMOTE"
@@ -172,7 +316,9 @@ function _ExtractISOFromGithubWorkflowBuild() {
 function ExtractISOsFromGithubWorkflowBuilds() {
   _ExtractISOFromGithubWorkflowBuild malcolm
   _ExtractISOFromGithubWorkflowBuild hedgehog
-  _ExtractISOFromGithubWorkflowBuild hedgehog-raspi
+  for VARIANT in $(_raspivariants); do
+    _ExtractISOFromGithubWorkflowBuild "hedgehog-raspi-$VARIANT"
+  done
 }
 
 ################################################################################

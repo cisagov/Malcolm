@@ -74,11 +74,20 @@ local path_role_envs = {
         "ROLE_UPLOAD"
     }},
 
-    -- NetBox
-    { pattern = "^/netbox", roles = {
+    -- NetBox (UI and API under /netbox, and the API passthrough at /mapi/netbox,
+    --   which nginx proxies straight to NetBox without going through the Malcolm API)
+    { pattern = "^/(mapi/)?netbox", roles = {
         "ROLE_ADMIN",
         "ROLE_NETBOX_READ_ACCESS",
         "ROLE_NETBOX_READ_WRITE_ACCESS",
+        "ROLE_READ_ACCESS",
+        "ROLE_READ_WRITE_ACCESS"
+    }},
+
+    -- Logstash statistics passthrough (nginx proxies /mapi/logstash/ straight to the
+    --   Logstash monitoring API without going through the Malcolm API)
+    { pattern = "^/mapi/logstash", roles = {
+        "ROLE_ADMIN",
         "ROLE_READ_ACCESS",
         "ROLE_READ_WRITE_ACCESS"
     }},
@@ -157,12 +166,23 @@ local uri_role_mappings = {
         { from = "ROLE_READ_ACCESS", to = "ROLE_EXTRACTED_FILES" },
         { from = "ROLE_READ_WRITE_ACCESS", to = "ROLE_EXTRACTED_FILES" }
     },
-    ["^/netbox"] = {
+    ["^/(mapi/)?netbox"] = {
         { from = "ROLE_READ_ACCESS", to = "ROLE_NETBOX_READ_ACCESS" },
         { from = "ROLE_READ_WRITE_ACCESS", to = "ROLE_NETBOX_READ_WRITE_ACCESS" }
     }
 }
 local role_expansion_map = {}
+
+-- Identity headers this module produces for the upstream. Any client-supplied
+--   copies of these must be removed before the authenticated values are set,
+--   otherwise a client could send its own X-Forwarded-Roles/Groups/User and have
+--   them reach the upstream whenever the authenticated value is empty (or, on any
+--   code path that forgets to set them, unconditionally).
+local identity_headers = {
+    "X-Forwarded-User",
+    "X-Forwarded-Groups",
+    "X-Forwarded-Roles"
+}
 
 -- Helper to safely get non-empty env vars
 function _M.get_environment_variable(name)
@@ -172,14 +192,22 @@ end
 
 -- Normalize a raw request URI for RBAC matching.
 -- Uses request_uri (pre-rewrite) rather than ngx.var.uri (post-rewrite), but
--- decodes percent-encoding and resolves path segments (dropping empty segments,
--- . and ..) to match how nginx's ngx_http_parse_complex_uri normalizes the URI
--- before location selection. Without this, an authenticated low-privilege user
--- could reach a role-restricted location by percent-encoding, slash-doubling,
--- case-varying, or inserting dot segments into the path, since nginx's location
--- dispatch normalizes before matching but this function previously did not.
+-- strips the query and fragment, decodes percent-encoding, and resolves path
+-- segments (dropping empty segments, . and ..) to match how nginx's
+-- ngx_http_parse_complex_uri normalizes the URI before location selection.
+-- Without this, an authenticated low-privilege user could reach a
+-- role-restricted location by percent-encoding, slash-doubling, case-varying,
+-- or inserting dot segments into the path, since nginx's location dispatch
+-- normalizes before matching but this function previously did not.
+--
+-- The path is cut at the first '?' or '#'. nginx ends the URI at a raw '#'
+-- (fragment) during request-line parsing and routes on the stripped path, so
+-- a '#' left in the string here would make RBAC evaluate a path nginx does not
+-- route on. A percent-encoded %23 is decoded only after this cut, so it stays
+-- a literal character in the path for both nginx and this function, which is
+-- the intended behavior.
 local function normalize_uri_for_rbac(raw_uri)
-    local path = raw_uri:match("^[^?]+") or ""
+    local path = raw_uri:match("^[^?#]+") or ""
 
     -- Percent-decode BEFORE segment resolution, so encoded traversal sequences
     -- (e.g. %2e%2e%2f, %2e) can't sneak past undetected.
@@ -269,7 +297,17 @@ function _M.init()
     ngx.log(ngx.INFO, "Initialized role expansion map: " .. cjson.encode(role_expansion_map))
 end
 
+-- Remove any client-supplied identity headers from the request.
+function _M.clear_identity_headers()
+    for _, header in ipairs(identity_headers) do
+        ngx.req.clear_header(header)
+    end
+end
+
 function _M.set_headers(username, token, groups, roles)
+    -- start from a clean slate so nothing the client sent survives
+    _M.clear_identity_headers()
+
     if username ~= nil and username ~= '' then
         ngx.req.set_header("X-Forwarded-User", username)
     end
@@ -305,11 +343,9 @@ function _M.set_headers(username, token, groups, roles)
             for r, _ in pairs(role_set) do
                 table.insert(final_roles, r)
             end
-            ngx.log(ngx.DEBUG, "Final rules for user " .. username .. " (" .. request_uri .. ": " .. cjson.encode(final_roles))
+            ngx.log(ngx.DEBUG, "Final rules for user " .. tostring(username) .. " (" .. request_uri .. "): " .. cjson.encode(final_roles))
             -- Set the header with the final expanded roles
             ngx.req.set_header("X-Forwarded-Roles", table.concat(final_roles, ","))
-        else
-            ngx.req.clear_header("X-Forwarded-Roles")
         end
     else
         local role_admin_env = _M.get_environment_variable("ROLE_ADMIN")
@@ -317,44 +353,49 @@ function _M.set_headers(username, token, groups, roles)
     end
 end
 
+-- Exchange a refresh token for a new access token. On success, returns the new
+--   access token (and stores any rotated refresh token in the REFRESH_TOKEN cookie);
+--   otherwise returns nil. The caller is responsible for validating the returned
+--   access token (introspection, group/role requirements, RBAC) and for setting
+--   the upstream identity headers with set_headers; a successful refresh by itself
+--   authorizes nothing.
 function _M.refresh_token(httpc, token_url, client_id, client_secret, refresh_token)
-    local result = false
-
-    if refresh_token then
-        local res, err = httpc:request_uri(token_url, {
-            method = "POST",
-            body = ngx.encode_args({
-                grant_type = "refresh_token",
-                client_id = client_id,
-                client_secret = client_secret,
-                refresh_token = refresh_token
-            }),
-            headers = { ["Content-Type"] = "application/x-www-form-urlencoded" },
-            ssl_verify = keycloak_ssl_verify
-        })
-        httpc:set_keepalive(60000, 10)
-
-        if res then
-            local token_response = cjson.decode(res.body)
-            if token_response and token_response.access_token then
-                ngx.log(ngx.INFO, "Access token refreshed, request allowed")
-                ngx.req.set_header("Authorization", "Bearer " .. token_response.access_token)
-                -- Store new refresh token (if provided)
-                if token_response.refresh_token then
-                    ngx.header["Set-Cookie"] = "REFRESH_TOKEN=" .. ngx.escape_uri(token_response.refresh_token) .. "; Path=/; HttpOnly; Secure"
-                else
-                    ngx.log(ngx.WARN, "No new refresh token received from provider")
-                end
-                result = true
-            else
-                ngx.log(ngx.WARN, "Access token refresh failed, falling back to Basic Auth")
-            end
-        else
-            ngx.log(ngx.ERR, "Error refreshing access token: ", err or "unknown error")
-        end
+    if not refresh_token then
+        return nil
     end
 
-    return result
+    local res, err = httpc:request_uri(token_url, {
+        method = "POST",
+        body = ngx.encode_args({
+            grant_type = "refresh_token",
+            client_id = client_id,
+            client_secret = client_secret,
+            refresh_token = refresh_token
+        }),
+        headers = { ["Content-Type"] = "application/x-www-form-urlencoded" },
+        ssl_verify = keycloak_ssl_verify
+    })
+    httpc:set_keepalive(60000, 10)
+
+    if not res then
+        ngx.log(ngx.ERR, "Error refreshing access token: ", err or "unknown error")
+        return nil
+    end
+
+    local token_response = cjson.decode(res.body)
+    if not token_response or not token_response.access_token then
+        ngx.log(ngx.WARN, "Access token refresh failed, falling back to Basic Auth")
+        return nil
+    end
+
+    ngx.log(ngx.INFO, "Access token refreshed")
+    -- Store new refresh token (if provided)
+    if token_response.refresh_token then
+        ngx.header["Set-Cookie"] = "REFRESH_TOKEN=" .. ngx.escape_uri(token_response.refresh_token) .. "; Path=/; HttpOnly; Secure"
+    else
+        ngx.log(ngx.WARN, "No new refresh token received from provider")
+    end
+    return token_response.access_token
 end
 
 function _M.introspect_token(httpc, introspect_url, access_token, client_id, client_secret)

@@ -14,17 +14,14 @@ import fileinput
 import getpass
 import glob
 import gzip
-import json
 import logging
 import os
 from pathlib import Path
 import platform
 import re
-import secrets
 import shutil
 import signal
 import stat
-import string
 import tarfile
 import tempfile
 import time
@@ -34,6 +31,11 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.abspath(os.path.join(script_dir, ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
+
+# before anything imports a third-party module: use the modules in the Malcolm directory's .venv
+from malcolm_utils import add_local_venv
+
+LOCAL_VENV_SITE_PACKAGES, LOCAL_VENV_PROBLEM = add_local_venv(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from malcolm_constants import (
     CONTAINER_RUNTIME_KEY,
@@ -63,13 +65,9 @@ from malcolm_constants import (
 )
 
 from malcolm_common import (
-    AskForPassword,
-    AskForString,
     AskForStrings,
     BoundPath,
-    ChooseOne,
     ClearScreen,
-    DetermineYamlFileFormat,
     DialogCanceledException,
     DisplayMessage,
     DisplayProgramBox,
@@ -78,67 +76,54 @@ from malcolm_common import (
     GetExposedPorts,
     GetMalcolmPath,
     GetUidGidFromEnv,
-    KubernetesDynamic,
+    IsDockerComposeFile,
     LocalPathForContainerBindMount,
     MainDialog,
     MalcolmAuthFilesExist,
     MalcolmTmpPath,
-    OrchestrationFramework,
-    OrchestrationFrameworksSupported,
     posInt,
     ProcessLogLine,
     ScriptPath,
-    test_http_connection,
     UpdateEnvFiles,
     UserInputDefaultsBehavior,
     YAMLDynamic,
-    YesOrNo,
     SYSTEM_INFO,
 )
 
 from malcolm_utils import (
     CountUntilException,
-    bool_to_str,
     deep_get,
-    dictsearch,
     EscapeAnsi,
-    EscapeForCurl,
     flatten,
     get_iterable,
     get_primary_ip,
     get_verbosity_env_var_count,
     LoadStrIfJson,
     log_level_is_debug,
-    openssl_self_signed_keygen,
-    ParseCurlFile,
     pushd,
     RemoveEmptyFolders,
     rmtree_except,
     run_process,
     same_file_or_dir,
+    secure_secret_env_file,
     set_logging,
     str2bool,
     touch,
     which,
 )
 
-from malcolm_kubernetes import (
-    CheckPersistentStorageDefs,
-    get_node_hostnames_and_ips,
-    GetPodNamesForService,
-    PodExec,
-    PrintNodeStatus,
-    PrintPodStatus,
-    REQUIRED_VOLUME_OBJECTS,
-    StartMalcolm,
-    StopMalcolm,
+from scripts.malcolm_auth import (
+    AuthPaths,
+    ComposeContext,
+    find_tx_rx_script,
+    generate_transfer_client_certs,
+    keystore_op,
+    install_received_client_certs,
 )
 
-from base64 import b64encode
-from collections import defaultdict, namedtuple
+from collections import namedtuple
 from subprocess import PIPE, STDOUT, DEVNULL, Popen, TimeoutExpired
 from urllib.parse import urlparse
-from itertools import chain, groupby
 
 try:
     from contextlib import nullcontext
@@ -166,18 +151,11 @@ dockerBin = None
 #   it will be flattened in run_process
 dockerComposeBin = None
 dockerComposeYaml = None
-kubeImported = None
 opensslBin = None
-orchMode = None
 shuttingDown = [False]
 yamlImported = None
 dotenvImported = None
 MaxAskForValueCount = 100
-UsernameRegex = re.compile(r'^[a-zA-Z][a-zA-Z0-9_\-.]+$')
-UsernameMinLen = 4
-UsernameMaxLen = 32
-PasswordMinLen = 8
-PasswordMaxLen = 128
 TrueOrFalseNoQuote = lambda x: 'true' if x else 'false'
 
 ###################################################################################################
@@ -201,7 +179,6 @@ def shutdown_handler(signum, frame):
 def checkEnvFilesAndValues():
     global args
     global dockerComposeBin
-    global orchMode
     global dotenvImported
     global yamlImported
 
@@ -266,7 +243,8 @@ def checkEnvFilesAndValues():
                             )
                             if not os.path.isfile(sourceEnvFileName):
                                 sourceEnvFileName = os.path.join(
-                                    examplesConfigDir, next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env.example'
+                                    examplesConfigDir,
+                                    next(iter(get_iterable(sourceEnv))).replace('_', '-') + '.env.example',
                                 )
                             if os.path.isfile(sourceEnvFileName):
                                 sourceVars = dotenvImported.dotenv_values(sourceEnvFileName)
@@ -362,12 +340,8 @@ def checkEnvFilesAndValues():
                             ]
                             # if changes were made, update the .env file
                             if allLines != filteredLines:
-                                # if all that remains are comments, blank lines, or the K8S_SECRET key, just delete the .env file
-                                remainingLines = [
-                                    x
-                                    for x in filteredLines
-                                    if (len(x) > 0) and (not x.startswith('#')) and (not x.startswith('K8S_SECRET'))
-                                ]
+                                # if all that remains are comments or blank lines, just delete the .env file
+                                remainingLines = [x for x in filteredLines if (len(x) > 0) and (not x.startswith('#'))]
                                 if remainingLines:
                                     # write the remaining unfiltered lines to the .env file
                                     logging.info(f"Removing {keys} from {os.path.basename(envFileName)}")
@@ -407,17 +381,19 @@ def checkEnvFilesAndValues():
                         for missingVar in missingVars:
                             print(f"{missingVar}={exampleValues[missingVar]}", file=envFileHandle)
 
+        # .env files holding secrets are readable and writable only by their owner
+        for envFile in sorted(glob.glob(os.path.join(args.configDir, '*.env'))):
+            try:
+                if secure_secret_env_file(envFile):
+                    logging.info(f"Restricted {os.path.basename(envFile)} to owner read/write")
+            except OSError as e:
+                logging.warning(f"Unable to restrict {os.path.basename(envFile)} to owner read/write: {e}")
+
         # files or directories that need to be relocated, only if:
-        #   - deployment mode is docker compose
         #   - Malcolm is not running
         #   - the source exists
         #   - the destination does not exist
-        if (
-            envVarActionsYaml
-            and isinstance(envVarActionsYaml, dict)
-            and (orchMode is OrchestrationFramework.DOCKER_COMPOSE)
-            and ('relocated_files' in envVarActionsYaml)
-        ):
+        if envVarActionsYaml and isinstance(envVarActionsYaml, dict) and ('relocated_files' in envVarActionsYaml):
             osEnv = os.environ.copy()
             if not args.noTmpDirOverride:
                 osEnv['TMPDIR'] = MalcolmTmpPath
@@ -470,21 +446,17 @@ def getNginxAuthMethod():
     global dotenvImported
 
     authCommonEnvFile = os.path.join(args.configDir, 'auth-common.env')
-    if args.authMode:
-        nginxAuthMode = str(args.authMode).lower()
-    else:
-        nginxAuthMode = 'unknown'
-        if os.path.isfile(authCommonEnvFile):
-            nginxAuthMode = str(
-                dotenvImported.dotenv_values(authCommonEnvFile).get('NGINX_AUTH_MODE', nginxAuthMode)
-            ).lower()
+    nginxAuthMode = 'unknown'
+    if os.path.isfile(authCommonEnvFile):
+        nginxAuthMode = str(
+            dotenvImported.dotenv_values(authCommonEnvFile).get('NGINX_AUTH_MODE', nginxAuthMode)
+        ).lower()
 
     return nginxAuthMode
 
 
 def malcolm_iso_services_op(start):
     global args
-    global orchMode
     global dockerComposeYaml
     global dotenvImported
 
@@ -530,7 +502,6 @@ def malcolm_iso_services_op(start):
         if (
             SYSTEM_INFO["malcolm_iso_install"]
             and dockerComposeYaml
-            and (orchMode is OrchestrationFramework.DOCKER_COMPOSE)
             and (service_settings := deep_get(dockerComposeYaml, [COMPOSE_MALCOLM_EXTENSION, service_type], {}))
             and isinstance(service_settings, dict)
         ):
@@ -572,293 +543,55 @@ def malcolm_iso_services_op(start):
 
 
 ###################################################################################################
-# perform a service-keystore operation in a container
-#
-# service - the service in the docker-compose YML file
-# keystore_args - arguments to pass to the service-keystore binary in the container
-# run_process_kwargs - keyword arguments to pass to run_process
-#
-# returns True (success) or False (failure)
-#
-def keystore_op(service, dropPriv=False, *keystore_args, **run_process_kwargs):
+# what malcolm_auth.keystore_op needs to know about this deployment
+def composeContext():
     global args
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global orchMode
 
-    err = -1
-    results = []
-
-    # the opensearch containers all follow the same naming pattern for these executables
-    keystoreBinProc = f"/usr/share/{service}/bin/{service}-keystore"
-    uidGidDict = GetUidGidFromEnv(args.configDir)
-
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # if we're using docker-uid-gid-setup.sh to drop privileges as we spin up a container
-        dockerUidGuidSetup = "/usr/local/bin/docker-uid-gid-setup.sh"
-
-        # compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
-
-        # open up the docker-compose file and "grep" for the line where the keystore file
-        # is bind-mounted into the service container (once and only once). the bind
-        # mount needs to exist in the YML file and the local directory containing the
-        # keystore file needs to exist (although the file itself might not yet).
-        # also get PUID and PGID variables from the docker-compose file.
-        localKeystore = None
-        localKeystoreDir = None
-        localKeystorePreExists = False
-        composeFileKeystore = f"/usr/share/{service}/config/persist/{service}.keystore"
-        volumeKeystore = f"/usr/share/{service}/config/{service}.keystore"
-        volumeKeystoreDir = os.path.dirname(volumeKeystore)
-
-        try:
-            localKeystore = LocalPathForContainerBindMount(
-                service,
-                dockerComposeYaml,
-                composeFileKeystore,
-                GetMalcolmPath(),
-            )
-            if localKeystore:
-                localKeystore = os.path.realpath(localKeystore)
-                localKeystoreDir = os.path.dirname(localKeystore)
-
-            if (localKeystore is not None) and os.path.isdir(localKeystoreDir):
-                localKeystorePreExists = os.path.isfile(localKeystore)
-
-                dockerCmd = None
-
-                # determine if Malcolm is running; if so, we'll use docker-compose exec; otherwise, we'll use docker run
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps', '-q', service],
-                    env=osEnv,
-                    stderr=False,
-                    debug=log_level_is_debug(args.verbose),
-                )
-                out[:] = [x for x in out if x]
-                if (err == 0) and (len(out) > 0):
-                    # Malcolm is running, we can use an existing container
-
-                    # assemble the service-keystore command
-                    dockerCmd = [
-                        dockerComposeBin,
-                        '--profile',
-                        args.composeProfile,
-                        '-f',
-                        args.composeFile,
-                        'exec',
-                        # if using stdin, indicate the container is "interactive", else noop (duplicate --rm)
-                        '-T' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                        # execute as UID:GID in docker-compose.yml file
-                        '-u',
-                        f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-                        # the work directory in the container is the directory to contain the keystore file
-                        '-w',
-                        volumeKeystoreDir,
-                        # the service name
-                        service,
-                        # the executable filespec
-                        keystoreBinProc,
-                    ]
-
-                else:
-                    # Malcolm isn't running, do 'docker run' to spin up a temporary container to run the command
-
-                    # "grep" the docker image out of the service's image: value from the docker-compose YML file
-                    serviceImage = None
-                    composeFileLines = list()
-                    with open(args.composeFile, 'r') as f:
-                        composeFileLines = [
-                            x for x in f.readlines() if f'image: ghcr.io/idaholab/malcolm/{service}' in x
-                        ]
-                    if (len(composeFileLines) > 0) and (len(composeFileLines[0]) > 0):
-                        imageLineValues = composeFileLines[0].split()
-                        if len(imageLineValues) > 1:
-                            serviceImage = imageLineValues[1]
-
-                    if serviceImage is not None:
-                        # assemble the service-keystore command
-                        dockerCmd = [
-                            dockerBin,
-                            'run',
-                            # remove the container when complete
-                            '--rm',
-                            # if using podman, use --userns keep-id
-                            ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
-                            # if using stdin, indicate the container is "interactive", else noop
-                            '-i' if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else '',
-                            # if     dropPriv, dockerUidGuidSetup will take care of dropping privileges for the correct UID/GID
-                            # if NOT dropPriv, enter with the keystore executable directly
-                            '--entrypoint',
-                            dockerUidGuidSetup if dropPriv else keystoreBinProc,
-                            '--env',
-                            f'PUID={uidGidDict["PUID"]}',
-                            '--env',
-                            f'DEFAULT_UID={uidGidDict["PUID"]}',
-                            '--env',
-                            f'PGID={uidGidDict["PGID"]}',
-                            '--env',
-                            f'DEFAULT_GID={uidGidDict["PGID"]}',
-                            '--env',
-                            f'PUSER_CHOWN={volumeKeystoreDir}',
-                            # rw bind mount the local directory to contain the keystore file to the container directory
-                            '-v',
-                            f'{localKeystoreDir}:{volumeKeystoreDir}:rw',
-                            # the work directory in the container is the directory to contain the keystore file
-                            '-w',
-                            volumeKeystoreDir,
-                            # if     dropPriv, execute as root, as docker-uid-gid-setup.sh will drop privileges for us
-                            # if NOT dropPriv, execute as UID:GID in docker-compose.yml file
-                            '-u',
-                            'root' if dropPriv else f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-                            # the service image name grepped from the YML file
-                            serviceImage,
-                        ]
-
-                        if dropPriv:
-                            # the keystore executable filespec (as we used dockerUidGuidSetup as the entrypoint)
-                            dockerCmd.append(keystoreBinProc)
-
-                    else:
-                        raise Exception(f'Unable to identify docker image for {service} in {args.composeFile}')
-
-                if dockerCmd is not None:
-                    # append whatever other arguments to pass to the executable filespec
-                    if keystore_args:
-                        dockerCmd.extend(list(keystore_args))
-
-                    dockerCmd[:] = [x for x in dockerCmd if x]
-
-                    # execute the command, passing through run_process_kwargs to run_process as expanded keyword arguments
-                    err, results = run_process(
-                        dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose), **run_process_kwargs
-                    )
-                    if (err != 0) or (not os.path.isfile(localKeystore)):
-                        raise Exception(f'Error processing command {service} keystore: {results}')
-
-                else:
-                    raise Exception(f'Unable formulate keystore command for {service} in {args.composeFile}')
-
-            else:
-                raise Exception(
-                    f'Unable to identify a unique keystore file bind mount for {service} in {args.composeFile}'
-                )
-
-        except Exception as e:
-            if err == 0:
-                err = -1
-
-            if (
-                list(keystore_args)
-                and (len(list(keystore_args)) > 0)
-                and (list(keystore_args)[0].lower() in ('create', 'remove'))
-                and localKeystorePreExists
-            ):
-                # don't be so whiny if the "create" failed just because it already existed or a 'remove' failed on a nonexistent item
-                logging.info(e)
-            else:
-                logging.warning(e)
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        cmd = [keystoreBinProc]
-        if keystore_args:
-            cmd.extend(list(keystore_args))
-        cmd = [x for x in cmd if x]
-
-        podsResults = PodExec(
-            service,
-            args.namespace,
-            [x for x in cmd if x],
-            stdin=(
-                run_process_kwargs['stdin'] if ('stdin' in run_process_kwargs and run_process_kwargs['stdin']) else None
-            ),
-        )
-
-        err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-        results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-
-        logging.debug(
-            f"{len(podsResults)} pods: {cmd}({run_process_kwargs['stdin'][:80] + bool(run_process_kwargs['stdin'][80:]) * '...' if 'stdin' in run_process_kwargs and run_process_kwargs['stdin'] else ''}) returned {err}: {results}"
-        )
-        for podname, podResults in podsResults.items():
-            logging.debug(
-                f"{podname}: {cmd}({run_process_kwargs['stdin'][:80] + bool(run_process_kwargs['stdin'][80:]) * '...' if 'stdin' in run_process_kwargs and run_process_kwargs['stdin'] else ''}) returned {deep_get(podResults, ['err'], 1)}: {deep_get(podResults, ['output'], 'unknown')}"
-            )
-
-    else:
-        raise Exception(
-            f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-        )
-
-    return (err == 0), results
+    return ComposeContext(
+        malcolm_path=GetMalcolmPath(),
+        config_dir=args.configDir,
+        compose_file=args.composeFile,
+        compose_profile=args.composeProfile,
+        compose_bin=dockerComposeBin,
+        docker_bin=dockerBin,
+        compose_yaml=dockerComposeYaml,
+        tmp_dir=None if args.noTmpDirOverride else MalcolmTmpPath,
+        debug=log_level_is_debug(args.verbose),
+    )
 
 
 ###################################################################################################
 def status():
     global args
     global dockerComposeBin
-    global orchMode
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # docker-compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
+    # docker-compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
 
-        cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
-        if args.service is not None:
-            cmd.append(args.service)
+    cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
+    if args.service is not None:
+        cmd.append(args.service)
 
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
-        )
-        if err == 0:
-            print("\n".join(out))
-        else:
-            logging.warning("Failed to display Malcolm status\n")
-            logging.warning("\n".join(out))
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        try:
-            PrintNodeStatus()
-            print()
-        except Exception as e:
-            logging.debug(f'Error getting node status: {e}')
-        try:
-            PrintPodStatus(namespace=args.namespace)
-            print()
-        except Exception as e:
-            logging.error(f'Error getting {args.namespace} status: {e}')
-
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    if err == 0:
+        print("\n".join(out))
     else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+        logging.warning("Failed to display Malcolm status\n")
+        logging.warning("\n".join(out))
 
 
 ###################################################################################################
 def printURLs():
-    global orchMode
-
-    if orchMode is OrchestrationFramework.KUBERNETES:
-        addrs = get_node_hostnames_and_ips(mastersOnly=True)
-        if not any((addrs['external'], addrs['hostname'])):
-            addrs = get_node_hostnames_and_ips(mastersOnly=False)
-        if addrs['external']:
-            myIp = addrs['external'][0]
-        elif addrs['hostname']:
-            myIp = addrs['hostname'][0]
-        elif addrs['internal']:
-            myIp = addrs['internal'][0]
-        else:
-            myIp = '<cluster IP>'
-    else:
-        myIp = get_primary_ip()
-
-    print(f"\nMalcolm services can be accessed at https://{myIp}/")
+    print(f"\nMalcolm services can be accessed at https://{get_primary_ip()}/")
     print("------------------------------------------------------------------------------")
 
 
@@ -866,19 +599,11 @@ def printURLs():
 def netboxBackup(backupFileName=None):
     global args
     global dockerComposeBin
-    global orchMode
-    global dotenvImported
 
-    backupFileName, backupMediaFileName = None, None
-
+    backupMediaFileName = None
     uidGidDict = GetUidGidFromEnv(args.configDir)
 
-    postgresEnvFile = os.path.join(args.configDir, 'postgres.env')
-    postgresEnvs = dict()
-    if os.path.isfile(postgresEnvFile):
-        postgresEnvs.update(dotenvImported.dotenv_values(postgresEnvFile))
-
-    if (orchMode is OrchestrationFramework.DOCKER_COMPOSE) and (args.composeProfile == PROFILE_MALCOLM):
+    if args.composeProfile == PROFILE_MALCOLM:
         # docker-compose use local temporary path
         osEnv = os.environ.copy()
         if not args.noTmpDirOverride:
@@ -896,12 +621,8 @@ def netboxBackup(backupFileName=None):
             # execute as UID:GID in docker-compose.yml file
             '-u',
             f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
-            'postgres',
-            'pg_dump',
-            '--username',
-            postgresEnvs.get('POSTGRES_NETBOX_USER', 'netbox'),
-            '-d',
-            postgresEnvs.get('POSTGRES_NETBOX_DB', 'netbox'),
+            'netbox',
+            '/usr/local/bin/netbox-backup.sh',
         ]
 
         err, results = run_process(
@@ -920,44 +641,8 @@ def netboxBackup(backupFileName=None):
         backupMediaFileName = backupFileParts[0] + ".media.tar.gz"
         with tarfile.open(backupMediaFileName, 'w:gz') as t:
             t.add(os.path.join(os.path.join(GetMalcolmPath(), 'netbox'), 'media'), arcname='.')
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if podsResults := PodExec(
-            service='postgres',
-            container='postgres-container',
-            namespace=args.namespace,
-            command=[
-                'pg_dump',
-                '--username',
-                postgresEnvs.get('POSTGRES_NETBOX_USER', 'netbox'),
-                '-d',
-                postgresEnvs.get('POSTGRES_NETBOX_DB', 'netbox'),
-            ],
-            maxPodsToExec=1,
-        ):
-            podName = next(iter(podsResults))
-            err = podsResults[podName]['err']
-            results = podsResults[podName]['output']
-        else:
-            err = 1
-            results = []
-
-        if (err != 0) or (len(results) == 0):
-            raise Exception('Error creating NetBox configuration database backup')
-
-        if (backupFileName is None) or (len(backupFileName) == 0):
-            backupFileName = f"malcolm_netbox_backup_{time.strftime('%Y%m%d-%H%M%S')}.gz"
-
-        with gzip.GzipFile(backupFileName, "wb") as f:
-            f.write(bytes('\n'.join(results), 'utf-8'))
-
-        # TODO: can't backup netbox/media directory via kubernetes at the moment
-        backupMediaFileName = None
-
     else:
-        raise Exception(
-            f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-        )
+        raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
 
     return backupFileName, backupMediaFileName
 
@@ -966,12 +651,11 @@ def netboxBackup(backupFileName=None):
 def netboxRestore(backupFileName=None):
     global args
     global dockerComposeBin
-    global orchMode
 
     if backupFileName and os.path.isfile(backupFileName):
         uidGidDict = GetUidGidFromEnv(args.configDir)
 
-        if (orchMode is OrchestrationFramework.DOCKER_COMPOSE) and (args.composeProfile == PROFILE_MALCOLM):
+        if args.composeProfile == PROFILE_MALCOLM:
             # docker-compose use local temporary path
             osEnv = os.environ.copy()
             if not args.noTmpDirOverride:
@@ -1047,75 +731,86 @@ def netboxRestore(backupFileName=None):
                         f"rm -f {tmpRestoreDir}/{os.path.splitext(backupFileName)[0]}*",
                     ]
                 run_process(dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose))
-
-        elif orchMode is OrchestrationFramework.KUBERNETES:
-            # copy database backup and media backup to remote temporary directory
-            try:
-                service_name = "netbox"
-                container_name = "netbox-container"
-                tmpRestoreDir = '/tmp'
-                tmpRestoreFile = os.path.join(
-                    tmpRestoreDir, os.path.splitext(os.path.basename(backupFileName))[0] + '.txt'
-                )
-                with gzip.open(backupFileName, 'rt') as f:
-                    if podsResults := PodExec(
-                        service=service_name,
-                        namespace=args.namespace,
-                        command=['tee', tmpRestoreFile],
-                        stdout=False,
-                        stderr=True,
-                        stdin=f.read(),
-                        container=container_name,
-                    ):
-                        err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-                        results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-                    else:
-                        err = 1
-                        results = []
-                if err != 0:
-                    raise Exception(
-                        f'Error {err} copying backed-up NetBox file {os.path.basename(backupFileName)} to {tmpRestoreFile}: {results}'
-                    )
-
-                # perform the restore inside the container
-                if podsResults := PodExec(
-                    service=service_name,
-                    namespace=args.namespace,
-                    command=[
-                        '/opt/netbox/venv/bin/python',
-                        '/usr/local/bin/netbox_init.py',
-                        '--preload-backup',
-                        tmpRestoreFile,
-                    ],
-                    container=container_name,
-                ):
-                    err = 0 if all([deep_get(v, ['err'], 1) == 0 for k, v in podsResults.items()]) else 1
-                    results = list(chain(*[deep_get(v, ['output'], '') for k, v in podsResults.items()]))
-                else:
-                    err = 1
-                    results = []
-                if err != 0:
-                    raise Exception(
-                        f'Error {err} restoring NetBox database {os.path.basename(backupFileName)}: {results}'
-                    )
-
-            finally:
-                # cleanup on other side
-                PodExec(
-                    service=service_name,
-                    namespace=args.namespace,
-                    command=[
-                        'bash',
-                        '-c',
-                        f"rm -f {tmpRestoreDir}/{os.path.splitext(backupFileName)[0]}*",
-                    ],
-                    container=container_name,
-                )
-
         else:
-            raise Exception(
-                f'{sys._getframe().f_code.co_name} does not yet support {orchMode} with profile {args.composeProfile}'
-            )
+            raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
+
+
+###################################################################################################
+def netboxFetchPluginRequirements():
+    global args
+    global dockerBin
+    global dockerComposeYaml
+
+    if args.composeProfile != PROFILE_MALCOLM:
+        raise Exception(f'{sys._getframe().f_code.co_name} does not support profile {args.composeProfile}')
+
+    # find the local directory bind-mounted to the custom plugins path in the netbox container, and the
+    #   image that container runs, from the compose file so local customizations are respected
+    containerPluginsPath = '/opt/netbox-custom-plugins'
+    localPluginsPath = LocalPathForContainerBindMount(
+        'netbox',
+        dockerComposeYaml,
+        containerPluginsPath,
+        GetMalcolmPath(),
+    )
+    if not (localPluginsPath and os.path.isdir(localPluginsPath)):
+        raise Exception(
+            f'Unable to identify the local directory bind-mounted to {containerPluginsPath} '
+            f'for netbox in {args.composeFile}'
+        )
+    localPluginsPath = os.path.realpath(localPluginsPath)
+    netboxImage = deep_get(dockerComposeYaml, ['services', 'netbox', 'image'])
+    if not netboxImage:
+        raise Exception(f'Unable to identify docker image for netbox in {args.composeFile}')
+    os.makedirs(os.path.join(localPluginsPath, 'requirements'), exist_ok=True)
+
+    uidGidDict = GetUidGidFromEnv(args.configDir)
+
+    # the container needs to reach a package index, so pass along proxy and index settings from this
+    #   environment (--env with no value passes the variable's current value through). Other PIP_*
+    #   variables are left out on purpose, as some (e.g., PIP_CONFIG_FILE, PIP_CACHE_DIR) are host paths.
+    proxyVars = ('http_proxy', 'https_proxy', 'no_proxy', 'all_proxy')
+    pipVars = ('PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST', 'PIP_PROXY', 'PIP_TIMEOUT', 'PIP_RETRIES')
+    passThroughEnvVars = sorted(key for key in os.environ if (key.lower() in proxyVars) or (key in pipVars))
+
+    # compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
+
+    # run fetch_plugin_requirements.py from the netbox image in a temporary container, with the custom
+    #   plugins directory mounted read-write so wheels can be saved into its requirements subdirectory
+    dockerCmd = [
+        dockerBin,
+        'run',
+        # remove the container when complete
+        '--rm',
+        # if using podman, use --userns keep-id
+        ['--userns', 'keep-id'] if dockerBin.startswith('podman') else '',
+        '--entrypoint',
+        '/opt/netbox/venv/bin/python',
+        # execute as UID:GID in docker-compose.yml file, with somewhere writable for pip's cache
+        '-u',
+        f'{uidGidDict["PUID"]}:{uidGidDict["PGID"]}',
+        '--env',
+        'HOME=/tmp',
+        [['--env', key] for key in passThroughEnvVars],
+        '-v',
+        f'{localPluginsPath}:{containerPluginsPath}:rw',
+        netboxImage,
+        '/usr/local/bin/fetch_plugin_requirements.py',
+        '--plugins',
+        containerPluginsPath,
+        '--verbose' if log_level_is_debug(args.verbose) else '',
+    ]
+    dockerCmd = [x for x in flatten(dockerCmd) if x]
+
+    logging.info(f"Fetching NetBox plugin requirements for {localPluginsPath} using {netboxImage}")
+    err, results = run_process(dockerCmd, env=osEnv, debug=log_level_is_debug(args.verbose))
+    for line in [x for x in results if x]:
+        print(line)
+    if err != 0:
+        raise Exception(f'Error fetching NetBox plugin requirements (exit code {err})')
 
 
 ###################################################################################################
@@ -1123,7 +818,6 @@ def logs():
     global args
     global dockerBin
     global dockerComposeBin
-    global orchMode
     global shuttingDown
 
     finishedStartingRegEx = re.compile(r'.+Pipelines\s+running\s+\{.*non_running_pipelines:\s*\[\]\}')
@@ -1135,66 +829,32 @@ def logs():
 
     cmd = []
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
-        osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
+    # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
+    osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
 
-        cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
-        if args.service is not None:
-            cmd.append(args.service)
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
-        )
-        print("\n".join(out))
+    cmd = [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'ps']
+    if args.service is not None:
+        cmd.append(args.service)
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    print("\n".join(out))
 
-        cmd = [
-            dockerComposeBin,
-            '--profile',
-            args.composeProfile,
-            '-f',
-            args.composeFile,
-            'logs',
-            '--tail',
-            str(args.logLineCount) if args.logLineCount else 'all',
-            '-f',
-        ]
-        if args.service is not None:
-            cmd.append(args.service)
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if which("stern"):
-            cmd = [
-                "stern",
-                "--kubeconfig",
-                args.composeFile,
-                "--only-log-lines",
-                "--color",
-                'auto' if coloramaImported else 'never',
-                "--template",
-                (
-                    '{{.Namespace}}/{{color .PodColor .PodName}}/{{color .ContainerColor .ContainerName}} | {{.Message}}{{"\\n"}}'
-                    if log_level_is_debug(args.verbose)
-                    else '{{color .ContainerColor .ContainerName}} | {{.Message}}{{"\\n"}}'
-                ),
-                '--tail',
-                str(args.logLineCount) if args.logLineCount else '-1',
-            ]
-
-            if args.namespace:
-                cmd.extend(['--namespace', args.namespace])
-            else:
-                cmd.append('--all-namespaces')
-            cmd.append(args.service if args.service else '.*')
-
-        else:
-            logging.error(
-                f'{sys._getframe().f_code.co_name} with orchestration mode {orchMode} requires "stern" (https://github.com/stern/stern/releases/latest)'
-            )
-
-    else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+    cmd = [
+        dockerComposeBin,
+        '--profile',
+        args.composeProfile,
+        '-f',
+        args.composeFile,
+        'logs',
+        '--tail',
+        str(args.logLineCount) if args.logLineCount else 'all',
+        '-f',
+    ]
+    if args.service is not None:
+        cmd.append(args.service)
 
     if cmd:
         process = Popen(
@@ -1239,162 +899,139 @@ def stop(wipe=False):
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global orchMode
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        # docker-compose use local temporary path
-        osEnv = os.environ.copy()
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
+    # docker-compose use local temporary path
+    osEnv = os.environ.copy()
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
 
-        if args.service is not None:
-            # stopping a single (or multiple services)
-            err, out = run_process(
-                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'stop'] + args.service,
-                env=osEnv,
-                debug=log_level_is_debug(args.verbose),
-            )
-            if err == 0:
-                logging.info(f"Stopped Malcolm's {args.service} services\n")
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'rm', '--force']
-                    + args.service,
-                    env=osEnv,
-                    debug=log_level_is_debug(args.verbose),
-                )
-                if err == 0:
-                    logging.info(f"Removed Malcolm's {args.service} services\n")
-                else:
-                    logging.critical(f"Malcolm's {args.service} services failed to remove\n")
-                    logging.critical("\n".join(out))
-                    exit(err)
-            else:
-                logging.critical(f"Malcolm's {args.service} services failed to stop\n")
-                logging.critical("\n".join(out))
-                exit(err)
-
-        else:
-            # stopping malcolm
-            # if stop.sh is being called with wipe.sh (after the docker-compose file)
-            # then also remove named and anonymous volumes (not external volumes, of course)
-            err, out = run_process(
-                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'down', '--volumes'][
-                    : 7 if wipe else -1
-                ],
-                env=osEnv,
-                debug=log_level_is_debug(args.verbose),
-            )
-            if err == 0:
-                logging.info("Stopped Malcolm\n")
-            else:
-                logging.critical("Malcolm failed to stop\n")
-                logging.critical("\n".join(out))
-                exit(err)
-
-            # stop auxiliary forwarders (fluent bit)
-            malcolm_iso_services_op(start=False)
-
-            if wipe:
-                # there is some overlap here among some of these containers, but it doesn't matter
-                boundPathsToWipe = (
-                    BoundPath("filebeat", "/zeek", True, None, None),
-                    BoundPath("filescan", "/filescan/data/logs", True, None, ["."]),
-                    BoundPath("opensearch", "/usr/share/opensearch/data", True, ["nodes"], None),
-                    BoundPath("pcap-monitor", "/pcap", True, ["arkime-live", "processed", "upload"], None),
-                    BoundPath("valkey", "/data", True, None, None),
-                    BoundPath("suricata", "/var/log/suricata", True, None, ["."]),
-                    BoundPath(
-                        "upload",
-                        "/var/www/upload/server/php/chroot/files",
-                        True,
-                        [os.path.join('tmp', 'spool'), "variants"],
-                        None,
-                    ),
-                    BoundPath("zeek", "/zeek/extract_files", True, None, None),
-                    BoundPath("zeek", "/zeek/upload", True, None, None),
-                    BoundPath("zeek-live", "/zeek/live", True, ["spool"], None),
-                    BoundPath(
-                        "filebeat",
-                        "/zeek",
-                        False,
-                        ["processed", "current", "live"],
-                        ["processed", "current", "live"],
-                    ),
-                )
-                for boundPath in boundPathsToWipe:
-                    localPath = LocalPathForContainerBindMount(
-                        boundPath.service,
-                        dockerComposeYaml,
-                        boundPath.target,
-                        GetMalcolmPath(),
-                    )
-                    if localPath and os.path.isdir(localPath):
-                        # delete files
-                        if boundPath.files:
-                            logging.info(f'Walking "{localPath}" for file deletion')
-                            for root, dirnames, filenames in os.walk(localPath, topdown=True, onerror=None):
-                                for file in filenames:
-                                    fileSpec = os.path.join(root, file)
-                                    if (os.path.isfile(fileSpec) or os.path.islink(fileSpec)) and (
-                                        not file.startswith('.git')
-                                    ):
-                                        try:
-                                            os.remove(fileSpec)
-                                        except Exception:
-                                            pass
-                        # delete whole directories
-                        if boundPath.relative_dirs:
-                            for relDir in get_iterable(boundPath.relative_dirs):
-                                tmpPath = os.path.join(localPath, relDir)
-                                if os.path.isdir(tmpPath):
-                                    logging.info(f'Performing rmtree_except on "{tmpPath}"')
-                                    rmtree_except(tmpPath, exclude_patterns=['.gitignore'], ignore_errors=True)
-                        # cleanup empty directories
-                        if boundPath.clean_empty_dirs:
-                            for cleanDir in get_iterable(boundPath.clean_empty_dirs):
-                                tmpPath = os.path.join(localPath, cleanDir)
-                                if os.path.isdir(tmpPath):
-                                    logging.info(f'Performing RemoveEmptyFolders on "{tmpPath}"')
-                                    RemoveEmptyFolders(tmpPath, removeRoot=False)
-
-                # wipe interrupted old zeek intel files as a one-off
-                if (
-                    localPath := LocalPathForContainerBindMount(
-                        "zeek",
-                        dockerComposeYaml,
-                        "/usr/local/zeek/share/zeek/site/intel",
-                        GetMalcolmPath(),
-                    )
-                ) and os.path.isdir(localPath):
-                    for f in Path(localPath).glob("*.zeek." + "?" * 16):
-                        if f.is_file():
-                            try:
-                                f.unlink()
-                            except:
-                                pass
-
-                logging.info("Malcolm has been stopped and its data cleared\n")
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        stopResults = StopMalcolm(
-            namespace=args.namespace,
-            deleteNamespace=args.deleteNamespace and wipe,
-            deletePVCsAndPVs=wipe,
+    if args.service is not None:
+        # stopping a single (or multiple services)
+        err, out = run_process(
+            [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'stop'] + args.service,
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
         )
-        if dictsearch(stopResults, 'error'):
-            logging.error(f"Removing resources in the {args.namespace} namespace returned the following error(s):\n")
-            logging.error(stopResults)
-        else:
-            logging.info(f"The resources in the {args.namespace} namespace have been removed\n")
-            logging.debug(stopResults)
-
-        if wipe:
-            logging.warning(
-                f'Underlying storage artifacts on PersistentVolumes cannot be deleted by {ScriptName}: they must be deleted manually\n'
+        if err == 0:
+            logging.info(f"Stopped Malcolm's {args.service} services\n")
+            err, out = run_process(
+                [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'rm', '--force']
+                + args.service,
+                env=osEnv,
+                debug=log_level_is_debug(args.verbose),
             )
+            if err == 0:
+                logging.info(f"Removed Malcolm's {args.service} services\n")
+            else:
+                logging.critical(f"Malcolm's {args.service} services failed to remove\n")
+                logging.critical("\n".join(out))
+                exit(err)
+        else:
+            logging.critical(f"Malcolm's {args.service} services failed to stop\n")
+            logging.critical("\n".join(out))
+            exit(err)
 
     else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
+        # stopping malcolm
+        # if stop.sh is being called with wipe.sh (after the docker-compose file)
+        # then also remove named and anonymous volumes (not external volumes, of course)
+        err, out = run_process(
+            [dockerComposeBin, '--profile', args.composeProfile, '-f', args.composeFile, 'down', '--volumes'][
+                : 7 if wipe else -1
+            ],
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
+        )
+        if err == 0:
+            logging.info("Stopped Malcolm\n")
+        else:
+            logging.critical("Malcolm failed to stop\n")
+            logging.critical("\n".join(out))
+            exit(err)
+
+        # stop auxiliary forwarders (fluent bit)
+        malcolm_iso_services_op(start=False)
+
+        if wipe:
+            # there is some overlap here among some of these containers, but it doesn't matter
+            boundPathsToWipe = (
+                BoundPath("filebeat", "/zeek", True, None, None),
+                BoundPath("filescan", "/filescan/data/logs", True, None, ["."]),
+                BoundPath("opensearch", "/usr/share/opensearch/data", True, ["nodes"], None),
+                BoundPath("pcap-monitor", "/pcap", True, ["arkime-live", "processed", "upload"], None),
+                BoundPath("valkey", "/data", True, None, None),
+                BoundPath("suricata", "/var/log/suricata", True, None, ["."]),
+                BoundPath(
+                    "upload",
+                    "/var/www/upload/server/php/chroot/files",
+                    True,
+                    [os.path.join('tmp', 'spool'), "variants"],
+                    None,
+                ),
+                BoundPath("zeek", "/zeek/extract_files", True, None, None),
+                BoundPath("zeek", "/zeek/upload", True, None, None),
+                BoundPath("zeek-live", "/zeek/live", True, ["spool"], None),
+                BoundPath(
+                    "filebeat",
+                    "/zeek",
+                    False,
+                    ["processed", "current", "live"],
+                    ["processed", "current", "live"],
+                ),
+            )
+            for boundPath in boundPathsToWipe:
+                localPath = LocalPathForContainerBindMount(
+                    boundPath.service,
+                    dockerComposeYaml,
+                    boundPath.target,
+                    GetMalcolmPath(),
+                )
+                if localPath and os.path.isdir(localPath):
+                    # delete files
+                    if boundPath.files:
+                        logging.info(f'Walking "{localPath}" for file deletion')
+                        for root, dirnames, filenames in os.walk(localPath, topdown=True, onerror=None):
+                            for file in filenames:
+                                fileSpec = os.path.join(root, file)
+                                if (os.path.isfile(fileSpec) or os.path.islink(fileSpec)) and (
+                                    not file.startswith('.git')
+                                ):
+                                    try:
+                                        os.remove(fileSpec)
+                                    except Exception:
+                                        pass
+                    # delete whole directories
+                    if boundPath.relative_dirs:
+                        for relDir in get_iterable(boundPath.relative_dirs):
+                            tmpPath = os.path.join(localPath, relDir)
+                            if os.path.isdir(tmpPath):
+                                logging.info(f'Performing rmtree_except on "{tmpPath}"')
+                                rmtree_except(tmpPath, exclude_patterns=['.gitignore'], ignore_errors=True)
+                    # cleanup empty directories
+                    if boundPath.clean_empty_dirs:
+                        for cleanDir in get_iterable(boundPath.clean_empty_dirs):
+                            tmpPath = os.path.join(localPath, cleanDir)
+                            if os.path.isdir(tmpPath):
+                                logging.info(f'Performing RemoveEmptyFolders on "{tmpPath}"')
+                                RemoveEmptyFolders(tmpPath, removeRoot=False)
+
+            # wipe interrupted old zeek intel files as a one-off
+            if (
+                localPath := LocalPathForContainerBindMount(
+                    "zeek",
+                    dockerComposeYaml,
+                    "/usr/local/zeek/share/zeek/site/intel",
+                    GetMalcolmPath(),
+                )
+            ) and os.path.isdir(localPath):
+                for f in Path(localPath).glob("*.zeek." + "?" * 16):
+                    if f.is_file():
+                        try:
+                            f.unlink()
+                        except:
+                            pass
+
+            logging.info("Malcolm has been stopped and its data cleared\n")
 
 
 ###################################################################################################
@@ -1402,7 +1039,6 @@ def start():
     global args
     global dockerBin
     global dockerComposeBin
-    global orchMode
     global dockerComposeYaml
     global dotenvImported
 
@@ -1419,10 +1055,7 @@ def start():
             configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
         )
         if sys.__stdin__.isatty() and missingAuthFiles:
-            try:
-                authSetup()
-            except DialogCanceledException:
-                pass
+            runAuthInstaller()
             missingAuthFiles = MalcolmAuthFilesExist(
                 configDir=args.configDir, run_profile=args.composeProfile, auth_method=getNginxAuthMethod()
             )
@@ -1441,10 +1074,10 @@ def start():
             raise Exception(missingAuthMessage)
 
         # if the OpenSearch keystore doesn't exist exist, create empty ones
-        if ((orchMode is not OrchestrationFramework.DOCKER_COMPOSE) or (args.composeProfile == PROFILE_MALCOLM)) and (
+        if (args.composeProfile == PROFILE_MALCOLM) and (
             not os.path.isfile(os.path.join(GetMalcolmPath(), os.path.join('opensearch', 'opensearch.keystore')))
         ):
-            keystore_op('opensearch', True, 'create')
+            keystore_op(composeContext(), 'opensearch', True, 'create')
 
         # make sure permissions are set correctly for the worker processes
         for authFile in [
@@ -1476,1588 +1109,336 @@ def start():
             os.path.join(GetMalcolmPath(), os.path.join('zeek', os.path.join('intel', 'lock'))), ignore_errors=True
         )
 
-    if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-        if args.service is None:
-            # make sure some directories exist before we start
-            boundPathsToCreate = (
-                BoundPath("filescan", "/filescan/data/logs", False, None, None),
-                BoundPath("filescan", "/filescan/data/files", False, None, None),
-                BoundPath("nginx-proxy", "/var/local/ca-trust", False, None, None),
-                BoundPath("netbox", "/opt/netbox/netbox/media", False, None, None),
-                BoundPath("postgres", "/var/lib/postgresql/data", False, None, None),
-                BoundPath("valkey", "/data", False, None, None),
-                BoundPath("opensearch", "/usr/share/opensearch/data", False, ["nodes"], None),
-                BoundPath("opensearch", "/opt/opensearch/backup", False, None, None),
-                BoundPath("pcap-monitor", "/pcap", False, ["arkime-live", "processed", "upload"], None),
-                BoundPath("suricata", "/var/log/suricata", False, ["live"], None),
-                BoundPath(
-                    "upload",
-                    "/var/www/upload/server/php/chroot/files",
-                    False,
-                    [os.path.join('tmp', 'spool'), "variants"],
-                    None,
-                ),
-                BoundPath("zeek", "/zeek/extract_files", False, ["filescan"], None),
-                BoundPath("zeek", "/zeek/upload", False, None, None),
-                BoundPath("zeek", "/usr/local/zeek/share/zeek/site/custom", False, None, None),
-                BoundPath("zeek", "/usr/local/zeek/share/zeek/site/intel", False, ["Mandiant", "MISP", "STIX"], None),
-                BoundPath("zeek-live", "/zeek/live", False, ["spool"], None),
-                BoundPath(
-                    "filebeat", "/zeek", False, ["processed", "current", "live", "extract_files", "upload"], None
-                ),
-            )
-            for boundPath in boundPathsToCreate:
-                localPath = LocalPathForContainerBindMount(
-                    boundPath.service,
-                    dockerComposeYaml,
-                    boundPath.target,
-                    GetMalcolmPath(),
-                )
-                if localPath:
-                    try:
-                        logging.info(f'Ensuring "{localPath}" exists')
-                        os.makedirs(localPath)
-                    except OSError as exc:
-                        if (exc.errno == errno.EEXIST) and os.path.isdir(localPath):
-                            pass
-                        else:
-                            raise
-                    if boundPath.relative_dirs:
-                        for relDir in get_iterable(boundPath.relative_dirs):
-                            tmpPath = os.path.join(localPath, relDir)
-                            try:
-                                logging.info(f'Ensuring "{tmpPath}" exists')
-                                os.makedirs(tmpPath)
-                            except OSError as exc:
-                                if (exc.errno == errno.EEXIST) and os.path.isdir(tmpPath):
-                                    pass
-                                else:
-                                    raise
-
-        ###################################
-        # steps that are *specific* for a Malcolm ISO install
-        if SYSTEM_INFO["malcolm_iso_install"] and dockerComposeYaml:
-
-            # if we can control the UFW firewall clear it now
-            ufw_manager_cmd = 'ufw_manager.sh'
-            if not which(ufw_manager_cmd):
-                if os.path.isfile(os.path.join('/usr/local/bin/', ufw_manager_cmd)):
-                    ufw_manager_cmd = os.path.join('/usr/local/bin/', ufw_manager_cmd)
-                else:
-                    ufw_manager_cmd = None
-
-            if ufw_manager_cmd:
-                ufw_manager_cmd = ["sudo", ufw_manager_cmd]
-
-                # clear out the firewall
-                err, out = run_process([ufw_manager_cmd, '-a', 'reset'], debug=log_level_is_debug(args.verbose))
-                if err == 0:
-                    logging.info('Reset the UFW firewall')
-                else:
-                    logging.error(f"Resetting UFW firewall failed: {out}")
-
-                # open ports in the docker-compose.yml that are exposed (e.g., 0.0.0.0),
-                # with the exception of those controlled by ACL (arkime and extracted file reachback)
-                for port in GetExposedPorts(
-                    dockerComposeYaml,
-                    exclude_ports={
-                        str(SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER),
-                        str(SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES),
-                    },
-                ):
-                    err, out = run_process(
-                        [ufw_manager_cmd, '-a', 'allow', str(port)], debug=log_level_is_debug(args.verbose)
-                    )
-                    if err == 0:
-                        logging.info(f'Allowing port {port} through the UFW firewall')
-                    else:
-                        logging.error(f"Setting UFW 'allow {port}' failed: {out}")
-
-                # open the reachback ports for the IPs in the ACL
-                if reachback_request_acl_list := deep_get(
-                    dockerComposeYaml,
-                    [
-                        COMPOSE_MALCOLM_EXTENSION,
-                        COMPOSE_MALCOLM_EXTENSION_HEDGEHOG,
-                        COMPOSE_MALCOLM_EXTENSION_HEDGEHOG_REACHBACK_REQUEST_ACL,
-                    ],
-                    [],
-                ):
-                    for ip in reachback_request_acl_list:
-                        for port in [
-                            SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER,
-                            SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES,
-                        ]:
-                            err, out = run_process(
-                                [ufw_manager_cmd, '-a', 'allow', 'from', ip, 'to', 'any', 'port', port],
-                                debug=log_level_is_debug(args.verbose),
-                            )
-                            if err == 0:
-                                logging.info(f'Allowing port {port} from {ip} through the UFW firewall')
-                            else:
-                                logging.error(f"Setting UFW 'allow from {ip}' failed: {out}")
-
-            # start/stop auxiliary forwarders (fluent bit)
-            malcolm_iso_services_op(start=True)
-
-        # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
-        osEnv = os.environ.copy()
-        osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
-        # docker-compose use local temporary path
-        if not args.noTmpDirOverride:
-            osEnv['TMPDIR'] = MalcolmTmpPath
-
-        # start docker
-        cmd = [
-            dockerComposeBin,
-            '--profile',
-            args.composeProfile,
-            '-f',
-            args.composeFile,
-            'up',
-            '--detach',
-        ]
-        if args.service is not None:
-            cmd.append(['--no-deps', args.service])
-
-        print("\nStarting Malcolm\n")
-        err, out = run_process(
-            cmd,
-            env=osEnv,
-            debug=log_level_is_debug(args.verbose),
+    if args.service is None:
+        # make sure some directories exist before we start
+        boundPathsToCreate = (
+            BoundPath("filescan", "/filescan/data/logs", False, None, None),
+            BoundPath("filescan", "/filescan/data/files", False, None, None),
+            BoundPath("nginx-proxy", "/var/local/ca-trust", False, None, None),
+            BoundPath("netbox", "/opt/netbox/netbox/media", False, None, None),
+            BoundPath("postgres", "/var/lib/postgresql/data", False, None, None),
+            BoundPath("valkey", "/data", False, None, None),
+            BoundPath("opensearch", "/usr/share/opensearch/data", False, ["nodes"], None),
+            BoundPath("opensearch", "/opt/opensearch/backup", False, None, None),
+            BoundPath("pcap-monitor", "/pcap", False, ["arkime-live", "processed", "upload"], None),
+            BoundPath("suricata", "/var/log/suricata", False, ["live"], None),
+            BoundPath(
+                "upload",
+                "/var/www/upload/server/php/chroot/files",
+                False,
+                [os.path.join('tmp', 'spool'), "variants"],
+                None,
+            ),
+            BoundPath("zeek", "/zeek/extract_files", False, ["filescan"], None),
+            BoundPath("zeek", "/zeek/upload", False, None, None),
+            BoundPath("zeek", "/usr/local/zeek/share/zeek/site/custom", False, None, None),
+            BoundPath(
+                "zeek", "/usr/local/zeek/share/zeek/site/intel", False, ["Google", "Mandiant", "MISP", "STIX"], None
+            ),
+            BoundPath("zeek-live", "/zeek/live", False, ["spool"], None),
+            BoundPath("filebeat", "/zeek", False, ["processed", "current", "live", "extract_files", "upload"], None),
         )
-        if err != 0:
-            logging.critical("Malcolm failed to start\n")
-            logging.critical("\n".join(out))
-            exit(err)
-
-    elif orchMode is OrchestrationFramework.KUBERNETES:
-        if args.skipPerVolChecks or CheckPersistentStorageDefs(
-            namespace=args.namespace,
-            malcolmPath=GetMalcolmPath(),
-            profile=args.composeProfile,
-        ):
-            print("\nStarting Malcolm\n")
-            startResults = StartMalcolm(
-                namespace=args.namespace,
-                malcolmPath=GetMalcolmPath(),
-                configPath=args.configDir,
-                profile=args.composeProfile,
-                imageSource=args.imageSource,
-                imageTag=args.imageTag,
-                injectResources=args.injectResources,
-                preferHeavyWorkloadSeparation=args.preferHeavyWorkloadSeparation,
-                startCapturePods=not args.noCapturePodsStart,
-                noCapabilities=args.noCapabilities,
-                dryrun=args.dryRun,
+        for boundPath in boundPathsToCreate:
+            localPath = LocalPathForContainerBindMount(
+                boundPath.service,
+                dockerComposeYaml,
+                boundPath.target,
+                GetMalcolmPath(),
             )
-
-            if dictsearch(startResults, 'error'):
-                logging.error(
-                    f"Starting the {args.namespace} namespace and creating its underlying resources returned the following error(s):\n"
-                )
-                logging.error(startResults)
-            elif args.dryRun:
-                logging.info(json.dumps(startResults))
-            else:
-                logging.debug(startResults)
-
-        else:
-            groupedStorageEntries = {
-                i: [j[0] for j in j]
-                for i, j in groupby(
-                    sorted(REQUIRED_VOLUME_OBJECTS.items(), key=lambda x: tuple(x[1].items())),
-                    lambda x: tuple(x[1].items()),
-                )
-            }
-            raise Exception(
-                f'Storage objects required by Malcolm are not defined in {os.path.join(GetMalcolmPath(), "kubernetes")}: {groupedStorageEntries}'
-            )
-
-    else:
-        raise Exception(f'{sys._getframe().f_code.co_name} does not yet support {orchMode}')
-
-
-###################################################################################################
-def authSetup():
-    global args
-    global opensslBin
-    global dotenvImported
-
-    # for beats/logstash self-signed certificates
-    logstashPath = os.path.join(GetMalcolmPath(), os.path.join('logstash', 'certs'))
-    filebeatPath = os.path.join(GetMalcolmPath(), os.path.join('filebeat', 'certs'))
-
-    txRxScript = None
-    if (pyPlatform != PLATFORM_WINDOWS) and which("croc"):
-        txRxScript = 'tx-rx-secure.sh' if which('tx-rx-secure.sh') else None
-        if not txRxScript:
-            txRxScript = os.path.join(GetMalcolmPath(), os.path.join('scripts', 'tx-rx-secure.sh'))
-            txRxScript = (
-                txRxScript
-                if (txRxScript and os.path.isfile(txRxScript))
-                else os.path.join(GetMalcolmPath(), os.path.join('shared', os.path.join('bin', 'tx-rx-secure.sh')))
-            )
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else '/usr/local/bin/tx-rx-secure.sh'
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else '/usr/bin/tx-rx-secure.sh'
-            txRxScript = txRxScript if (txRxScript and os.path.isfile(txRxScript)) else None
-
-    netboxCommonEnvFile = os.path.join(args.configDir, 'netbox-common.env')
-    authCommonEnvFile = os.path.join(args.configDir, 'auth-common.env')
-    nginxEnvFile = os.path.join(args.configDir, 'nginx.env')
-    openSearchEnvFile = os.path.join(args.configDir, 'opensearch.env')
-    nginxAuthMode = getNginxAuthMethod()
-
-    netboxMode = ''
-    if os.path.isfile(netboxCommonEnvFile):
-        netboxMode = str(dotenvImported.dotenv_values(netboxCommonEnvFile).get('NETBOX_MODE', '')).lower()
-    osPrimaryMode = ''
-    osSecondaryMode = ''
-    osPrimaryUrl = ''
-    osSecondaryUrl = ''
-    if os.path.isfile(openSearchEnvFile):
-        openSearchEnvs = dotenvImported.dotenv_values(openSearchEnvFile)
-        osPrimaryMode = str(openSearchEnvs.get('OPENSEARCH_PRIMARY', '')).lower()
-        osSecondaryMode = str(openSearchEnvs.get('OPENSEARCH_SECONDARY', '')).lower()
-        osPrimaryUrl = str(openSearchEnvs.get('OPENSEARCH_URL', '')).lower()
-        osSecondaryUrl = str(openSearchEnvs.get('OPENSEARCH_SECONDARY_URL', '')).lower()
-
-    # don't make them go through every thing every time, give them a choice instead
-    # 0 - key
-    # 1 - description
-    # 2 - preselected choice
-    # 3 - option default (yes/no) for if they're doing "all""
-    # 4 - perform automatically if the listed files don't exist (auto first-time generation)
-    authConfigChoices = [
-        x
-        for x in [
-            (
-                'all',
-                "Configure all authentication-related settings",
-                True,
-                True,
-                [],
-            ),
-            (
-                'method' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                f"Select authentication method (currently \"{nginxAuthMode}\")",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or bool(args.authMode),
-                [],
-            ),
-            (
-                'admin' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "Store administrator username/password for basic HTTP authentication",
-                False,
-                (not args.cmdAuthSetupNonInteractive)
-                or (bool(args.authUserName) and bool(args.authPasswordOpenssl) and bool(args.authPasswordHtpasswd)),
-                [],
-            ),
-            (
-                'webcerts' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate self-signed certificates for HTTPS access",
-                False,
-                not args.cmdAuthSetupNonInteractive
-                or (
-                    args.authGenWebCerts
-                    or not os.path.isfile(
-                        os.path.join(GetMalcolmPath(), os.path.join('nginx', os.path.join('certs', 'key.pem')))
-                    )
-                ),
-                [os.path.join(GetMalcolmPath(), os.path.join('nginx', os.path.join('certs', 'key.pem')))],
-            ),
-            (
-                'fwcerts' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate self-signed certificates for a remote log forwarder",
-                False,
-                not args.cmdAuthSetupNonInteractive
-                or (
-                    args.authGenFwCerts
-                    or not os.path.isfile(os.path.join(logstashPath, 'server.key'))
-                    or not os.path.isfile(os.path.join(filebeatPath, 'client.key'))
-                ),
-                [
-                    os.path.join(logstashPath, 'server.key'),
-                    os.path.join(filebeatPath, 'client.key'),
-                ],
-            ),
-            (
-                (
-                    'keycloak'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and nginxAuthMode.startswith('keycloak'))
-                    else None
-                ),
-                "Configure Keycloak",
-                False,
-                bool(
-                    nginxAuthMode.startswith('keycloak')
-                    or args.authKeycloakRealm
-                    or args.authKeycloakRedirectUri
-                    or args.authKeycloakUrl
-                    or args.authKeycloakClientId
-                    or args.authKeycloakClientSecret
-                    or args.authKeycloakBootstrapUser
-                    or args.authKeycloakBootstrapPassword
-                    or args.authRequireGroup
-                    or args.authRequireRole
-                ),
-                [],
-            ),
-            (
-                'rbac' if ((args.composeProfile == PROFILE_MALCOLM) and nginxAuthMode.startswith('keycloak')) else None,
-                "Configure Role-Based Access Control",
-                False,
-                bool(nginxAuthMode.startswith('keycloak') or args.authRbacEnabled),
-                [],
-            ),
-            (
-                (
-                    'remoteos'
-                    if (
-                        (args.composeProfile != PROFILE_MALCOLM)
-                        or any('-remote' in x for x in [osPrimaryMode, osSecondaryMode])
-                    )
-                    else None
-                ),
-                f"Store username/password for {'primary or secondary ' if (args.composeProfile == PROFILE_MALCOLM) else ''}OpenSearch/Elasticsearch instance",
-                False,
-                False,
-                [],
-            ),
-            (
-                (
-                    'localos'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and (osPrimaryMode == 'opensearch-local'))
-                    else None
-                ),
-                "(Re)generate internal passwords for local primary OpenSearch instance",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenOpensearchCreds,
-                [os.path.join(GetMalcolmPath(), '.opensearch.primary.curlrc')],
-            ),
-            (
-                'email' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "Store username/password for OpenSearch Alerting email sender account",
-                False,
-                False,
-                [],
-            ),
-            (
-                'netbox' if ((args.composeProfile == PROFILE_MALCOLM) and (netboxMode == 'local')) else None,
-                "(Re)generate internal passwords for NetBox",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenNetBoxPasswords,
-                [],
-            ),
-            (
-                (
-                    'netbox-remote-token'
-                    if ((args.composeProfile == PROFILE_MALCOLM) and (netboxMode == 'remote'))
-                    else None
-                ),
-                "Store API token for remote NetBox instance",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or (bool(args.authNetBoxRemoteToken)),
-                [],
-            ),
-            (
-                'keycloakdb' if ((args.composeProfile == PROFILE_MALCOLM) and (nginxAuthMode == 'keycloak')) else None,
-                "(Re)generate internal passwords for Keycloak's PostgreSQL database",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenKeycloakDbPassword,
-                [],
-            ),
-            (
-                'postgres' if (args.composeProfile == PROFILE_MALCOLM) else None,
-                "(Re)generate internal superuser passwords for PostgreSQL",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenPostgresPassword,
-                [],
-            ),
-            (
-                'valkey',
-                "(Re)generate internal passwords for Valkey",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or args.authGenValkeyPassword,
-                [],
-            ),
-            (
-                'arkime',
-                "Store viewer password hash secret and WISE web config code for Arkime",
-                False,
-                (not args.cmdAuthSetupNonInteractive) or bool(args.authArkimePassword) or bool(args.authArkimeWisePin),
-                [],
-            ),
-            (
-                f"{'tx' if (args.composeProfile == PROFILE_MALCOLM) else 'rx'}fwcerts" if txRxScript else None,
-                (
-                    "Transfer self-signed client certificates to a remote log forwarder"
-                    if (args.composeProfile == PROFILE_MALCOLM)
-                    else "Receive client certificates from Malcolm"
-                ),
-                False,
-                False,
-                [],
-            ),
-        ]
-        if x[0]
-    ]
-
-    authConfigChoice = (
-        ChooseOne(
-            'Configure Authentication',
-            choices=[x[:-2] for x in authConfigChoices],
-        )
-        if not args.cmdAuthSetupNonInteractive
-        else 'all'
-    )
-    noninteractiveBehavior = (
-        UserInputDefaultsBehavior.DefaultsPrompt
-        | UserInputDefaultsBehavior.DefaultsAccept
-        | UserInputDefaultsBehavior.DefaultsNonInteractive
-    )
-    defaultBehavior = (
-        UserInputDefaultsBehavior.DefaultsPrompt if not args.cmdAuthSetupNonInteractive else noninteractiveBehavior
-    )
-    authMethodChanged = False
-
-    try:
-        for authItem in authConfigChoices[1:]:
-            if (
-                (authConfigChoice == 'all')
-                and YesOrNo(
-                    f'{authItem[1]}?',
-                    default=authItem[3],
-                    defaultBehavior=(
-                        noninteractiveBehavior
-                        if (authItem[4] and (not all([os.path.isfile(x) for x in authItem[4]])))
-                        else defaultBehavior
-                    ),
-                )
-            ) or ((authConfigChoice != 'all') and (authConfigChoice == authItem[0])):
-
-                if authItem[0] == 'method':
-
-                    authMethodChoices = (
-                        (
-                            'basic',
-                            "Use basic HTTP authentication",
-                            (not nginxAuthMode) or (nginxAuthMode.lower() == 'basic'),
-                        ),
-                        (
-                            'ldap',
-                            "Use Lightweight Directory Access Protocol (LDAP) for authentication",
-                            (nginxAuthMode.lower() == 'ldap'),
-                        ),
-                        (
-                            'keycloak',
-                            "Use embedded Keycloak for authentication",
-                            (nginxAuthMode.lower() == 'keycloak'),
-                        ),
-                        (
-                            'keycloak_remote',
-                            "Use remote Keycloak for authentication",
-                            (nginxAuthMode.lower() == 'keycloak_remote'),
-                        ),
-                        (
-                            'no_authentication',
-                            "Disable authentication",
-                            (nginxAuthMode.lower() == 'no_authentication'),
-                        ),
-                    )
-                    newNginxAuthMode = None if (args.composeProfile == PROFILE_MALCOLM) else 'basic'
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid authentication method')
-                    while (
-                        (not args.cmdAuthSetupNonInteractive)
-                        and (newNginxAuthMode not in list([x[0] for x in authMethodChoices]))
-                        and loopBreaker.increment()
-                    ):
-                        newNginxAuthMode = ChooseOne(
-                            'Select authentication method',
-                            choices=authMethodChoices,
-                        ).lower()
-                    if newNginxAuthMode:
-                        authMethodChanged = nginxAuthMode != newNginxAuthMode
-                        nginxAuthMode = newNginxAuthMode
-
-                    ldapStartTLS = False
-                    if nginxAuthMode == 'ldap':
-                        ldapStartTLS = YesOrNo(
-                            'Use StartTLS (rather than LDAPS) for LDAP connection security?',
-                            default=args.ldapStartTLS,
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                        ldapConfFile = os.path.join(GetMalcolmPath(), os.path.join('nginx', 'nginx_ldap.conf'))
-                        if (
-                            (not os.path.isfile(ldapConfFile))
-                            or (os.path.getsize(ldapConfFile) == 0)
-                            or YesOrNo(
-                                'nginx_ldap.conf already exists, overwrite with fresh template?',
-                                default=False,
-                                defaultBehavior=defaultBehavior,
-                            )
-                        ):
-                            ldapServerTypeDefault = args.ldapServerType if args.ldapServerType else 'winldap'
-                            if not args.cmdAuthSetupNonInteractive:
-                                allowedLdapModes = ('winldap', 'openldap')
-                                ldapServerType = None
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid LDAP server compatibility type'
-                                )
-                                while ldapServerType not in allowedLdapModes and loopBreaker.increment():
-                                    ldapServerType = ChooseOne(
-                                        'Select LDAP server compatibility type',
-                                        choices=[(x, '', x == ldapServerTypeDefault) for x in allowedLdapModes],
-                                    )
-                            else:
-                                ldapServerType = ldapServerTypeDefault
-
-                            # stub out default LDAP stuff (they'll have to edit it by hand later)
-                            ldapProto = 'ldap://' if ldapStartTLS else 'ldaps://'
-                            ldapHost = "ds.example.com"
-                            ldapPort = 3268 if ldapStartTLS else 3269
-                            if ldapServerType == "openldap":
-                                ldapUri = 'DC=example,DC=com?uid?sub?(objectClass=posixAccount)'
-                                ldapGroupAttr = "memberUid"
-                                ldapGroupAttrIsDN = "off"
-                            else:
-                                ldapUri = 'DC=example,DC=com?sAMAccountName?sub?(objectClass=person)'
-                                ldapGroupAttr = "member"
-                                ldapGroupAttrIsDN = "on"
-                            with open(ldapConfFile, 'w') as f:
-                                f.write('# This is a sample configuration for the ldap_server section of nginx.conf.\n')
-                                f.write(
-                                    '# Yours will vary depending on how your Active Directory/LDAP server is configured.\n'
-                                )
-                                f.write(
-                                    '# See https://github.com/kvspb/nginx-auth-ldap#available-config-parameters for options.\n\n'
-                                )
-                                f.write('ldap_server ad_server {\n')
-                                f.write(f'  url "{ldapProto}{ldapHost}:{ldapPort}/{ldapUri}";\n\n')
-                                f.write('  binddn "bind_dn";\n')
-                                f.write('  binddn_passwd "bind_dn_password";\n\n')
-                                f.write(f'  group_attribute {ldapGroupAttr};\n')
-                                f.write(f'  group_attribute_is_dn {ldapGroupAttrIsDN};\n')
-                                f.write('  require group "CN=malcolm,OU=groups,DC=example,DC=com";\n')
-                                f.write('  require valid_user;\n')
-                                f.write('  satisfy all;\n')
-                                f.write('}\n\n')
-                                f.write('auth_ldap_cache_enabled on;\n')
-                                f.write('auth_ldap_cache_expiration_time 10000;\n')
-                                f.write('auth_ldap_cache_size 1000;\n')
-                            os.chmod(ldapConfFile, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-
-                    # write env files
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    authCommonEnvFile,
-                                    'NGINX_AUTH_MODE',
-                                    nginxAuthMode,
-                                ),
-                                EnvValue(
-                                    True,
-                                    nginxEnvFile,
-                                    'NGINX_LDAP_TLS_STUNNEL',
-                                    TrueOrFalseNoQuote((nginxAuthMode == 'ldap') and ldapStartTLS),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
-                        )
-
-                    if authMethodChanged and (authConfigChoice == 'all'):
-                        DisplayMessage(
-                            f'Authentication method has changed! Please re-run auth_setup for new options.',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        break
-
-                elif authItem[0] == 'admin':
-                    # prompt username and password
-                    usernamePrevious = None
-                    password = None
-                    passwordConfirm = None
-                    passwordEncrypted = ''
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid administrator username')
-                    while loopBreaker.increment():
-                        username = AskForString(
-                            f"Administrator username (between {UsernameMinLen} and {UsernameMaxLen} characters; alphanumeric, _, -, and . allowed)",
-                            default=args.authUserName,
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if UsernameRegex.match(username) and (UsernameMinLen <= len(username) <= UsernameMaxLen):
-                            break
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid password')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        password = AskForPassword(
-                            f"{username} password  (between {PasswordMinLen} and {PasswordMaxLen} characters): ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if PasswordMinLen <= len(password) <= PasswordMaxLen:
-                            passwordConfirm = AskForPassword(
-                                f"{username} password (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if password and (password == passwordConfirm):
-                                break
-                            logging.error("Passwords do not match")
-
-                    # get previous admin username to remove from htpasswd file if it's changed
-                    authEnvFile = os.path.join(args.configDir, 'auth.env')
-                    prevAuthInfo = defaultdict(str)
-                    if os.path.isfile(authEnvFile):
-                        prevAuthInfo.update(dotenvImported.dotenv_values(authEnvFile))
-                        if prevAuthInfo['MALCOLM_USERNAME']:
-                            usernamePrevious = prevAuthInfo['MALCOLM_USERNAME']
-
-                    # get openssl hash of password
-                    if args.cmdAuthSetupNonInteractive:
-                        passwordEncrypted = args.authPasswordOpenssl
+            if localPath:
+                try:
+                    logging.info(f'Ensuring "{localPath}" exists')
+                    os.makedirs(localPath)
+                except OSError as exc:
+                    if (exc.errno == errno.EEXIST) and os.path.isdir(localPath):
+                        pass
                     else:
-                        err, out = run_process(
-                            [opensslBin, 'passwd', '-6', '-stdin'],
-                            stdin=password,
-                            stderr=False,
-                            debug=log_level_is_debug(args.verbose),
-                        )
-                        if (err == 0) and (len(out) > 0) and (len(out[0]) > 0):
-                            passwordEncrypted = out[0]
-                        else:
-                            raise Exception('Unable to generate password hash with openssl')
-
-                    # write auth.env (used by htadmin and file-upload containers)
-                    UpdateEnvFiles(
-                        [
-                            EnvValue(
-                                True,
-                                authEnvFile,
-                                'MALCOLM_USERNAME',
-                                username,
-                            ),
-                            EnvValue(
-                                True,
-                                authEnvFile,
-                                'MALCOLM_PASSWORD',
-                                b64encode(passwordEncrypted.encode()).decode("ascii"),
-                            ),
-                        ],
-                        stat.S_IRUSR | stat.S_IWUSR,
-                    )
-
-                    # create or update the htpasswd file
-                    htpasswdFile = os.path.join(GetMalcolmPath(), os.path.join('nginx', 'htpasswd'))
-                    if not args.cmdAuthSetupNonInteractive:
-                        htpasswdCmd = ['htpasswd', '-i', '-B', htpasswdFile, username]
-                        if not os.path.isfile(htpasswdFile):
-                            htpasswdCmd.insert(1, '-c')
-                        err, out = run_process(
-                            htpasswdCmd, stdin=password, stderr=True, debug=log_level_is_debug(args.verbose)
-                        )
-                        if err != 0:
-                            raise Exception(f'Unable to generate htpasswd file: {out}')
-
-                    if (
-                        (usernamePrevious is not None) and (usernamePrevious != username)
-                    ) or args.cmdAuthSetupNonInteractive:
-                        htpasswdLines = list()
-                        if os.path.isfile(htpasswdFile):
-                            with open(htpasswdFile, 'r') as f:
-                                htpasswdLines = f.readlines()
-                        with open(htpasswdFile, 'w') as f:
-                            if args.cmdAuthSetupNonInteractive and username and args.authPasswordHtpasswd:
-                                f.write(f'{username}:{args.authPasswordHtpasswd}')
-                            for line in htpasswdLines:
-                                # if the administrator username has changed, remove the previous administrator username from htpasswd
-                                if (
-                                    (usernamePrevious is not None)
-                                    and (usernamePrevious != username)
-                                    and (not line.startswith(f"{usernamePrevious}:"))
-                                ):
-                                    f.write(line)
-
-                    # touch the metadata file
-                    touch(os.path.join(GetMalcolmPath(), os.path.join('htadmin', 'metadata')))
-
-                    if nginxAuthMode in ['basic', 'true']:
-                        DisplayMessage(
-                            'Additional local accounts can be created at https://localhost/auth/ when Malcolm is running',
-                            defaultBehavior=defaultBehavior,
-                        )
-                    else:
-                        DisplayMessage(
-                            f'Authentication method is "{nginxAuthMode}", local credentials are only valid for OpenSearch endpoint, if enabled.',
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                # generate HTTPS self-signed certificates
-                elif authItem[0] == 'webcerts':
-                    with pushd(os.path.join(GetMalcolmPath(), os.path.join('nginx', 'certs'))):
-                        # remove previous files
-                        for oldfile in glob.glob("*.pem"):
-                            try:
-                                os.remove(oldfile)
-                            except Exception:
-                                pass
-
-                        # generate dhparam/key/cert -------------------------------
-                        file_renames = {'server.key': 'key.pem', 'server.crt': 'cert.pem'}
-                        for file in openssl_self_signed_keygen(
-                            openssl=opensslBin,
-                            dhparam_prefix='dhparam',
-                            ca_prefix=None,
-                            server_prefix='server',
-                            temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
-                            debug=log_level_is_debug(args.verbose),
-                        ):
-                            filename = os.path.basename(file)
-                            if filename in file_renames:
-                                shutil.move(file, file_renames[filename])
-
-                elif authItem[0] == 'fwcerts':
-                    for cpath in (logstashPath, filebeatPath):
-                        # ensure dest directories exist
+                        raise
+                if boundPath.relative_dirs:
+                    for relDir in get_iterable(boundPath.relative_dirs):
+                        tmpPath = os.path.join(localPath, relDir)
                         try:
-                            os.makedirs(cpath)
+                            logging.info(f'Ensuring "{tmpPath}" exists')
+                            os.makedirs(tmpPath)
                         except OSError as exc:
-                            if (exc.errno == errno.EEXIST) and os.path.isdir(cpath):
+                            if (exc.errno == errno.EEXIST) and os.path.isdir(tmpPath):
                                 pass
                             else:
                                 raise
-                        # make clean to clean previous files
-                        for oldfile in glob.glob(os.path.join(cpath, "*")):
-                            try:
-                                os.remove(oldfile)
-                            except Exception:
-                                pass
 
-                    with pushd(logstashPath):
-                        # -----------------------------------------------
-                        # generate new ca/server/client certificates/keys
-                        ssl_files = openssl_self_signed_keygen(
-                            openssl=opensslBin,
-                            ca_prefix='ca',
-                            server_prefix='server',
-                            client_prefix='client',
-                            clients=1,
-                            temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
+    ###################################
+    # steps that are *specific* for a Malcolm ISO install
+    if SYSTEM_INFO["malcolm_iso_install"] and dockerComposeYaml:
+
+        # if we can control the UFW firewall clear it now
+        ufw_manager_cmd = 'ufw_manager.sh'
+        if not which(ufw_manager_cmd):
+            if os.path.isfile(os.path.join('/usr/local/bin/', ufw_manager_cmd)):
+                ufw_manager_cmd = os.path.join('/usr/local/bin/', ufw_manager_cmd)
+            else:
+                ufw_manager_cmd = None
+
+        if ufw_manager_cmd:
+            ufw_manager_cmd = ["sudo", ufw_manager_cmd]
+
+            # clear out the firewall
+            err, out = run_process([ufw_manager_cmd, '-a', 'reset'], debug=log_level_is_debug(args.verbose))
+            if err == 0:
+                logging.info('Reset the UFW firewall')
+            else:
+                logging.error(f"Resetting UFW firewall failed: {out}")
+
+            # open ports in the docker-compose.yml that are exposed (e.g., 0.0.0.0),
+            # with the exception of those controlled by ACL (arkime and extracted file reachback)
+            for port in GetExposedPorts(
+                dockerComposeYaml,
+                exclude_ports={
+                    str(SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER),
+                    str(SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES),
+                },
+            ):
+                err, out = run_process(
+                    [ufw_manager_cmd, '-a', 'allow', str(port)], debug=log_level_is_debug(args.verbose)
+                )
+                if err == 0:
+                    logging.info(f'Allowing port {port} through the UFW firewall')
+                else:
+                    logging.error(f"Setting UFW 'allow {port}' failed: {out}")
+
+            # open the reachback ports for the IPs in the ACL
+            if reachback_request_acl_list := deep_get(
+                dockerComposeYaml,
+                [
+                    COMPOSE_MALCOLM_EXTENSION,
+                    COMPOSE_MALCOLM_EXTENSION_HEDGEHOG,
+                    COMPOSE_MALCOLM_EXTENSION_HEDGEHOG_REACHBACK_REQUEST_ACL,
+                ],
+                [],
+            ):
+                for ip in reachback_request_acl_list:
+                    for port in [
+                        SERVICE_PORT_HEDGEHOG_PROFILE_ARKIME_VIEWER,
+                        SERVICE_PORT_HEDGEHOG_PROFILE_EXTRACTED_FILES,
+                    ]:
+                        err, out = run_process(
+                            [ufw_manager_cmd, '-a', 'allow', 'from', ip, 'to', 'any', 'port', port],
                             debug=log_level_is_debug(args.verbose),
                         )
-                        for filename in [x for x in ssl_files if os.path.basename(x).startswith('client')]:
-                            shutil.move(filename, os.path.join(filebeatPath, os.path.basename(filename)))
-                        shutil.copyfile(os.path.join(logstashPath, 'ca.crt'), os.path.join(filebeatPath, 'ca.crt'))
-                        # -----------------------------------------------
-
-                # create and populate connection parameters file for remote OpenSearch instance(s)
-                elif authItem[0] == 'remoteos':
-                    for instance in ['primary', 'secondary'][: 2 if args.composeProfile == PROFILE_MALCOLM else 1]:
-                        openSearchCredFileName = os.path.join(GetMalcolmPath(), f'.opensearch.{instance}.curlrc')
-                        if (args.composeProfile != PROFILE_MALCOLM) or YesOrNo(
-                            f'Store username/password for {instance} remote OpenSearch/Elasticsearch instance?',
-                            default=False,
-                            defaultBehavior=defaultBehavior,
-                        ):
-                            prevCurlContents = ParseCurlFile(openSearchCredFileName)
-
-                            while True:
-                                # prompt host, username and password
-                                esUsername = None
-                                esPassword = None
-                                esPasswordConfirm = None
-
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid OpenSearch/Elasticsearch username'
-                                )
-                                while loopBreaker.increment():
-                                    esUsername = AskForString(
-                                        "OpenSearch/Elasticsearch username",
-                                        default=prevCurlContents['user'],
-                                        defaultBehavior=defaultBehavior,
-                                    )
-                                    if (len(esUsername) > 0) and (':' not in esUsername):
-                                        break
-                                    logging.error("Username is blank (or contains a colon, which is not allowed)")
-
-                                loopBreaker = CountUntilException(
-                                    MaxAskForValueCount, 'Invalid OpenSearch/Elasticsearch password'
-                                )
-                                while loopBreaker.increment():
-                                    esPassword = AskForPassword(
-                                        f"{esUsername} password: ",
-                                        default='',
-                                        defaultBehavior=defaultBehavior,
-                                    )
-                                    if (
-                                        (len(esPassword) == 0)
-                                        and (prevCurlContents['password'] is not None)
-                                        and YesOrNo(
-                                            f'Use previously entered password for "{esUsername}"?',
-                                            default=True,
-                                            defaultBehavior=defaultBehavior,
-                                        )
-                                    ):
-                                        esPassword = prevCurlContents['password']
-                                        esPasswordConfirm = esPassword
-                                    else:
-                                        esPasswordConfirm = AskForPassword(
-                                            f"{esUsername} password (again): ",
-                                            default='',
-                                            defaultBehavior=defaultBehavior,
-                                        )
-                                    if (esPassword == esPasswordConfirm) and (len(esPassword) > 0):
-                                        break
-                                    logging.error("Passwords do not match")
-
-                                esSslVerify = YesOrNo(
-                                    'Require SSL certificate validation for OpenSearch/Elasticsearch communication?',
-                                    default=False,
-                                    defaultBehavior=defaultBehavior,
-                                )
-
-                                # test the connection if we're interactive
-                                if (
-                                    not args.cmdAuthSetupNonInteractive
-                                    and (
-                                        test_connection_url := {
-                                            'primary': osPrimaryUrl,
-                                            'secondary': osSecondaryUrl,
-                                        }.get(instance, '')
-                                    )
-                                    and (
-                                        test_connection_mode := {
-                                            'primary': osPrimaryMode,
-                                            'secondary': osSecondaryMode,
-                                        }.get(instance, '')
-                                    )
-                                    and ('remote' in test_connection_mode)
-                                ):
-                                    retcode, message = test_http_connection(
-                                        url=test_connection_url,
-                                        username=esUsername,
-                                        password=esPassword,
-                                        ssl_verify=esSslVerify,
-                                    )
-                                    if retcode == 200:
-                                        DisplayMessage(
-                                            f'{instance} {test_connection_mode} connection succeeded! ({retcode} {message})'
-                                        )
-                                        break
-                                    elif YesOrNo(
-                                        f'{instance} {test_connection_mode} connection failed: ({retcode} {message}). Ignore error?',
-                                        default=True,
-                                        defaultBehavior=defaultBehavior,
-                                        yesLabel="Ignore Error",
-                                        noLabel="Start Over",
-                                    ):
-                                        break
-
-                            with open(openSearchCredFileName, 'w') as f:
-                                f.write(f'user: "{EscapeForCurl(esUsername)}:{EscapeForCurl(esPassword)}"\n')
-                                if not esSslVerify:
-                                    f.write('insecure\n')
-
+                        if err == 0:
+                            logging.info(f'Allowing port {port} from {ip} through the UFW firewall')
                         else:
-                            try:
-                                os.remove(openSearchCredFileName)
-                            except Exception:
-                                pass
-                        touch(openSearchCredFileName)
-                        os.chmod(openSearchCredFileName, stat.S_IRUSR | stat.S_IWUSR)
+                            logging.error(f"Setting UFW 'allow from {ip}' failed: {out}")
 
-                # OpenSearch internal service account credentials
-                elif authItem[0] == 'localos':
-                    esUsername = 'malcolm_internal'
-                    esPassword = str(
-                        ''.join(secrets.choice(string.ascii_letters + string.digits + '_') for i in range(36)),
+        # start/stop auxiliary forwarders (fluent bit)
+        malcolm_iso_services_op(start=True)
+
+    # increase COMPOSE_HTTP_TIMEOUT to be ridiculously large so docker-compose never times out the TTY doing debug output
+    osEnv = os.environ.copy()
+    osEnv['COMPOSE_HTTP_TIMEOUT'] = '100000000'
+    # docker-compose use local temporary path
+    if not args.noTmpDirOverride:
+        osEnv['TMPDIR'] = MalcolmTmpPath
+
+    # start docker
+    cmd = [
+        dockerComposeBin,
+        '--profile',
+        args.composeProfile,
+        '-f',
+        args.composeFile,
+        'up',
+        '--detach',
+    ]
+    if args.service is not None:
+        cmd.append(['--no-deps', args.service])
+
+    print("\nStarting Malcolm\n")
+    err, out = run_process(
+        cmd,
+        env=osEnv,
+        debug=log_level_is_debug(args.verbose),
+    )
+    if err != 0:
+        logging.critical("Malcolm failed to start\n")
+        logging.critical("\n".join(out))
+        exit(err)
+
+
+###################################################################################################
+# Configure authentication with the installer (install.py --auth), in a child process so control.py
+#   doesn't import the installer. Returns its exit code.
+def runAuthInstaller():
+    global args
+
+    cmd = [
+        sys.executable,
+        os.path.join(ScriptPath, 'install.py'),
+        '--auth',
+        '--environment-dir-input',
+        args.configDir,
+        '--environment-dir-output',
+        args.configDir,
+        '--compose-file',
+        args.composeFile,
+    ]
+    if log_level_is_debug(args.verbose):
+        cmd.append('--debug')
+    logging.debug(f'Running {cmd}')
+    # stdin/stdout/stderr are inherited, so the installer's interface takes over this terminal (or
+    #   opens its own window)
+    with Popen(cmd, cwd=GetMalcolmPath()) as p:
+        return p.wait()
+
+
+###################################################################################################
+# Stream a croc transfer's output: in the dialog program box when dialog is available, otherwise to
+#   the terminal.
+def streamTransfer(cmd, title):
+    with Popen(cmd, stdout=PIPE, stderr=STDOUT, bufsize=0 if MainDialog else -1) as p:
+        if MainDialog:
+            DisplayProgramBox(fileDescriptor=p.stdout.fileno(), text=title, clearScreen=True)
+        else:
+            while True:
+                output = p.stdout.readline()
+                if (len(output) == 0) and (p.poll() is not None):
+                    break
+                if output:
+                    print(output.decode('utf-8').rstrip())
+                else:
+                    time.sleep(0.5)
+        return p.wait()
+
+
+###################################################################################################
+# Transfer client certificates for log forwarding with croc: Malcolm generates a new client
+#   certificate and sends it; a Hedgehog receives it into filebeat/certs.
+def transferCerts():
+    global args
+    global opensslBin
+
+    txRxScript = find_tx_rx_script(GetMalcolmPath(), platform_name=pyPlatform)
+    if not txRxScript:
+        raise Exception('Transferring client certificates requires croc and tx-rx-secure.sh')
+
+    authPaths = AuthPaths(malcolm_path=GetMalcolmPath(), config_dir=args.configDir)
+    defaultBehavior = UserInputDefaultsBehavior.DefaultsPrompt
+    try:
+        if args.composeProfile == PROFILE_MALCOLM:
+            DisplayMessage(
+                'Run ./scripts/transfer_certs on the sensor to receive the client certificates',
+                defaultBehavior=defaultBehavior,
+            )
+            # generate a new client key/crt and send it
+            with tempfile.TemporaryDirectory(dir=MalcolmTmpPath) as tmpCertDir:
+                with pushd(tmpCertDir):
+                    clientCaCrt, clientCrt, clientKey = generate_transfer_client_certs(
+                        authPaths,
+                        tmpCertDir,
+                        openssl=opensslBin,
+                        temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
+                        debug=log_level_is_debug(args.verbose),
                     )
-                    openSearchCredFileName = os.path.join(GetMalcolmPath(), f'.opensearch.primary.curlrc')
-                    with open(openSearchCredFileName, 'w') as f:
-                        f.write(f'user: "{EscapeForCurl(esUsername)}:{EscapeForCurl(esPassword)}"\n')
-                        f.write('insecure\n')
-                    touch(openSearchCredFileName)
-                    os.chmod(openSearchCredFileName, stat.S_IRUSR | stat.S_IWUSR)
-
-                # OpenSearch authenticate sender account credentials
-                # https://opensearch.org/docs/latest/monitoring-plugins/alerting/monitors/#authenticate-sender-account
-                elif authItem[0] == 'email':
-                    # prompt username and password
-                    emailPassword = None
-                    emailPasswordConfirm = None
-                    emailSender = AskForString("OpenSearch alerting email sender name", defaultBehavior=defaultBehavior)
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Email account username')
-                    while loopBreaker.increment():
-                        emailUsername = AskForString("Email account username", defaultBehavior=defaultBehavior)
-                        if len(emailUsername) > 0:
-                            break
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Email account password')
-                    while loopBreaker.increment():
-                        emailPassword = AskForPassword(
-                            f"{emailUsername} password: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        emailPasswordConfirm = AskForPassword(
-                            f"{emailUsername} password (again): ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if emailPassword and (emailPassword == emailPasswordConfirm):
-                            break
-                        logging.error("Passwords do not match")
-
-                    # create OpenSearch keystore file, don't complain if it already exists, and set the keystore items
-                    usernameKey = f'plugins.alerting.destination.email.{emailSender}.username'
-                    passwordKey = f'plugins.alerting.destination.email.{emailSender}.password'
-
-                    keystore_op('opensearch', True, 'create', stdin='N')
-                    keystore_op('opensearch', True, 'remove', usernameKey)
-                    keystore_op('opensearch', True, 'add', usernameKey, '--stdin', stdin=emailUsername)
-                    keystore_op('opensearch', True, 'remove', passwordKey)
-                    keystore_op('opensearch', True, 'add', passwordKey, '--stdin', stdin=emailPassword)
-                    success, results = keystore_op('opensearch', True, 'list')
-                    results = [
-                        x
-                        for x in results
-                        if x and (not x.upper().startswith('WARNING')) and (not x.upper().startswith('KEYSTORE'))
-                    ]
-                    if success and (usernameKey in results) and (passwordKey in results):
-                        logging.info(f"Email alert sender account variables stored: {', '.join(results)}")
-                    else:
-                        logging.error("Failed to store email alert sender account variables:\n")
-                        logging.error("\n".join(results))
-
-                elif authItem[0] == 'keycloak':
-                    with pushd(args.configDir):
-                        keycloakEnvFile = 'keycloak.env'
-                        authCommonEnvFile = 'auth-common.env'
-                        # changeMade tracks if the user made changes to the vars in an .env file
-                        #   e.g., {'keycloak.env': True, 'auth-common.env': False}
-                        changeMade = defaultdict(lambda: False)
-                        # envValues is a dict (keyed by filename) of dicts of variable name/value pairs
-                        #   e.g., {"keycloak.env": {"foo": "bar"}, "auth-common.env": {"bar": "baz"}}
-                        envValues = defaultdict(lambda: defaultdict(str))
-
-                        if os.path.isfile(keycloakEnvFile):
-                            envValues[keycloakEnvFile].update(dotenvImported.dotenv_values(keycloakEnvFile))
-
-                        if os.path.isfile(authCommonEnvFile):
-                            envValues[authCommonEnvFile].update(dotenvImported.dotenv_values(authCommonEnvFile))
-
-                        keyCloakOpts = (
-                            # opt[0] - human readable description
-                            # opt[1] - env. file
-                            # opt[2] - env. variable name
-                            # opt[3] - True == is a string, False == is a boolean
-                            # opt[4] - can be blank
-                            # opt[5] - is a secret
-                            # opt[6] - default value
-                            # opt[7] - valid auth mode(s) (set)
-                            (
-                                'Keycloak realm',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_REALM',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakRealm
-                                    if args.authKeycloakRealm
-                                    else envValues[keycloakEnvFile].get('KEYCLOAK_AUTH_REALM', 'master')
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak redirect URI',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_REDIRECT_URI',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakRedirectUri
-                                    if args.authKeycloakRedirectUri
-                                    else envValues[keycloakEnvFile].get('KEYCLOAK_AUTH_REDIRECT_URI', '/index.html')
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak URL',
-                                keycloakEnvFile,
-                                'KEYCLOAK_AUTH_URL',
-                                True,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakUrl
-                                    if args.authKeycloakUrl
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_AUTH_URL']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Verify Keycloak SSL certificate',
-                                keycloakEnvFile,
-                                'KEYCLOAK_SSL_VERIFY',
-                                False,
-                                False,
-                                False,
-                                (
-                                    args.authKeycloakSslVerify
-                                    if args.authKeycloakSslVerify
-                                    else str2bool(envValues[keycloakEnvFile]['KEYCLOAK_SSL_VERIFY'])
-                                ),
-                                ('keycloak_remote',),
-                            ),
-                            (
-                                'Keycloak client ID',
-                                keycloakEnvFile,
-                                'KEYCLOAK_CLIENT_ID',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authKeycloakClientId
-                                    if args.authKeycloakClientId
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_CLIENT_ID']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Keycloak client secret (blank to retain the previous value)',
-                                keycloakEnvFile,
-                                'KEYCLOAK_CLIENT_SECRET',
-                                True,
-                                True,
-                                True,
-                                (
-                                    args.authKeycloakClientSecret
-                                    if args.authKeycloakClientSecret
-                                    else envValues[keycloakEnvFile]['KEYCLOAK_CLIENT_SECRET']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Required group(s) to which users must belong',
-                                authCommonEnvFile,
-                                'NGINX_REQUIRE_GROUP',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authRequireGroup
-                                    if args.authRequireGroup
-                                    else envValues[authCommonEnvFile]['NGINX_REQUIRE_GROUP']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Required role(s) which users must be assigned',
-                                authCommonEnvFile,
-                                'NGINX_REQUIRE_ROLE',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authRequireRole
-                                    if args.authRequireRole
-                                    else envValues[authCommonEnvFile]['NGINX_REQUIRE_ROLE']
-                                ),
-                                (
-                                    'keycloak',
-                                    'keycloak_remote',
-                                ),
-                            ),
-                            (
-                                'Temporary Keycloak admin bootstrap username',
-                                keycloakEnvFile,
-                                'KC_BOOTSTRAP_ADMIN_USERNAME',
-                                True,
-                                True,
-                                False,
-                                (
-                                    args.authKeycloakBootstrapUser
-                                    if args.authKeycloakBootstrapUser
-                                    else envValues[keycloakEnvFile]['KC_BOOTSTRAP_ADMIN_USERNAME']
-                                ),
-                                ('keycloak',),
-                            ),
-                            (
-                                'Temporary Keycloak admin bootstrap password (blank to retain the previous value)',
-                                keycloakEnvFile,
-                                'KC_BOOTSTRAP_ADMIN_PASSWORD',
-                                True,
-                                True,
-                                True,
-                                (
-                                    args.authKeycloakBootstrapPassword
-                                    if args.authKeycloakBootstrapPassword
-                                    else envValues[keycloakEnvFile]['KC_BOOTSTRAP_ADMIN_PASSWORD']
-                                ),
-                                ('keycloak',),
-                            ),
-                        )
-                        # see comment on keyCloakOpts above for definitions
-                        for opt in keyCloakOpts:
-                            if nginxAuthMode in opt[7]:
-                                loopBreaker = CountUntilException(MaxAskForValueCount, f'Invalid {opt[0]}')
-                                while loopBreaker.increment():
-                                    if opt[3]:
-                                        tmpVal = (
-                                            AskForString(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                            if (opt[5] == False)
-                                            else AskForPassword(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                        )
-                                    else:
-                                        tmpVal = bool_to_str(
-                                            YesOrNo(
-                                                opt[0],
-                                                default=opt[6],
-                                                defaultBehavior=defaultBehavior,
-                                            )
-                                        )
-
-                                    if (len(tmpVal) == 0) and (opt[5] == True):
-                                        # if this is a password/secret and they
-                                        #   leave it blank, retain the old value
-                                        tmpVal = opt[6]
-
-                                    if (len(tmpVal) > 0) or (opt[4] == True):
-                                        if envValues[opt[1]][opt[2]] != tmpVal:
-                                            changeMade[opt[1]] = True
-                                        envValues[opt[1]][opt[2]] = tmpVal
-                                        break
-                                    else:
-                                        logging.error(f"{opt[0]} cannot be empty")
-
-                        # update .env file(s) with the new values, if any
-                        for filename in [f for f, changed in changeMade.items() if changed]:
-                            UpdateEnvFiles(
-                                [
-                                    EnvValue(
-                                        True,
-                                        filename,
-                                        k,
-                                        v,
-                                    )
-                                    for k, v in envValues[filename].items()
-                                ],
-                                stat.S_IRUSR | stat.S_IWUSR,
-                            )
-
-                        if not nginxAuthMode.startswith('keycloak'):
-                            DisplayMessage(
-                                f'Authentication method is "{nginxAuthMode}", Keycloak configuration will have no effect.',
-                                defaultBehavior=defaultBehavior,
-                            )
-
-                elif authItem[0] == 'rbac':
-                    authRbacEnabled = YesOrNo(
-                        'Enable role-based access control?',
-                        default=args.authRbacEnabled,
-                        defaultBehavior=defaultBehavior,
+                    return streamTransfer(
+                        [txRxScript, '-t', clientCaCrt, clientCrt, clientKey],
+                        'ssl-client-transmit',
                     )
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    authCommonEnvFile,
-                                    'ROLE_BASED_ACCESS',
-                                    str(authRbacEnabled).lower(),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
+
+        else:
+            # use tx-rx-secure.sh (via croc) to get certs from Malcolm
+            DisplayMessage(
+                'Run ./scripts/transfer_certs on Malcolm to send the client certificates',
+                defaultBehavior=defaultBehavior,
+            )
+            loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid Malcolm Server IP and/or code phrase')
+            while loopBreaker.increment():
+                values = AskForStrings(
+                    prompt='Receive client certificates from Malcolm',
+                    labels=['Malcolm Server IP', 'Single-use Code Phrase'],
+                    defaultBehavior=defaultBehavior,
+                )
+                if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
+                    # receive into an empty directory, and replace the certificates in filebeat/certs
+                    #   only once all three have arrived: a failed or interrupted transfer leaves the
+                    #   ones there working
+                    os.makedirs(authPaths.filebeat_certs_dir, exist_ok=True)
+                    with tempfile.TemporaryDirectory(
+                        dir=os.path.dirname(os.path.abspath(authPaths.filebeat_certs_dir)), prefix='.certs-received-'
+                    ) as receivedDir:
+                        result = streamTransfer(
+                            [txRxScript, '-s', values[0], '-r', values[1], '-o', receivedDir],
+                            'ssl-client-receive',
                         )
+                        if result != 0:
+                            logging.error('The client certificates were not received; the existing ones were left as they were')
+                            return result
+                        try:
+                            install_received_client_certs(authPaths, receivedDir)
+                        except Exception as e:
+                            logging.error(f'{e}; the existing ones were left as they were')
+                            return 1
+                        return 0
+            return 1
 
-                    if authRbacEnabled:
-                        DisplayMessage(
-                            f'See Keycloak or {os.path.basename(authCommonEnvFile)} for realm roles.',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if not nginxAuthMode.startswith('keycloak'):
-                            DisplayMessage(
-                                f'Authentication method is "{nginxAuthMode}", RBAC settings will have no effect.',
-                                defaultBehavior=defaultBehavior,
-                            )
-
-                elif authItem[0] in ['netbox', 'postgres', 'keycloakdb']:
-                    with pushd(args.configDir):
-
-                        # Check for the presence of existing passwords prior to setting new NetBox/PostgreSQL passwords.
-                        #   see cisagov/Malcolm#565 (NetBox fails to start due to invalid internal password
-                        #   if NetBox passwords have been changed).
-                        preExistingPasswordFound = False
-                        if authItem[0] == 'netbox':
-                            preExistingPasswords = {
-                                'postgres.env': (
-                                    'POSTGRES_NETBOX_PASSWORD',
-                                    'DB_PASSWORD',
-                                ),
-                                'netbox-secret.env': (
-                                    'SECRET_KEY',
-                                    'SUPERUSER_PASSWORD',
-                                    'SUPERUSER_API_TOKEN',
-                                ),
-                            }
-                        elif authItem[0] == 'keycloakdb':
-                            preExistingPasswords = {
-                                'postgres.env': ('POSTGRES_KEYCLOAK_PASSWORD',),
-                            }
-                        else:
-                            preExistingPasswords = {
-                                'postgres.env': ('POSTGRES_PASSWORD',),
-                            }
-
-                        for envFile, keys in preExistingPasswords.items():
-                            envValues = defaultdict(None)
-                            if os.path.isfile(envFile):
-                                envValues.update(dotenvImported.dotenv_values(envFile))
-                            for key in keys:
-                                if keyVal := envValues.get(key, None):
-                                    if all(c in "xX" for c in keyVal) or (
-                                        (authItem[0] == 'netbox')
-                                        and (key == 'SUPERUSER_PASSWORD')
-                                        and (keyVal == 'admin')
-                                    ):
-                                        # all good, no password has been set yet
-                                        pass
-                                    else:
-                                        # preexisting password was found, need to warn the user
-                                        preExistingPasswordFound = True
-
-                        if (not preExistingPasswordFound) or YesOrNo(
-                            f'Internal passwords for {authItem[0]} already exist. Overwriting them will break access to a populated {authItem[0]} database. Are you sure?',
-                            default=args.cmdAuthSetupNonInteractive,
-                            defaultBehavior=defaultBehavior,
-                        ):
-                            pwAlphabet = string.ascii_letters + string.digits + '_'
-                            apiKeyAlphabet = string.ascii_letters + string.digits + '%@<=>?~^_-'
-                            if authItem[0] == 'netbox':
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_NETBOX_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SECRET_KEY',
-                                        ''.join(secrets.choice(apiKeyAlphabet) for i in range(50)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SUPERUSER_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                    EnvValue(
-                                        True,
-                                        'netbox-secret.env',
-                                        'SUPERUSER_API_TOKEN',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(40)),
-                                    ),
-                                ]
-                            elif authItem[0] == 'keycloakdb':
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_KEYCLOAK_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                ]
-                            else:
-                                envFiles = [
-                                    EnvValue(
-                                        True,
-                                        'postgres.env',
-                                        'POSTGRES_PASSWORD',
-                                        ''.join(secrets.choice(pwAlphabet) for i in range(24)),
-                                    ),
-                                ]
-
-                            UpdateEnvFiles(
-                                envFiles,
-                                stat.S_IRUSR | stat.S_IWUSR,
-                            )
-
-                        else:
-                            DisplayMessage(
-                                f'Internal passwords for {authItem[0]} were left unmodified.',
-                                defaultBehavior=defaultBehavior,
-                            )
-
-                elif (authItem[0] == 'netbox-remote-token') and (netboxMode == 'remote'):
-                    # prompt Token
-                    netboxToken = ''
-
-                    netboxSecretFile = os.path.join(args.configDir, 'netbox-secret.env')
-                    prevNetboxToken = None
-                    if os.path.isfile(netboxSecretFile):
-                        prevNetboxToken = dotenvImported.dotenv_values(netboxSecretFile).get('NETBOX_TOKEN', '')
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid NetBox API token')
-                    while loopBreaker.increment():
-                        netboxToken = AskForString(
-                            f"Remote NetBox instance API token (40 characters): ",
-                            default=args.authNetBoxRemoteToken or prevNetboxToken,
-                            defaultBehavior=defaultBehavior,
-                        ).lower()
-                        if (len(netboxToken) == 40) and all(c in string.hexdigits for c in netboxToken):
-                            break
-                        logging.error("Invalid NetBox API token")
-
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    'netbox-secret.env',
-                                    'NETBOX_TOKEN',
-                                    netboxToken,
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
-
-                elif authItem[0] == 'valkey':
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    True,
-                                    'valkey.env',
-                                    'VALKEY_PASSWORD',
-                                    ''.join(
-                                        secrets.choice(string.ascii_letters + string.digits + '_') for i in range(24)
-                                    ),
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
-
-                elif authItem[0] == 'arkime':
-                    # prompt password
-                    arkimePassword = None
-                    arkimePasswordConfirm = None
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid password hash secret')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        arkimePassword = AskForPassword(
-                            f"Arkime password hash secret: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if arkimePassword:
-                            arkimePasswordConfirm = AskForPassword(
-                                f"Arkime password hash secret (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if arkimePassword and (arkimePassword == arkimePasswordConfirm):
-                                break
-                            logging.error("Passwords do not match")
-
-                    if (not arkimePassword) and args.cmdAuthSetupNonInteractive and args.authArkimePassword:
-                        arkimePassword = args.authArkimePassword
-
-                    # prompt WISE pin
-                    arkimeWisePin = None
-                    arkimeWisePinConfirm = None
-
-                    loopBreaker = CountUntilException(MaxAskForValueCount, 'Invalid WISE web config code')
-                    while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                        arkimeWisePin = AskForPassword(
-                            f"Arkime WISE web config code: ",
-                            default='',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        if arkimeWisePin:
-                            arkimeWisePinConfirm = AskForPassword(
-                                f"Arkime WISE web config code (again): ",
-                                default='',
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if arkimeWisePin and (arkimeWisePin == arkimeWisePinConfirm):
-                                break
-                            logging.error("Values do not match")
-                        else:
-                            break
-
-                    if (not arkimeWisePin) and args.cmdAuthSetupNonInteractive and args.authArkimeWisePin:
-                        arkimeWisePin = args.authArkimeWisePin
-
-                    with pushd(args.configDir):
-                        UpdateEnvFiles(
-                            [
-                                EnvValue(
-                                    bool(arkimePassword),
-                                    'arkime-secret.env',
-                                    'ARKIME_PASSWORD_SECRET',
-                                    arkimePassword,
-                                ),
-                                EnvValue(
-                                    bool(arkimeWisePin),
-                                    'arkime-secret.env',
-                                    'ARKIME_WISE_CONFIG_PIN_CODE',
-                                    arkimeWisePin,
-                                ),
-                            ],
-                            stat.S_IRUSR | stat.S_IWUSR,
-                        )
-
-                elif authItem[0].endswith('xfwcerts'):
-                    if args.composeProfile == PROFILE_MALCOLM:
-                        DisplayMessage(
-                            'Run auth_setup on the sensor and select "Receive client certificates from Malcolm"',
-                            defaultBehavior=defaultBehavior,
-                        )
-                        # generate new client key/crt and send it
-                        with tempfile.TemporaryDirectory(dir=MalcolmTmpPath) as tmpCertDir:
-                            with pushd(tmpCertDir):
-                                client_files = openssl_self_signed_keygen(
-                                    openssl=opensslBin,
-                                    outdir=tmpCertDir,
-                                    existing_ca_key=os.path.join(logstashPath, 'ca.key'),
-                                    existing_ca_crt=os.path.join(logstashPath, 'ca.crt'),
-                                    ca_prefix=None,
-                                    server_prefix=None,
-                                    client_prefix='client',
-                                    clients=1,
-                                    temp_dir=MalcolmTmpPath if os.path.isdir(str(MalcolmTmpPath)) else None,
-                                    debug=log_level_is_debug(args.verbose),
-                                )
-                                clientKey, clientCrt, clientCaCrt = (
-                                    os.path.join(tmpCertDir, 'client.key'),
-                                    os.path.join(tmpCertDir, 'client.crt'),
-                                    os.path.join(tmpCertDir, 'ca.crt'),
-                                )
-                                shutil.copyfile(os.path.join(logstashPath, 'ca.crt'), clientCaCrt)
-                                if (
-                                    (not clientKey)
-                                    or (not clientCrt)
-                                    or (not clientCaCrt)
-                                    or (not os.path.isfile(clientKey))
-                                    or (not os.path.isfile(clientCrt))
-                                    or (not os.path.isfile(clientCaCrt))
-                                ):
-                                    raise Exception(f'Unable to generate client key/crt')
-
-                                with Popen(
-                                    [txRxScript, '-t', clientCaCrt, clientCrt, clientKey],
-                                    stdout=PIPE,
-                                    stderr=STDOUT,
-                                    bufsize=0 if MainDialog else -1,
-                                ) as p:
-                                    if MainDialog:
-                                        DisplayProgramBox(
-                                            fileDescriptor=p.stdout.fileno(),
-                                            text='ssl-client-transmit',
-                                            clearScreen=True,
-                                        )
-                                    else:
-                                        while True:
-                                            output = p.stdout.readline()
-                                            if (len(output) == 0) and (p.poll() is not None):
-                                                break
-                                            if output:
-                                                print(output.decode('utf-8').rstrip())
-                                            else:
-                                                time.sleep(0.5)
-
-                                    p.poll()
-                    else:
-                        # use tx-rx-secure.sh (via croc) to get certs from Malcolm
-                        DisplayMessage(
-                            'Run auth_setup on Malcolm and select "Transfer self-signed client certificates..."',
-                            defaultBehavior=defaultBehavior,
-                        )
-
-                        tx_ip = None
-                        rx_token = None
-                        loopBreaker = CountUntilException(
-                            MaxAskForValueCount, 'Invalid Malcolm Server IP and/or code phrase'
-                        )
-                        while (not args.cmdAuthSetupNonInteractive) and loopBreaker.increment():
-                            values = AskForStrings(
-                                prompt='Receive client certificates from Malcolm',
-                                labels=['Malcolm Server IP', 'Single-use Code Phrase'],
-                                defaultBehavior=defaultBehavior,
-                            )
-                            if (len(values) == 2) and (len(values[0]) >= 3) and (len(values[1]) >= 11):
-                                tx_ip = values[0]
-                                rx_token = values[1]
-                                break
-
-                        if tx_ip and rx_token:
-                            for oldFile in ('ca.crt', 'client.crt', 'client.key'):
-                                try:
-                                    os.unlink(os.path.join(filebeatPath, oldFile))
-                                except Exception:
-                                    pass
-
-                            with Popen(
-                                [txRxScript, '-s', tx_ip, '-r', rx_token, '-o', filebeatPath],
-                                stdout=PIPE,
-                                stderr=STDOUT,
-                                bufsize=0 if MainDialog else -1,
-                            ) as p:
-                                if MainDialog:
-                                    DisplayProgramBox(
-                                        fileDescriptor=p.stdout.fileno(),
-                                        text='ssl-client-receive',
-                                        clearScreen=True,
-                                    )
-                                else:
-                                    while True:
-                                        output = p.stdout.readline()
-                                        if (len(output) == 0) and (p.poll() is not None):
-                                            break
-                                        if output:
-                                            print(output.decode('utf-8').rstrip())
-                                        else:
-                                            time.sleep(0.5)
-
-                                p.poll()
+    except DialogCanceledException:
+        return 1
 
     finally:
-        if MainDialog and (not args.cmdAuthSetupNonInteractive):
+        if MainDialog:
             ClearScreen()
+
+
+###################################################################################################
+# Run the operations the command line asked for, in order
+def runRequestedOperations():
+    global args
+
+    # download NetBox plugin requirements (first, so a restart in the same command picks them up)
+    if args.cmdNetboxFetchPluginRequirements:
+        netboxFetchPluginRequirements()
+
+    # configure Malcolm authentication, then transfer client certificates for log forwarding.
+    #   These come before stopping Malcolm, and a failure ends the run with its exit code: a
+    #   change that didn't go through isn't followed by a (re)start that looks like it did, and
+    #   --restart doesn't take Malcolm down for nothing.
+    if args.cmdAuthSetup:
+        authResult = runAuthInstaller()
+        if authResult != 0:
+            logging.error(f"Configuring authentication failed (exit code {authResult})")
+            sys.exit(authResult)
+
+    if args.cmdTransferCerts:
+        transferResult = transferCerts()
+        if transferResult != 0:
+            logging.error(f"Transferring client certificates failed (exit code {transferResult})")
+            sys.exit(transferResult)
+
+    # stop Malcolm (and wipe data if requested)
+    if args.cmdRestart or args.cmdStop or args.cmdWipe:
+        stop(wipe=args.cmdWipe)
+
+    # start Malcolm
+    if args.cmdStart or args.cmdRestart:
+        start()
+
+    # tail Malcolm logs
+    if ((not args.quiet) and (args.cmdStart or args.cmdRestart)) or args.cmdLogs:
+        logs()
+
+    # display Malcolm status
+    if args.cmdStatus:
+        status()
+
+    # display Malcolm URLS
+    if args.cmdPrintURLs:
+        printURLs()
+
+    # backup NetBox files
+    if args.netboxBackupFile is not None:
+        print(f"NetBox configuration database saved to {netboxBackup(args.netboxBackupFile)}")
+
+    # restore NetBox files
+    if args.netboxRestoreFile is not None:
+        netboxRestore(args.netboxRestoreFile)
 
 
 ###################################################################################################
@@ -3067,9 +1448,7 @@ def main():
     global dockerBin
     global dockerComposeBin
     global dockerComposeYaml
-    global kubeImported
     global opensslBin
-    global orchMode
     global shuttingDown
     global yamlImported
     global dotenvImported
@@ -3096,7 +1475,7 @@ def main():
         metavar='<string>',
         type=str,
         default=os.getenv('MALCOLM_COMPOSE_FILE', os.path.join(GetMalcolmPath(), 'docker-compose.yml')),
-        help='docker-compose or kubeconfig YML file',
+        help='docker-compose YML file',
     )
     parser.add_argument(
         '-e',
@@ -3177,99 +1556,6 @@ def main():
         help="Stop Malcolm and delete all data",
     )
 
-    kubernetesGroup = parser.add_argument_group('Kubernetes')
-    kubernetesGroup.add_argument(
-        '-n',
-        '--namespace',
-        required=False,
-        dest='namespace',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_NAMESPACE', 'malcolm'),
-        help="Kubernetes namespace",
-    )
-    kubernetesGroup.add_argument(
-        '--skip-persistent-volume-checks',
-        dest='skipPerVolChecks',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Skip checks for PersistentVolumes/PersistentVolumeClaims in manifests (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--no-capture-pods',
-        dest='noCapturePodsStart',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Do not deploy pods for traffic live capture/analysis (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--no-capabilities',
-        dest='noCapabilities',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Do not specify modifications to container capabilities (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--inject-resources',
-        dest='injectResources',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Inject container resources from kubernetes-container-resources.yml (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--separate-heavy-workloads',
-        dest='preferHeavyWorkloadSeparation',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Attempt to schedule "workload-group: heavy" deployments on different nodes (only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--image-source',
-        required=False,
-        dest='imageSource',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_IMAGE_SOURCE', None),
-        help='Source for container images (e.g., "ghcr.io/idaholab/malcolm"; only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--image-tag',
-        required=False,
-        dest='imageTag',
-        metavar='<string>',
-        type=str,
-        default=os.getenv('MALCOLM_IMAGE_TAG', None),
-        help='Tag for container images (e.g., "26.11.0"; only for "start" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--delete-namespace',
-        dest='deleteNamespace',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Delete Kubernetes namespace (only for "wipe" operation with Kubernetes)',
-    )
-    kubernetesGroup.add_argument(
-        '--dry-run',
-        dest='dryRun',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="Dry run, don't actually deploy (only for \"start\" operation with Kubernetes)",
-    )
-
     authSetupGroup = parser.add_argument_group('Authentication Setup')
     authSetupGroup.add_argument(
         '--auth',
@@ -3278,260 +1564,16 @@ def main():
         nargs='?',
         const=True,
         default=False,
-        help="Configure Malcolm authentication",
+        help="Configure Malcolm authentication (runs install.py --auth)",
     )
     authSetupGroup.add_argument(
-        '--auth-noninteractive',
-        dest='cmdAuthSetupNonInteractive',
+        '--transfer-certs',
+        dest='cmdTransferCerts',
         type=str2bool,
         nargs='?',
         const=True,
         default=False,
-        help="Configure Malcolm authentication (noninteractive using arguments provided)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-method',
-        dest='authMode',
-        required=False,
-        metavar='<basic|ldap|keycloak|keycloak_remote|no_authentication>',
-        type=str,
-        default='',
-        help='Authentication method (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-ldap-mode',
-        dest='ldapServerType',
-        required=False,
-        metavar='<openldap|winldap>',
-        type=str,
-        default=None,
-        help='LDAP server compatibility type (for --auth-noninteractive when --auth-method is ldap)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-ldap-start-tls',
-        dest='ldapStartTLS',
-        type=str2bool,
-        metavar="true|false",
-        nargs='?',
-        const=True,
-        default=False,
-        help="Use StartTLS (rather than LDAPS) for LDAP connection security (for --auth-noninteractive when --auth-method is ldap)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-username',
-        dest='authUserName',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator username (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-password-openssl',
-        dest='authPasswordOpenssl',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator password hash from "openssl -passwd -6" (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-admin-password-htpasswd',
-        dest='authPasswordHtpasswd',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Administrator password hash from "htpasswd -n -B username | cut -d: -f2" (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-arkime-password',
-        dest='authArkimePassword',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Password hash secret for Arkime viewer (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-arkime-wise-pin',
-        dest='authArkimeWisePin',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='WISE web config code for Arkime (for --auth-noninteractive)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-webcerts',
-        dest='authGenWebCerts',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate self-signed certificates for HTTPS access (for --auth-noninteractive)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-fwcerts',
-        dest='authGenFwCerts',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate self-signed certificates for a remote log forwarder",
-    )
-    authSetupGroup.add_argument(
-        '--auth-netbox-token',
-        dest='authNetBoxRemoteToken',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='API token for remote NetBox instance (for --auth-noninteractive when NETBOX_MODE=remote in netbox-common.env)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-netbox-passwords',
-        dest='authGenNetBoxPasswords',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for NetBox",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-valkey-password',
-        dest='authGenValkeyPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for Valkey",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-postgres-password',
-        dest='authGenPostgresPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal superuser passwords for PostgreSQL",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-opensearch-internal-creds',
-        dest='authGenOpensearchCreds',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal credentials for embedded OpenSearch instance",
-    )
-    authSetupGroup.add_argument(
-        '--auth-generate-keycloak-db-password',
-        dest='authGenKeycloakDbPassword',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="(Re)generate internal passwords for Keycloak's PostgreSQL database",
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-realm',
-        dest='authKeycloakRealm',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak realm',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-redirect-uri',
-        dest='authKeycloakRedirectUri',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak redirect URI',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-url',
-        dest='authKeycloakUrl',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak URL',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-ssl-verify',
-        dest='authKeycloakSslVerify',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help="Verify Keycloak SSL certificate (when --auth-method is keycloak_remote)",
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-client-id',
-        dest='authKeycloakClientId',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak client ID',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-client-secret',
-        dest='authKeycloakClientSecret',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Keycloak client secret',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-bootstrap-user',
-        dest='authKeycloakBootstrapUser',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Temporary Keycloak admin bootstrap username',
-    )
-    authSetupGroup.add_argument(
-        '--auth-keycloak-bootstrap-password',
-        dest='authKeycloakBootstrapPassword',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Temporary Keycloak admin bootstrap password',
-    )
-    authSetupGroup.add_argument(
-        '--auth-require-group',
-        dest='authRequireGroup',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Required group(s) to which users must belong (--auth-method is keycloak|keycloak_remote)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-require-role',
-        dest='authRequireRole',
-        required=False,
-        metavar='<string>',
-        type=str,
-        default='',
-        help='Required role(s) which users must be assigned (--auth-method is keycloak|keycloak_remote)',
-    )
-    authSetupGroup.add_argument(
-        '--auth-role-based-access-control',
-        dest='authRbacEnabled',
-        type=str2bool,
-        nargs='?',
-        const=True,
-        default=False,
-        help='Enable Role-Based Access Control (--auth-method is keycloak|keycloak_remote)',
+        help="Transfer client certificates for log forwarding: Malcolm sends, a Hedgehog receives (requires croc)",
     )
 
     logsAndStatusGroup = parser.add_argument_group('Logs and Status')
@@ -3594,7 +1636,7 @@ def main():
         help="Don't show logs as part of start/stop operations",
     )
 
-    netboxGroup = parser.add_argument_group('NetBox Backup and Restore')
+    netboxGroup = parser.add_argument_group('NetBox Backup, Restore and Plugins')
     netboxGroup.add_argument(
         '--netbox-backup',
         dest='netboxBackupFile',
@@ -3613,6 +1655,16 @@ def main():
         default=None,
         help='Filename from which to restore NetBox configuration database',
     )
+    netboxGroup.add_argument(
+        '--netbox-fetch-plugin-requirements',
+        dest='cmdNetboxFetchPluginRequirements',
+        type=str2bool,
+        nargs='?',
+        const=True,
+        default=False,
+        help="Save wheels for NetBox custom plugins' requirements in ./netbox/custom-plugins/requirements "
+        "(requires network access)",
+    )
 
     try:
         args = parser.parse_args()
@@ -3627,6 +1679,10 @@ def main():
         set_traceback_limit=True,
         logfmt='%(message)s',
     )
+    if LOCAL_VENV_PROBLEM:
+        logging.warning(LOCAL_VENV_PROBLEM)
+    elif LOCAL_VENV_SITE_PACKAGES:
+        logging.debug(f"Using Python modules from {LOCAL_VENV_SITE_PACKAGES}")
     logging.debug(os.path.join(ScriptPath, ScriptName))
     logging.debug(f"Arguments: {sys.argv[1:]}")
     logging.debug(f"Arguments: {args}")
@@ -3646,8 +1702,11 @@ def main():
     if not dotenvImported:
         exit(2)
 
-    if not ((orchMode := DetermineYamlFileFormat(args.composeFile)) and (orchMode in OrchestrationFrameworksSupported)):
-        raise Exception(f'{args.composeFile} must be a docker-compose or kubeconfig YAML file')
+    if not IsDockerComposeFile(args.composeFile):
+        raise Exception(
+            f'{args.composeFile} must be a docker-compose YAML file '
+            '(to deploy Malcolm on Kubernetes, use the Malcolm Helm chart: https://github.com/idaholab/Malcolm-Helm)'
+        )
 
     with pushd(GetMalcolmPath()):
         # don't run this as root
@@ -3686,74 +1745,66 @@ def main():
         if not args.noTmpDirOverride:
             osEnv['TMPDIR'] = MalcolmTmpPath
 
-        if orchMode is OrchestrationFramework.DOCKER_COMPOSE:
-            # identify runtime engine
-            runtimeBinSrc = ''
-            if args.runtimeBin:
-                dockerBin = args.runtimeBin
-                runtimeBinSrc = 'specified'
-            else:
-                processEnvFile = os.path.join(args.configDir, 'process.env')
-                try:
-                    if os.path.isfile(processEnvFile):
-                        dockerBin = dotenvImported.get_key(processEnvFile, CONTAINER_RUNTIME_KEY)
-                        runtimeBinSrc = os.path.basename(processEnvFile)
-                    else:
-                        runtimeBinSrc = 'process.env not found'
-                except Exception as e:
-                    runtimeBinSrc = f'exception ({e})'
-            if not dockerBin:
-                dockerBin = 'docker.exe' if ((pyPlatform == PLATFORM_WINDOWS) and which('docker.exe')) else 'docker'
-                runtimeBinSrc = 'default'
-            logging.info(f"Container runtime ({runtimeBinSrc}): {dockerBin}")
+        # identify runtime engine
+        runtimeBinSrc = ''
+        if args.runtimeBin:
+            dockerBin = args.runtimeBin
+            runtimeBinSrc = 'specified'
+        else:
+            processEnvFile = os.path.join(args.configDir, 'process.env')
+            try:
+                if os.path.isfile(processEnvFile):
+                    dockerBin = dotenvImported.get_key(processEnvFile, CONTAINER_RUNTIME_KEY)
+                    runtimeBinSrc = os.path.basename(processEnvFile)
+                    # process.env files written for Malcolm's old Kubernetes deployment method say "kubernetes" here
+                    if dockerBin == 'kubernetes':
+                        dockerBin = None
+                else:
+                    runtimeBinSrc = 'process.env not found'
+            except Exception as e:
+                runtimeBinSrc = f'exception ({e})'
+        if not dockerBin:
+            dockerBin = 'docker.exe' if ((pyPlatform == PLATFORM_WINDOWS) and which('docker.exe')) else 'docker'
+            runtimeBinSrc = 'default'
+        logging.info(f"Container runtime ({runtimeBinSrc}): {dockerBin}")
 
-            # make sure docker and docker compose are available
-            err, out = run_process([dockerBin, 'info'], debug=log_level_is_debug(args.verbose))
-            if err != 0:
-                raise Exception(f'{ScriptName} requires docker, please run install.py')
-            # first check if compose is available as a docker plugin
-            dockerComposeBin = (dockerBin, 'compose')
+        # make sure docker and docker compose are available
+        err, out = run_process([dockerBin, 'info'], debug=log_level_is_debug(args.verbose))
+        if err != 0:
+            raise Exception(f'{ScriptName} requires docker, please run install.py')
+        # first check if compose is available as a docker plugin
+        dockerComposeBin = (dockerBin, 'compose')
+        err, out = run_process(
+            [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
+            env=osEnv,
+            debug=log_level_is_debug(args.verbose),
+        )
+        if err != 0:
+            if (pyPlatform == PLATFORM_WINDOWS) and which('docker-compose.exe'):
+                dockerComposeBin = 'docker-compose.exe'
+            elif which('docker-compose'):
+                dockerComposeBin = 'docker-compose'
+            elif os.path.isfile('/usr/libexec/docker/cli-plugins/docker-compose'):
+                dockerComposeBin = '/usr/libexec/docker/cli-plugins/docker-compose'
+            elif os.path.isfile('/usr/local/opt/docker-compose/bin/docker-compose'):
+                dockerComposeBin = '/usr/local/opt/docker-compose/bin/docker-compose'
+            elif os.path.isfile('/usr/local/bin/docker-compose'):
+                dockerComposeBin = '/usr/local/bin/docker-compose'
+            elif os.path.isfile('/usr/bin/docker-compose'):
+                dockerComposeBin = '/usr/bin/docker-compose'
+            else:
+                dockerComposeBin = 'docker-compose'
             err, out = run_process(
                 [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
                 env=osEnv,
                 debug=log_level_is_debug(args.verbose),
             )
-            if err != 0:
-                if (pyPlatform == PLATFORM_WINDOWS) and which('docker-compose.exe'):
-                    dockerComposeBin = 'docker-compose.exe'
-                elif which('docker-compose'):
-                    dockerComposeBin = 'docker-compose'
-                elif os.path.isfile('/usr/libexec/docker/cli-plugins/docker-compose'):
-                    dockerComposeBin = '/usr/libexec/docker/cli-plugins/docker-compose'
-                elif os.path.isfile('/usr/local/opt/docker-compose/bin/docker-compose'):
-                    dockerComposeBin = '/usr/local/opt/docker-compose/bin/docker-compose'
-                elif os.path.isfile('/usr/local/bin/docker-compose'):
-                    dockerComposeBin = '/usr/local/bin/docker-compose'
-                elif os.path.isfile('/usr/bin/docker-compose'):
-                    dockerComposeBin = '/usr/bin/docker-compose'
-                else:
-                    dockerComposeBin = 'docker-compose'
-                err, out = run_process(
-                    [dockerComposeBin, '--profile', PROFILE_MALCOLM, '-f', args.composeFile, 'version'],
-                    env=osEnv,
-                    debug=log_level_is_debug(args.verbose),
-                )
-            if err != 0:
-                raise Exception(f'{ScriptName} requires docker compose, please run install.py')
+        if err != 0:
+            raise Exception(f'{ScriptName} requires docker compose, please run install.py')
 
-            # load compose file YAML (used to find some volume bind mount locations)
-            with open(args.composeFile, 'r') as cf:
-                dockerComposeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
-
-        elif orchMode is OrchestrationFramework.KUBERNETES:
-            kubeImported = KubernetesDynamic(debug=log_level_is_debug(args.verbose))
-            logging.info(f"Imported kubernetes: {kubeImported}")
-            if kubeImported:
-                kubeImported.config.load_kube_config(args.composeFile)
-            else:
-                raise Exception(
-                    f'{ScriptName} requires the official Python client library for kubernetes for {orchMode} mode'
-                )
+        # load compose file YAML (used to find some volume bind mount locations)
+        with open(args.composeFile, 'r') as cf:
+            dockerComposeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
 
         # identify running profile
         runProfileSrc = ''
@@ -3795,8 +1846,12 @@ def main():
                 args.cmdWipe = True
             elif ScriptName.startswith("auth"):
                 args.cmdAuthSetup = True
+            elif ScriptName == "transfer_certs":
+                args.cmdTransferCerts = True
             elif ScriptName == "netbox-backup":
                 args.netboxBackupFile = ""
+            elif ScriptName == "netbox-fetch-plugin-requirements":
+                args.cmdNetboxFetchPluginRequirements = True
             elif ScriptName == "netbox-restore" and (
                 (not args.netboxRestoreFile) or (not os.path.isfile(args.netboxRestoreFile))
             ):
@@ -3807,38 +1862,7 @@ def main():
         checkEnvFilesAndValues()
         checkWiseFile()
 
-        # stop Malcolm (and wipe data if requested)
-        if args.cmdRestart or args.cmdStop or args.cmdWipe:
-            stop(wipe=args.cmdWipe)
-
-        # configure Malcolm authentication
-        if args.cmdAuthSetup or args.cmdAuthSetupNonInteractive:
-            authSetup()
-
-        # start Malcolm
-        if args.cmdStart or args.cmdRestart:
-            start()
-
-        # tail Malcolm logs
-        if ((not args.quiet) and (args.cmdStart or args.cmdRestart)) or args.cmdLogs:
-            logs()
-
-        # display Malcolm status
-        if args.cmdStatus:
-            status()
-
-        # display Malcolm URLS
-        if args.cmdPrintURLs:
-            printURLs()
-
-        # backup NetBox files
-        if args.netboxBackupFile is not None:
-            print(f"NetBox configuration database saved to {netboxBackup(args.netboxBackupFile)}")
-
-        # restore NetBox files
-        if args.netboxRestoreFile is not None:
-            netboxRestore(args.netboxRestoreFile)
-
+        runRequestedOperations()
 
 if __name__ == '__main__':
     main()

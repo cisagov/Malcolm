@@ -1,44 +1,11 @@
 """Regression tests for the configuration and parsing helpers in scripts/malcolm_common.py."""
 
-import json
 import os
 import shutil
-from types import SimpleNamespace
 
 import pytest
 
 import malcolm_common
-
-###################################################################################################
-# ParseK8sMemoryToMib
-
-
-@pytest.mark.parametrize(
-    'value, expected',
-    [
-        ('512Mi', 512),
-        ('2Gi', 2048),
-        ('1.5Gi', 1536),
-        ('1Ti', 1024 * 1024),
-        ('1024Ki', 1),
-        ('2G', 1907),
-        ('500M', 476),
-        ('2000000k', 1907),
-        ('1073741824', 1024),
-        ('1e9', 953),
-        ('1E', 953674316406),  # exabyte suffix, not an exponent
-        (' 4Gi ', 4096),
-        (2147483648, 2048),
-    ],
-)
-def test_parse_k8s_memory_to_mib(value, expected):
-    assert malcolm_common.ParseK8sMemoryToMib(value) == expected
-
-
-@pytest.mark.parametrize('value', ['', 'junk', 'Gi', '2g', '2gi', '2 Gi', None])
-def test_parse_k8s_memory_to_mib_unparseable(value):
-    assert malcolm_common.ParseK8sMemoryToMib(value) == 0
-
 
 ###################################################################################################
 # GetExposedPorts
@@ -303,7 +270,12 @@ def test_remap_bound_paths():
 
 def test_build_bound_path_replacers_uses_supplied_dirs():
     replacers = malcolm_common.BuildBoundPathReplacers(
-        pcap_dir='/p', suricata_log_dir='/s', zeek_log_dir='/z', filescan_log_dir='/f', index_dir='/i', index_snapshot_dir='/b'
+        pcap_dir='/p',
+        suricata_log_dir='/s',
+        zeek_log_dir='/z',
+        filescan_log_dir='/f',
+        index_dir='/i',
+        index_snapshot_dir='/b',
     )
     by_key = {(r.service, r.target): r.source for r in replacers}
     assert by_key[('arkime', malcolm_common.PCAP_DATA_CONTAINER_PATH)] == '/p'
@@ -315,25 +287,6 @@ def test_build_bound_path_replacers_uses_supplied_dirs():
 
 ###################################################################################################
 # memory, CPU and value parsing
-
-
-@pytest.mark.parametrize(
-    'value, expected',
-    [
-        ('-Xmx4g -Xms4g', 4096),
-        ('-Xms1g -Xmx4g', 4096),  # Xmx wins over Xms regardless of order
-        ('-Xms2g', 2048),
-        ('-Xmx512m', 512),
-        ('-XMX2G', 2048),
-        ('-Xmx512k', 1),
-        ('-Xmx2048k', 2),
-        ('-Xmx4096', 0),
-        ('-Dfoo=bar', 0),
-        ('', 0),
-    ],
-)
-def test_get_mem_megabytes_from_java_opts_line(value, expected):
-    assert malcolm_common.GetMemMegabytesFromJavaOptsLine(value) == expected
 
 
 @pytest.mark.parametrize(
@@ -471,29 +424,32 @@ def test_dialog_menu_width():
 ###################################################################################################
 # get_malcolm_version
 
-# the compose file is written as JSON (which is also YAML) and read with a stand-in for ruamel.yaml
-_JSON_YAML = SimpleNamespace(YAML=lambda typ=None, pure=None: SimpleNamespace(load=json.load))
-
 
 @pytest.fixture
 def compose_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr(malcolm_common, 'YAMLDynamic', lambda *a, **k: _JSON_YAML)
     monkeypatch.setattr(malcolm_common, 'get_malcolm_dir', lambda: str(tmp_path))
     return tmp_path
 
 
 def write_compose(directory, *images):
-    services = {f'svc{i}': ({'image': image} if image else {}) for i, image in enumerate(images)}
-    (directory / 'docker-compose.yml').write_text(json.dumps({'services': services}))
+    lines = ['services:']
+    for i, image in enumerate(images):
+        lines.append(f'  svc{i}:')
+        lines.append(f'    image: {image}' if image else f'    container_name: svc{i}')
+    (directory / 'docker-compose.yml').write_text('\n'.join(lines) + '\n')
 
 
 @pytest.mark.parametrize(
     'images, expected',
     [
-        (['ghcr.io/idaholab/malcolm/zeek:26.11.0', 'ghcr.io/idaholab/malcolm/arkime:26.9.1'], '26.11.0'),
-        (['ghcr.io/idaholab/malcolm/zeek:26.11.0', 'ghcr.io/idaholab/malcolm/arkime:26.10.1-rc1'], '26.10.1'),
+        (['ghcr.io/idaholab/malcolm/zeek:26.10.0', 'ghcr.io/idaholab/malcolm/arkime:26.9.1'], '26.10.0'),
+        (['ghcr.io/idaholab/malcolm/zeek:26.10.0', 'ghcr.io/idaholab/malcolm/arkime:26.10.1-rc1'], '26.10.1'),
         (['ghcr.io/idaholab/malcolm/zeek:26.9.0+build5', 'redis:7.2'], '26.9.0'),
-        (['ghcr.io/idaholab/malcolm/zeek:26.11.0', 'ghcr.io/idaholab/malcolm/arkime:main', None], '26.11.0'),
+        (['ghcr.io/idaholab/malcolm/zeek:26.10.0', 'ghcr.io/idaholab/malcolm/arkime:main', None], '26.10.0'),
+        (
+            ['ghcr.io/idaholab/malcolm/zeek:1.20.0@sha256:' + 'a' * 64, 'ghcr.io/idaholab/malcolm/arkime:1.9.1'],
+            '1.20.0',
+        ),
     ],
 )
 def test_get_malcolm_version_highest_calver(compose_dir, images, expected):
@@ -518,8 +474,8 @@ def test_get_malcolm_version_falls_back_without_compose_file(compose_dir):
     assert malcolm_common.get_malcolm_version() == malcolm_common.MALCOLM_VERSION
 
 
-def test_get_malcolm_version_falls_back_without_yaml(monkeypatch, tmp_path):
+def test_get_malcolm_version_does_not_need_yaml(monkeypatch, tmp_path):
     monkeypatch.setattr(malcolm_common, 'YAMLDynamic', lambda *a, **k: None)
     monkeypatch.setattr(malcolm_common, 'get_malcolm_dir', lambda: str(tmp_path))
     write_compose(tmp_path, 'ghcr.io/idaholab/malcolm/zeek:1.0.0')
-    assert malcolm_common.get_malcolm_version() == malcolm_common.MALCOLM_VERSION
+    assert malcolm_common.get_malcolm_version() == '1.0.0'

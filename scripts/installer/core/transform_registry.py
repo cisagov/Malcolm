@@ -42,17 +42,14 @@ def apply_inbound(key: str, value: Any) -> Any:
     """Normalize inbound values by key.
 
     - Simple enums are stored as their canonical .value (usually strings)
-    - Flag enums (e.g., orchestration) are stored as the Enum instance
     - Special cases (OpenSearch modes) map to canonical labels
     - Installation enums map to their enum members
     """
     try:
         from scripts.installer.configs.constants.configuration_item_keys import (
-            KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
             KEY_CONFIG_ITEM_FILE_CARVE_MODE,
             KEY_CONFIG_ITEM_FILE_PRESERVE_MODE,
             KEY_CONFIG_ITEM_FILEBEAT_TCP_LOG_FORMAT,
-            KEY_CONFIG_ITEM_IMAGE_ARCH,
             KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
             KEY_CONFIG_ITEM_NETBOX_MODE,
             KEY_CONFIG_ITEM_OPEN_PORTS,
@@ -70,8 +67,6 @@ def apply_inbound(key: str, value: Any) -> Any:
             FilePreservationMode,
         )
         from scripts.malcolm_constants import (
-            ImageArchitecture,
-            OrchestrationFramework,
             DATABASE_MODE_LABELS,
             DatabaseMode,
         )
@@ -96,18 +91,12 @@ def apply_inbound(key: str, value: Any) -> Any:
         return _normalize_enum_by_value(FilebeatLogFormat, value)
     if key == KEY_CONFIG_ITEM_NETBOX_MODE:
         return _normalize_enum_by_value(NetboxMode, value)
-    if key == KEY_CONFIG_ITEM_IMAGE_ARCH:
-        return _normalize_enum_by_value(ImageArchitecture, value)
     if key == KEY_CONFIG_ITEM_OPEN_PORTS:
         return _normalize_enum_by_value(OpenPortsChoices, value)
     if key == KEY_CONFIG_ITEM_FILE_CARVE_MODE:
         return _normalize_enum_by_value(FileExtractionMode, value)
     if key == KEY_CONFIG_ITEM_FILE_PRESERVE_MODE:
         return _normalize_enum_by_value(FilePreservationMode, value)
-
-    # Flag enum kept as member
-    if key == KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE:
-        return _normalize_enum_keep_member(OrchestrationFramework, value)
 
     # OpenSearch modes to canonical labels
     if key in (KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE, KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE):

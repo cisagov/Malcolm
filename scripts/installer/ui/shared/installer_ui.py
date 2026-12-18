@@ -91,16 +91,45 @@ class InstallerUI(ABC):
         """
         pass
 
-    @abstractmethod
-    def gather_install_options(self, platform: "BaseInstaller") -> Optional["InstallContext"]:
-        """Gather platform-specific installation options from the user.
+    def ask_new_directory(self, prompt: str, default: str = "") -> Optional[str]:
+        """Ask for a folder that doesn't exist yet (e.g., where to install Malcolm).
 
-        This method should interact with the user to fill out the installation-
-        specific options and return them in an InstallContext object.
+        The terminal UIs ask for it as text (showing the default); the GUI adds a Browse button.
+        Raises DialogCanceledException if the user cancels, like ask_string.
+        """
+        return self.ask_string(f"{prompt} [{default}]" if default else prompt, default)
+
+    def run_with_progress(self, title: str, task, description: str = "", finished_text=None):
+        """Run task() (a long step, like the installation itself) and return what it returns.
+
+        The terminal UIs just run it (its log messages print as it goes). The GUI runs it in the
+        background and shows the activity meanwhile, so the window doesn't look frozen;
+        finished_text (a string, or a callable returning one after the task) is what it shows
+        when the task succeeds.
+        """
+        return task()
+
+    def display_warning(self, message: str) -> None:
+        """Show the user a warning they should read before going on (e.g., too little memory).
+
+        The TUI/DUI show it like any other message; the GUI shows it in a dialog titled Warning.
+        """
+        self.display_message(message)
+
+    @abstractmethod
+    def gather_install_options(
+        self,
+        platform: "BaseInstaller",
+        malcolm_config: "MalcolmConfig",
+        install_context: "InstallContext",
+    ) -> Optional["InstallContext"]:
+        """Gather platform-specific installation options from the user.
 
         Args:
             platform: The platform-specific installer instance, which provides
                       the questions to be asked.
+            malcolm_config: MalcolmConfig instance for accessing configuration.
+            install_context: Pre-created InstallContext instance to populate.
 
         Returns:
             An InstallContext object populated with the user's choices, or None
@@ -115,7 +144,7 @@ class InstallerUI(ABC):
         config_dir: str,
         install_context: "InstallContext",
         is_dry_run: bool = False,
-    ) -> bool:
+    ) -> "SummaryChoice":
         """Show final configuration summary and get user confirmation to proceed.
 
         This method presents the user with a comprehensive summary of their
@@ -129,7 +158,8 @@ class InstallerUI(ABC):
             is_dry_run: When True, display summary as a dry-run and adjust prompt wording.
 
         Returns:
-            True if user confirms to proceed with installation, False otherwise
+            SummaryChoice.PROCEED to save (and install), SummaryChoice.BACK to return to the
+            configuration settings with every change kept, or SummaryChoice.CANCEL to stop
         """
         pass
 

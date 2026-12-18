@@ -1,0 +1,16 @@
+{
+  "name": "custom-reports",
+  "version": "0.1.0",
+  "description": "Template-driven reporting with PDF export",
+  "main": "server",
+  "opensearchDashboards": {
+    "version": "opensearchDashboards",
+    "templateVersion": "1.0.0"
+  },
+  "scripts": {
+    "build": "yarn plugin-helpers build",
+    "plugin-helpers": "node ../../scripts/plugin_helpers"
+  },
+  "comment-dependencies": "html2canvas and jspdf are NOT declared here on purpose. They are imported only by custom-reports-core (ExportButton), which declares and locks them itself. Node resolution walks up from the importing file, so the copy in that directory is what resolves; a second declaration here would install a duplicate tree that nothing imports.",
+  "devDependencies": {}
+}

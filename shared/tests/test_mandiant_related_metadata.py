@@ -47,9 +47,9 @@ class TestMandiantRelatedMetadata(unittest.TestCase):
                 "",
             ],
         )
-        record = intel.map_mandiant_indicator_to_zeek(
-            indicator, skip_attr_map={"campaigns": False, "reports": False}
-        )[0]
+        record = intel.map_mandiant_indicator_to_zeek(indicator, skip_attr_map={"campaigns": False, "reports": False})[
+            0
+        ]
         # A literal "|" inside a value can't be escaped (Logstash splits on "|"
         # after Zeek decodes \x7c), so it is replaced with a space. Space sorts
         # before "," and digits, so "UNC Ops" comes first.
@@ -68,18 +68,14 @@ class TestMandiantRelatedMetadata(unittest.TestCase):
         self.assertEqual(record["meta.category"], "threat")
 
     def test_configured_exclusions_are_respected(self):
-        indicator = self._indicator(
-            campaigns=[{"name": "UNC1234"}], reports=[{"report_id": "24-001"}]
-        )
+        indicator = self._indicator(campaigns=[{"name": "UNC1234"}], reports=[{"report_id": "24-001"}])
         for skips, expected in (
             ({"campaigns": True, "reports": True}, (False, False)),
             ({"campaigns": False, "reports": True}, (True, False)),
             ({"campaigns": True, "reports": False}, (False, True)),
         ):
             with self.subTest(skips=skips):
-                record = intel.map_mandiant_indicator_to_zeek(
-                    indicator, skip_attr_map=skips
-                )[0]
+                record = intel.map_mandiant_indicator_to_zeek(indicator, skip_attr_map=skips)[0]
                 self.assertEqual("meta.campaigns" in record, expected[0])
                 self.assertEqual("meta.reports" in record, expected[1])
 
@@ -109,13 +105,9 @@ class TestMandiantRelatedMetadata(unittest.TestCase):
             self.assertEqual(row["meta.reports"], "25-0007")
 
     def test_extended_printer_emits_both_columns(self):
-        indicator = self._indicator(
-            campaigns=[{"name": "UNC42"}], reports=[{"report_id": "24-5678"}]
-        )
+        indicator = self._indicator(campaigns=[{"name": "UNC42"}], reports=[{"report_id": "24-5678"}])
         output = io.StringIO()
-        printer = intel.FeedParserZeekPrinter(
-            extended=True, notice=False, cif=False, file=output
-        )
+        printer = intel.FeedParserZeekPrinter(extended=True, notice=False, cif=False, file=output)
         self.assertTrue(printer.ProcessMandiant(indicator))
         header, data = output.getvalue().splitlines()
         fields = header.split("\t")[1:]

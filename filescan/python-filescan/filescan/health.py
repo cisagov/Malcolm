@@ -12,7 +12,6 @@ from flask import Flask, redirect, url_for
 from pydantic import BaseModel
 from typing import Any, Final, cast, Literal
 
-
 app = Flask(__name__)
 
 try:

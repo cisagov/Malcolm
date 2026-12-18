@@ -12,7 +12,6 @@ import subprocess
 import time
 from typing import Tuple, Optional, List
 
-from scripts.malcolm_constants import OrchestrationFramework
 from scripts.malcolm_common import SYSTEM_INFO
 from scripts.malcolm_utils import (
     flatten,
@@ -24,12 +23,18 @@ from scripts.installer.core.install_context import InstallContext
 from scripts.installer.utils.logger_utils import InstallerLogger
 
 
+def format_restart_notice(reasons: List[str]) -> str:
+    """The message telling the user to reboot before starting Malcolm, and why."""
+    return "Reboot this system before starting Malcolm. This installation:\n" + "\n".join(
+        f"  - {reason}" for reason in reasons
+    )
+
+
 class BaseInstaller(abc.ABC):
     """Abstract base class for platform-specific Malcolm installers."""
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework,
         ui,
         debug: bool = False,
         control_flow: Optional[ControlFlow] = None,
@@ -37,15 +42,15 @@ class BaseInstaller(abc.ABC):
         """Initialize the base installer.
 
         Args:
-            orchestration_mode: Container orchestration framework to use
             ui: User interface implementation for user interactions
             debug: Enable debug output
             config_only: Only generate configuration/ancillary files; skip installation steps
             dry_run: Log intended actions; make no changes (no file writes)
         """
-        self.orchestration_mode = orchestration_mode
         self.ui = ui
         self.debug = debug
+        # changes this run made that only take full effect after a reboot (see note_restart_needed)
+        self.restart_reasons: List[str] = []
         # control flow (required for deterministic behavior)
         self.control_flow: ControlFlow = control_flow or ControlFlow.INSTALL
         self.config_only = self.control_flow.is_config_only()
@@ -78,7 +83,7 @@ class BaseInstaller(abc.ABC):
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Execute the full installation flow for this platform.
 
@@ -130,16 +135,22 @@ class BaseInstaller(abc.ABC):
         """
         return type(self).apply_tweaks is not BaseInstaller.apply_tweaks
 
+    def note_restart_needed(self, reason: str) -> None:
+        """Record a change that needs a reboot (or a new login) to take full effect; the installer
+        tells the user at the end (format_restart_notice)."""
+        if reason and reason not in self.restart_reasons:
+            self.restart_reasons.append(reason)
+
     def run_installation(
         self,
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Run the installation process for this platform via install()."""
         try:
-            return self.install(malcolm_config, config_dir, ctx, orchestration_file)
+            return self.install(malcolm_config, config_dir, ctx, compose_file)
         except Exception as e:
             import traceback
 

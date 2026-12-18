@@ -74,7 +74,7 @@ Although the configuration script automates many of the following configuration 
         + `FILEBEAT_SYSLOG_TCP_FORMAT` and `FILEBEAT_SYSLOG_UDP_FORMAT` - one of `auto`, `rfc3164`, or `rfc5424`, to specify the allowed format for syslog messages over TCP and/or UDP, respectively (default `auto`)
         + `FILEBEAT_SYSLOG_TCP_MAX_MESSAGE_SIZE` and `FILEBEAT_SYSLOG_UDP_MAX_MESSAGE_SIZE` - defines the maximum message size of the message received over TCP and/or UDP, respectively (default: `10KiB` for UDP, `20MiB` for TCP)
         + `FILEBEAT_SYSLOG_TCP_MAX_CONNECTIONS` - specifies the maximum current number of TCP connections for syslog messages
-        + `FILEBEAT_SYSLOG_TCP_SSL` - if set to `true`, syslog messages over TCP will require the use of TLS. When [`./scripts/auth_setup`](authsetup.md#AuthSetup) is run, self-signed certificates are generated which may be used by remote log forwarders. Located in the `filebeat/certs/` directory, the certificate authority and client certificate and key files should be copied to the host on which the forwarder is running and used when defining its settings for connecting to Malcolm.
+        + `FILEBEAT_SYSLOG_TCP_SSL` - if set to `true`, syslog messages over TCP will require the use of TLS. When Malcolm's [configuration](authsetup.md#AuthSetup) is first saved, self-signed certificates are generated which may be used by remote log forwarders. Located in the `filebeat/certs/` directory, the certificate authority and client certificate and key files should be copied to the host on which the forwarder is running and used when defining its settings for connecting to Malcolm.
 * **`filescan.env`**, **`filescan-secret.env`**, and **`pipeline.env`** - Settings related to [scanning of automatically-extracted files observed in traffic](file-scanning.md#ZeekFileExtraction) using [Strelka](https://target.github.io/strelka/#/) (see also **`zeek.env`** below)
     - `CLAMD_…` - variables used to managed the [ClamAV](https://www.clamav.net/) server to which Strelka can submit files for scanning
     - `FILESCAN_HTTP_SERVER_ENABLE` - if set to `true`, the directory containing [Zeek-extracted files](file-scanning.md#ZeekFileExtraction) will be served over HTTP at `./extracted-files/` (e.g., **https://localhost/extracted-files/** if connecting locally)
@@ -144,6 +144,8 @@ Although the configuration script automates many of the following configuration 
     - The following variables should only be set if `NETBOX_MODE` is set to `remote`; otherwise, they should be blank:
         + `NETBOX_URL` - the URL of the remote NetBox instance (e.g., `https://netbox.example.org` or `https://example.com/netbox`)
         + `NETBOX_TOKEN` - the [API token](https://netboxlabs.com/docs/netbox/en/stable/integrations/rest-api/#tokens) for the remote NetBox instance (40 hexadecimal characters)
+        + `NETBOX_SSL_CERTIFICATE_VERIFICATION` - whether or not to require TLS certificate validation when communicating with the remote NetBox instance (`true` or `false`; only applies when `NETBOX_URL` begins with `https://`)
+    - `NETBOX_PLUGINS_FETCH_REQUIREMENTS` - if set to `true`, the NetBox container will download dependencies and build backends for [custom NetBox plugins](custom-rules.md#NetBoxPlugins) that aren't already installed or provided in `./netbox/custom-plugins/requirements/` when it starts up; requires network access, and if downloading fails, startup continues with what is available locally (default `false`)
 * **`nginx.env`** - settings specific to Malcolm's nginx reverse proxy
     - `NGINX_LOG_ACCESS_AND_ERRORS` - if set to `true`, all access to Malcolm via its [web interfaces](quickstart.md#UserInterfaceURLs) will be logged to OpenSearch (default `false`)
     - `NGINX_ERROR_LOG_LEVEL` - sets the logging level for nginx's [error log](https://nginx.org/en/docs/ngx_core_module.html#error_log) (e.g., `debug`, `info`, `notice`, `warn`, `error`, `crit`, `alert`, `emerg`; default `error`)
@@ -198,7 +200,12 @@ Although the configuration script automates many of the following configuration 
     - `PCAP_ROTATE_MEGABYTES` - used to specify how large a locally captured PCAP file can become (in megabytes) before it is closed for processing and a new PCAP file created
     - `PCAP_ROTATE_MINUTES` - used to specify a time interval (in minutes) after which a locally-captured PCAP file will be closed for processing and a new PCAP file created
     - `PCAP_IFACE_STATS_CRON_EXPRESSION` - Specifies a [cron expression](https://en.wikipedia.org/wiki/Cron#CRON_expression) (using [`cronexpr`](https://github.com/aptible/supercronic/tree/master/cronexpr#implementation)-compatible syntax) indicating the refresh interval for collecting kernel-level statistics for network interfaces. An empty value for this variable means these statistics will not be generated.
-* **`postgres.env`** - Internal settings related to the PostgreSQL relational database
+* **`postgres.env`** - PostgreSQL connection settings shared by NetBox and embedded Keycloak
+    - `POSTGRES_HOST` and `PGPORT` - database endpoint (defaults `postgres` and `5432`)
+    - `POSTGRES_DISABLED` - disables the embedded PostgreSQL server when `true`; it does not disable the application clients
+    - `POSTGRES_NETBOX_*` and `POSTGRES_KEYCLOAK_*` - database names, users and passwords for the corresponding applications
+    - `PGSSLMODE` and `PGSSLROOTCERT` - libpq TLS configuration for NetBox and the command-line clients. NetBox's `DB_SSLMODE`, when set, takes precedence over `PGSSLMODE`.
+    - See [Using an external PostgreSQL server](external-postgresql.md) for provisioning, JDBC TLS configuration, backup and migration requirements.
 * **`process.env`** - settings for how the processes running inside Malcolm containers are executed
     - `PUID` and `PGID` - Docker runs all its containers as the privileged `root` user by default. For better security, Malcolm immediately drops to non-privileged user accounts for executing internal processes wherever possible. The `PUID` (**p**rocess **u**ser **ID**) and `PGID` (**p**rocess **g**roup **ID**) environment variables allow Malcolm to map internal non-privileged user accounts to a corresponding [user account](https://en.wikipedia.org/wiki/User_identifier) on the host. Note a few (including the `logstash` and `netbox` containers) may take a few extra minutes during startup if `PUID` and `PGID` are set to values other than the default `1000`. This is expected and should not affect operation after the initial startup.
     - `MALCOLM_PROFILE` - Specifies the [profile](https://docs.docker.com/compose/profiles/) which determines the Malcolm containers to run (`malcolm` to run all containers, `hedgehog` to run only [capture-related containers](https://github.com/idaholab/Malcolm/issues/254))
@@ -241,7 +248,8 @@ Although the configuration script automates many of the following configuration 
 * **`zeek.env`**, **`zeek-live.env`** and **`zeek-offline.env`** - settings for [Zeek](https://zeek.org/) and for scanning [extracted files](file-scanning.md#ZeekFileExtraction) Zeek observes in network traffic
     - `ZEEK_AUTO_ANALYZE_PCAP_FILES` - if set to `true`, all PCAP files imported into Malcolm will automatically be analyzed by Zeek, and the resulting logs will also be imported (default `false`)
     - `ZEEK_AUTO_ANALYZE_PCAP_THREADS` - the number of threads available to Malcolm for analyzing Zeek logs (default `1`)
-    - `ZEEK_ZAM` - if set to `true`, enables Zeek's [ZAM script optimizer](https://docs.zeek.org/en/master/advanced/scripting/optimization.html) (`-O ZAM`)
+    - `ZEEK_ZAM_ENABLED` - if set to `true`, enables Zeek's [ZAM script optimizer](https://docs.zeek.org/en/master/advanced/scripting/optimization.html) (`-O ZAM`) (default `false`)
+        + ⚠️ ZAM compiles every loaded script each time Zeek starts. With the number of scripts and packages Malcolm loads, startup can take much longer than usual. A live capture process starts once and runs for a long time, so it can make up for that cost through faster script execution. Offline processing starts a new Zeek process for every PCAP and pays the full compile time each time, which usually makes it slower overall. If you enable ZAM, set it in `zeek-live.env`, and leave it off in `zeek-offline.env`.
     - `ZEEK_JSON` - whether Zeek should generate [JSON format logs](https://docs.zeek.org/en/master/log-formats.html#zeek-json-format-logs) (`true`) or [TSV format logs](https://docs.zeek.org/en/master/log-formats.html#zeek-tsv-format-logs) (`false`)
     - `ZEEK_…_DETAILED` - some network analyzers produce can produce more detailed records in addition to "summary" records; set these variables to `true` to turn on the more verbose version
     - `ZEEK_DISABLE_…` - if set to `true`, each of these variables can be used to disable a certain Zeek function or network analyzer when it analyzes PCAP files (for example, setting `ZEEK_DISABLE_LOG_PASSWORDS` to `true` to disable logging of cleartext passwords)
@@ -251,15 +259,17 @@ Although the configuration script automates many of the following configuration 
         + `ZEEK_PORTS_C1222` - Specify the ports for the [ICSNPP-C1222 analyzer](https://github.com/cisagov/icsnpp-c1222). C1222 supports both TCP and UDP ports.
         + `ZEEK_PORTS_ENIP` - Specify the ports for the [ICSNPP-ENIP analyzer](https://github.com/cisagov/icsnpp-enip/). ENIP supports both TCP and UDP ports.
         + `ZEEK_PORTS_GE_SRTP` - Specify the ports for the [ICSNPP-GE-SRTP analyzer](https://github.com/cisagov/icsnpp-ge-srtp). GE-SRTP only supports TCP ports.
-        + `ZEEK_PORTS_GENISYS` - Specify the ports for the [ICSNPP-Genysis analyzer](https://github.com/cisagov/icsnpp-genisys/). Genysis only supports TCP ports.
+        + `ZEEK_PORTS_GENISYS` - Specify the ports for the [ICSNPP-Genisys analyzer](https://github.com/cisagov/icsnpp-genisys/). Genisys only supports TCP ports.
         + `ZEEK_PORTS_HART_IP` - Specify the ports for the [ICSNPP-HART-IP analyzer](https://github.com/cisagov/icsnpp-hart-ip). HART-IP supports both UDP and TCP ports.
+        + `ZEEK_PORTS_ICCP` - Specify the ports for the [ICSNPP-ICCP analyzer](https://github.com/idaholab/icsnpp-iccp). ICCP only supports TCP ports.
         + `ZEEK_PORTS_MODBUS` - Specify the ports for the [ICSNPP-Modbus analyzer](https://github.com/cisagov/icsnpp-modbus). Modbus only supports TCP ports.
-        + `ZEEK_PORTS_OMRON_FINS` - Specify the ports for the [ICSNPP-Omron-FINS analyzer](https://github.com/cisagov/icsnpp-omron-fins). Omron FINS supports but UDP and TCP ports.
+        + `ZEEK_PORTS_OMRON_FINS` - Specify the ports for the [ICSNPP-Omron-FINS analyzer](https://github.com/cisagov/icsnpp-omron-fins). Omron FINS supports both UDP and TCP ports.
         + `ZEEK_PORTS_OPCUA_BINARY` - Specify the ports for the [ICSNPP-OPCUA-Binary analyzer](https://github.com/cisagov/icsnpp-opcua-binary). OPCUA Binary only supports TCP ports.
         + `ZEEK_PORTS_PROFINET_IO_CM` - Specify the ports for the [ICSNPP-Profinet-IO-CM analyzer](https://github.com/cisagov/icsnpp-profinet-io-cm). Profinet-IO-CM only supports UDP ports.
         + `ZEEK_PORTS_ROC_PLUS` - Specify the ports for the [ICSNPP-ROC+ analyzer](https://github.com/cisagov/icsnpp-roc-plus). ROC+ supports both TCP and UDP ports.
-        + `ZEEK_PORTS_S7COMM` - Specify the ports for the [ICSNPP-S7Comm analyzer](https://github.com/cisagov/icsnpp-roc-plus). S7Comm only supports TCP ports.
-        + `ZEEK_PORTS_SYNCHROPHASOR` - Specify the ports for the [ICSNPP-Synchrophasor analyzer](https://github.com/cisagov/icsnpp-synchrophasor/). ROC+ supports both TCP and UDP ports.
+        + `ZEEK_PORTS_S7COMM` - Specify the ports for the [ICSNPP-S7Comm analyzer](https://github.com/cisagov/icsnpp-s7comm). S7Comm only supports TCP ports.
+        + `ZEEK_PORTS_SLMP` - Specify ports for the [zeek-slmp analyzer](https://github.com/Johnbjoseph-cybersec/zeek-slmp). SLMP supports both TCP and UDP ports. SLMP is detected by content and has no default ports; ports listed here are always assigned to the analyzer, which is needed for capturing unidirectional SLMP traffic.
+        + `ZEEK_PORTS_SYNCHROPHASOR` - Specify the ports for the [ICSNPP-Synchrophasor analyzer](https://github.com/cisagov/icsnpp-synchrophasor/). Synchrophasor supports both TCP and UDP ports.
     - `ZEEK_DISABLE_INTEL_OFFLINE`/`ZEEK_DISABLE_INTEL_LIVE` - if set to `true`, Zeek will not `@load` the files under `./zeek/intel` as described in [**Zeek Intelligence Framework**](zeek-intel.md#ZeekIntel) for historical PCAP processing/live traffic capture, respectively
     - `ZEEK_DISABLE_ICS_ALL` and `ZEEK_DISABLE_ICS_…` - if set to `true`, these variables can be used to disable Zeek's protocol analyzers for Operational Technology/Industrial Control Systems (OT/ICS) protocols
     - `ZEEK_DISABLE_BEST_GUESS_ICS` - see ["Best Guess" Fingerprinting for ICS Protocols](ics-best-guess.md#ICSBestGuess)
@@ -284,6 +294,7 @@ Although the configuration script automates many of the following configuration 
         + See [**Tuning Zeek**](live-analysis.md#LiveAnalysisTuningZeek) for other variables related to managing Zeek's performance and resource utilization.
     - `ZEEK_DISABLE_STATS` - if `ZEEK_LIVE_CAPTURE` is `true` and this variable is set to `false` or blank, Malcolm will enable [capture statistics Zeek](https://docs.zeek.org/en/master/scripts/policy/misc/stats.zeek.html#type-Stats::Info), which data is used to populate the **Packet Capture Statistics** dashboard
     - `ZEEK_LOCAL_NETS` - specifies the value for Zeek's [`Site::local_nets`](https://docs.zeek.org/en/master/scripts/base/utils/site.zeek.html#id-Site::local_nets) variable (and `networks.cfg` for live capture) (e.g., `1.2.3.0/24,5.6.7.0/24`); note that by default, Zeek considers IANA-registered private address space such as `10.0.0.0/8` and `192.168.0.0/16` site-local
+    - `ZEEK_NFS_VERSION_DEDUP_INTERVAL` - The [nfs2root package](https://github.com/initconf/nfs2root) loaded by Zeek keeps an inventory of which NFS versions (`NFSv3`, `NFSv4.0`, `NFSv4.1`, `NFSv4.2`, `NFSACLv3`, etc.) each NFS server speaks, based on calls seen on 2049/tcp; each record carries the `uid` and `id` of the first connection that showed that version. This variable sets how long before the same server and version may be logged again, as a number followed by a unit (`s`, `m`, `h`, or `d`, e.g., `30m` or `7d`; a bare number is seconds). An empty or unparseable value falls back to the default (default `24h`)
     - `ZEEK_ROTATED_PCAP` - if set to `true`, Zeek can analyze captured PCAP files captured by `netsniff-ng` or `tcpdump` (see `PCAP_ENABLE_NETSNIFF` and `PCAP_ENABLE_TCPDUMP`, as well as `ZEEK_AUTO_ANALYZE_PCAP_FILES`); if `ZEEK_LIVE_CAPTURE` is `true`, this should be `false`; otherwise Zeek will see duplicate traffic
     - See [**Managing disk usage**](#DiskUsage) below for a discussion of the variables control automatic threshold-based deletion of the oldest [Zeek-extracted files](file-scanning.md#ZeekFileExtraction).
 
@@ -292,8 +303,12 @@ Although the configuration script automates many of the following configuration 
 The `./scripts/configure` script can also be run noninteractively which can be useful for scripting Malcolm setup. This behavior can be selected by supplying the `-d` or `--defaults` option on the command line. Running with the `--help` option will list the arguments accepted by the script:
 
 ```
-usage: configure [-h] [--debug [true|false]] [--quiet] [--configure [true|false]] [--dry-run] [--log-to-file [filename]] [--skip-splash] [--tui | --dui | --gui | --non-interactive] [--compose-file <string>] [--environment-dir-input <string>] [--environment-dir-output <string>]
-                 [--export-malcolm-config-file [<path>]] [--import-malcolm-config-file <path> | --load-existing-env [true|false] | --defaults] [--malcolm-file <string>] [--image-file <string>] [--extra [EXTRASETTINGS ...]]
+usage: configure [-h] [--debug [true|false]] [--quiet] [--configure [true|false]] [--dry-run]
+                 [--log-to-file [filename]] [--skip-splash] [--tui | --dui | --gui | --non-interactive]
+                 [--compose-file <string>] [--environment-dir-input <string>]
+                 [--environment-dir-output <string>] [--export-malcolm-config-file [<path>]]
+                 [--import-malcolm-config-file <path> | --load-existing-env [true|false] | --defaults]
+                 [--malcolm-file <string>] [--image-file <string>] [--extra [EXTRASETTINGS ...]]
 
 Malcolm Installer
 
@@ -313,13 +328,14 @@ Installer Options:
 
 Interface Mode (mutually exclusive):
   --tui                 Run in command-line text-based interface mode (default)
-  --dui                 Run in python dialogs text-based user interface mode (if available - requires python dialogs)
-  --gui                 Run in graphical user interface mode (if available - requires customtkinter)
-  --non-interactive     Run in non-interactive mode for unattended installations (suppresses all user prompts)
+  --dui                 Run in python dialogs text-based user interface mode (if available - requires
+                        python dialogs)
+  --non-interactive     Run in non-interactive mode for unattended installations (suppresses all user
+                        prompts)
 
 Configuration File Options:
-  --compose-file, --configure-file, --kube-file, -f <string>
-                        Path to docker-compose.yml (for compose) or kubeconfig (for Kubernetes)
+  --compose-file, --configure-file, -f <string>
+                        Path to docker-compose.yml
 
 Environment Config Options:
   --environment-dir-input <string>
@@ -327,12 +343,15 @@ Environment Config Options:
   --environment-dir-output, -e <string>
                         Target directory for writing Malcolm's .env files
   --export-malcolm-config-file, --export-mc-file [<path>]
-                        Export configuration to JSON/YAML settings file (auto-generates filename if not specified)
+                        Export configuration to JSON/YAML settings file (auto-generates filename if not
+                        specified)
   --import-malcolm-config-file, --import-mc-file <path>
                         Import configuration from JSON/YAML settings file
   --load-existing-env, -l [true|false]
-                        Automatically load provided config/ .env files from the input directory when present. Can be used in conjunction with --environment-dir-input
-  --defaults, -d        Use built-in default configuration values and skip loading from the config directory
+                        Automatically load provided config/ .env files from the input directory when
+                        present. Can be used in conjunction with --environment-dir-input
+  --defaults, -d        Use built-in default configuration values and skip loading from the config
+                        directory
 
 Installation Files:
   --malcolm-file, -m <string>
@@ -343,10 +362,9 @@ Installation Files:
 Additional Configuration Options:
   --extra [EXTRASETTINGS ...]
                         Extra environment variables to set (e.g., foobar.env:VARIABLE_NAME=value)
-…
 ```
 
-Once Malcolm is configured correctly, the `--export-malcolm-config-file` option can be used to export the configuration to a file that can be used with `--import-malcolm-config-file` to restore it later or transfer it to another Malcolm instance for import.
+Once Malcolm is configured correctly, the `--export-malcolm-config-file` option can be used to export the configuration to a file that can be used with `--import-malcolm-config-file` to restore it later or transfer it to another Malcolm instance for import. An exported file includes every setting. A file that leaves some out (a hand-written one, or one exported by an older version of Malcolm) changes only what it includes: everything else keeps its value from the existing configuration in the configuration directory. To apply such a file over the defaults instead, import it into an empty configuration directory.
 
 To modify Malcolm settings programmatically in scripting, a tool like [`jq`](https://jqlang.org/) can be used with `--export-malcolm-config-file` and `--import-malcolm-config-file`, as illustrated here:
 ```bash
@@ -370,7 +388,7 @@ jq -f "${JQ_FILE}" "${SETTINGS_FILE}" | sponge "${SETTINGS_FILE}"
 rm -f "${SETTINGS_FILE}" "${JQ_FILE}"
 ```
 
-Similarly, [authentication](authsetup.md#AuthSetup)-related settings can also be set noninteractively by using the [command-line arguments](authsetup.md#CommandLineConfig) for `./scripts/auth_setup`.
+[Authentication](authsetup.md#AuthSetup)-related settings are part of these settings files too. Options such as `--settings-scope`, `--settings-password-file`, and `--auth` (which `./scripts/auth_setup` uses) control what a settings file covers, encrypt it, or limit a run to the authentication settings; see [**Settings files and scripted setup**](authsetup.md#CommandLineConfig).
 
 ## <a name="DiskUsage"></a>Managing disk usage
 

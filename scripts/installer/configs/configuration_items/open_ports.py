@@ -8,6 +8,7 @@
 This module contains all configuration items related to exposing ports,
 including Logstash, OpenSearch, Filebeat, SFTP, and Syslog ports.
 """
+
 from scripts.malcolm_constants import WidgetType
 from scripts.installer.core.config_item import ConfigItem
 from scripts.installer.configs.constants.enums import OpenPortsChoices
@@ -67,11 +68,16 @@ CONFIG_ITEM_EXPOSE_SFTP = ConfigItem(
     widget_type=WidgetType.CHECKBOX,
 )
 
+def _valid_port_or_disabled(value) -> bool:
+    """A TCP/UDP port number, or 0 for disabled."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 65535
+
+
 CONFIG_ITEM_SYSLOG_TCP_PORT = ConfigItem(
     key=KEY_CONFIG_ITEM_SYSLOG_TCP_PORT,
     label="Syslog TCP Port",
     default_value=None,
-    validator=lambda x: isinstance(x, int),
+    validator=_valid_port_or_disabled,
     question="Listen for standard Syslog (TCP) on this port (0 for disabled)",
     widget_type=WidgetType.NUMBER,
 )
@@ -80,7 +86,7 @@ CONFIG_ITEM_SYSLOG_UDP_PORT = ConfigItem(
     key=KEY_CONFIG_ITEM_SYSLOG_UDP_PORT,
     label="Syslog UDP Port",
     default_value=None,
-    validator=lambda x: isinstance(x, int),
+    validator=_valid_port_or_disabled,
     question="Listen for standard Syslog (UDP) on this port (0 for disabled)",
     widget_type=WidgetType.NUMBER,
 )

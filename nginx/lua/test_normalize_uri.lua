@@ -201,6 +201,14 @@ check("dot then double-dot to htadmin",     "/x/./../htadmin/",           "/htad
 check("double leading dot then traversal",  "/./x/.././upload",           "/upload")
 
 print()
+print("=== fragments (GHSA-4fgf-fv3w-q8qv) ===")
+check("fragment stripped",                 "/htadmin.php#/../..",        "/htadmin.php")
+check("fragment after path",               "/upload#x",                 "/upload")
+check("fragment with traversal tail",      "/arkime#/../../x",          "/arkime")
+check("query and fragment",                "/upload?a=1#/../..",        "/upload")
+check("encoded hash stays in path",        "/htadmin.php%23/x",         "/htadmin.php#/x")
+
+print()
 print("=== combinations of multiple bypass classes ===")
 check("percent + case",                     "/%75PLOAD",                  "/upload")
 check("slash + traversal",                  "//x/../upload",              "/upload")

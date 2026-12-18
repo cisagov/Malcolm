@@ -5,5 +5,6 @@
 "CVE_2020_13777": "https://raw.githubusercontent.com/0xxon/cve-2020-13777/master/COPYING"
 "EternalSafety": "BSD-3-Clause License"
 "HTTPATTACKS": "BSD-2-Clause License"
+"NFS4Det": "https://raw.githubusercontent.com/initconf/nfs2root/refs/heads/main/COPYING"
 "SNIFFPASS": "BSD-3-Clause License"
 "VMWareRCE2022": "https://github.com/corelight"

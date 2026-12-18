@@ -31,7 +31,6 @@ CONFIG_ITEM_LS_MEMORY = ConfigItem(
     widget_type=WidgetType.TEXT,
 )
 
-# Default value handled in MalcolmConfig based on DOCKER_ORCHESTRATION_MODE
 CONFIG_ITEM_LS_WORKERS = ConfigItem(
     key=KEY_CONFIG_ITEM_LS_WORKERS,
     label="Logstash Workers (per pipeline)",

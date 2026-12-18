@@ -5,10 +5,6 @@
 
 """Windows-specific installer implementation for Malcolm."""
 
-from scripts.malcolm_common import (
-    OrchestrationFramework,
-)
-
 from .base import BaseInstaller
 
 
@@ -17,13 +13,12 @@ class WindowsInstaller(BaseInstaller):
 
     def __init__(
         self,
-        orchestration_mode: OrchestrationFramework,
         ui,
         debug: bool = False,
         control_flow=None,
     ):
         """Initialize the Windows installer."""
-        super().__init__(orchestration_mode, ui, debug, control_flow)
+        super().__init__(ui, debug, control_flow)
 
     def install_docker(self, install_context):
         """Windows installer does not automate Docker installation in tests."""
@@ -39,7 +34,7 @@ class WindowsInstaller(BaseInstaller):
         malcolm_config,
         config_dir: str,
         ctx,
-        orchestration_file=None,
+        compose_file=None,
     ) -> bool:
         """Windows is not supported: provide a clear message and return False."""
         from scripts.installer.utils.logger_utils import InstallerLogger

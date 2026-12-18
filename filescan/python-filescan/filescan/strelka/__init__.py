@@ -22,7 +22,6 @@ from .proto.strelka_pb2 import (
     ScanResponse as ScanResponse,
 )
 
-
 type Metadata = dict[str, str]
 type Event = dict[str, Any]
 

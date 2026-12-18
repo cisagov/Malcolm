@@ -223,7 +223,6 @@ function InstallEnvPackages {
     if python3 -m pip -V >/dev/null 2>&1; then
       python3 -m pip install --user -U \
         dateparser==1.2.2 \
-        kubernetes==34.1.0 \
         python-dotenv==1.2.1 \
         pythondialog==3.5.3 \
         mmguero==2.0.3
@@ -609,7 +608,7 @@ function InstallMalcolm {
       rm -f "${SETTINGS_FILE}"
       echo "Pulling Malcolm container images..." >&2
       ./scripts/github_image_helper.sh "$(./scripts/github_image_helper.sh 99999 2>&1 | grep PullAndTagGithubWorkflowImages | awk '{print $1}')"
-      echo "Please run $MALCOLM_PATH/scripts/auth_setup to complete configuration" >&2
+      echo "Please run $MALCOLM_PATH/scripts/auth_setup to set the administrator account (or $MALCOLM_PATH/scripts/start will ask for it)" >&2
       popd >/dev/null 2>&1
     fi
 

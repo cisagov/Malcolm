@@ -17,7 +17,6 @@ import re
 from dialog import Dialog
 from malcolm_utils import run_subprocess, get_available_adapters, identify_adapter
 
-
 ETC_HOSTS = '/etc/hosts'
 MSG_BLINK_INTERFACE = '{} will blink for {} seconds'
 MSG_CONFIG_HOST = ('Hostname', 'Configure system hostname')

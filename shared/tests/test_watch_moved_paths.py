@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from watchdog.events import FileClosedEvent, FileCreatedEvent, FileModifiedEvent, FileMovedEvent
+from watchdog.events import FileClosedEvent, FileCreatedEvent, FileModifiedEvent, FileMovedEvent, FileOpenedEvent
 
 import watch_common
 
@@ -14,7 +14,7 @@ def handler(request):
     return watch_common.FileOperationEventHandler(logger=Mock(), polling=request.param)
 
 
-@pytest.mark.parametrize('initial_event', [FileCreatedEvent, FileModifiedEvent, FileClosedEvent])
+@pytest.mark.parametrize('initial_event', [FileCreatedEvent, FileModifiedEvent, FileClosedEvent, FileOpenedEvent])
 def test_move_between_watched_subdirectories_retires_source(handler, tmp_path, initial_event):
     source = tmp_path / 'incoming' / 'capture.pcap'
     target = tmp_path / 'ready' / 'capture.pcap'

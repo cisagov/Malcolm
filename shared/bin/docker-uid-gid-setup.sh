@@ -30,14 +30,22 @@ groupmod --non-unique --gid ${PGID:-${DEFAULT_GID}} ${PGROUP}
 #   inside of other CONFIG_MAP_DIR directories. More than one CONFIG_MAP_DIR can be specified
 #   in this variable, separated by ';' (for example, "CONFIG_MAP_DIR=configmap;secretmap").
 #
+#   Candidate directories come from the mount table, not a filesystem walk, so only
+#   directories that were actually mounted in (Kubernetes configMap/secret volumes,
+#   docker bind mounts) are processed. A directory that merely has a matching name,
+#   such as one created by extracting an uploaded archive onto a data volume, is ignored.
 
 CONFIG_MAP_FIND_PRUNE_ARGS=()
 if [[ -n ${CONFIG_MAP_DIR} ]] && command -v rsync >/dev/null 2>&1; then
   while read MAP_DIR; do
 
-    find / -type d -name "${MAP_DIR}" -print -o -path /sys -prune -o -path /proc -prune 2>/dev/null | \
-    awk '{print gsub("/","/"), $0}' | sort -n | cut -d' ' -f2- | \
+    awk -v n="${MAP_DIR}" '{ m = $5; sub(".*/", "", m) } m == n { print $5 }' /proc/self/mountinfo 2>/dev/null | \
+    sort -u | awk '{print gsub("/","/"), $0}' | sort -n | cut -d' ' -f2- | \
     while read CMDIR; do
+
+      # mountinfo escapes some characters (\040 for space, etc.) and can list mounts
+      #   that have since been shadowed; skip anything that doesn't resolve to a directory
+      [[ -d "${CMDIR}" ]] || continue
 
       DSTDIR="$(realpath "${CMDIR}"/../)"
       rsync --recursive --copy-links \
@@ -45,19 +53,6 @@ if [[ -n ${CONFIG_MAP_DIR} ]] && command -v rsync >/dev/null 2>&1; then
             "--groupmap=*:${PGID:-${DEFAULT_GID}}" \
             --exclude='..*' --exclude="${MAP_DIR}"/ --exclude=.dockerignore --exclude=.gitignore \
             "${CMDIR}"/ "${DSTDIR}"/
-
-      # Additionally, files in these directories with _MALDIR_ in the name will be expanded out,
-      #   creating the intermediate paths. For example:
-      #     ./acid_MALDIR_ACID_MALDIR_s7comm_MALDIR_detect_MALDIR_copy.zeek
-      #       will be renamed to
-      #     ./acid/ACID/s7comm/detect/copy.zeek
-      find "${DSTDIR}" -type f -name '*_MALDIR_*' -print -o -path "${CMDIR}" -prune 2>/dev/null | \
-      while read FLATTENED_FILE; do
-        EXPANDED_FILE="$(echo "${FLATTENED_FILE}" | sed 's@_MALDIR_@/@g')"
-        mkdir -p "$(dirname "${EXPANDED_FILE}")" && \
-          mv "${FLATTENED_FILE}" "${EXPANDED_FILE}" || \
-          true
-      done # loop over flattened filenames
 
         # regarding ownership and permissions:
         #
@@ -88,16 +83,18 @@ set +e
 if [[ -n ${PUSER_CHOWN} ]]; then
   IFS=';' read -ra ENTITIES <<< "${PUSER_CHOWN}"
   for ENTITY in "${ENTITIES[@]}"; do
-    chown -R ${PUSER}:${PGROUP} "${ENTITY}" 2>/dev/null
+    chown -R -h ${PUSER}:${PGROUP} "${ENTITY}" 2>/dev/null
   done
 fi
 
 # change user/group ownership of any other files/directories belonging to the original IDs
+#   -h (POSIX; supported by coreutils and busybox) changes a symlink itself rather than its
+#   target, since find matched the link's ownership, not the target's
 if [[ -n ${PUID} ]] && [[ "${PUID}" != "${DEFAULT_UID}" ]]; then
-  find / -path /sys -prune -o -path /proc -prune -o -user ${DEFAULT_UID} -exec chown -f ${PUID} "{}" \; 2>/dev/null
+  find / -path /sys -prune -o -path /proc -prune -o -user ${DEFAULT_UID} -exec chown -h -f ${PUID} "{}" \; 2>/dev/null
 fi
 if [[ -n ${PGID} ]] && [[ "${PGID}" != "${DEFAULT_GID}" ]]; then
-  find / -path /sys -prune -o -path /proc -prune -o -group ${DEFAULT_GID} -exec chown -f :${PGID} "{}" \; 2>/dev/null
+  find / -path /sys -prune -o -path /proc -prune -o -group ${DEFAULT_GID} -exec chown -h -f :${PGID} "{}" \; 2>/dev/null
 fi
 
 # If there are subdirectories that need to be created that are explicitly specified, make them here. format of $PUSER_MKDIR is:
@@ -116,8 +113,8 @@ if [[ -n ${PUSER_MKDIR} ]]; then
       IFS=',' read -ra MKDIR_DIRS <<< "$(echo "${ENTITY}" | cut -d: -f2-)"
       for NEW_DIR in "${MKDIR_DIRS[@]}"; do
         mkdir -p "${REQ_DIR}"/"${NEW_DIR}" 2>/dev/null
-        [[ -n ${PUID} ]] && chown -R -f ${PUID} "${REQ_DIR}$(echo /"${NEW_DIR}" | awk -F/ '{print FS $2}')" 2>/dev/null
-        [[ -n ${PGID} ]] && chown -R -f :${PGID} "${REQ_DIR}$(echo /"${NEW_DIR}" | awk -F/ '{print FS $2}')" 2>/dev/null
+        [[ -n ${PUID} ]] && chown -R -h -f ${PUID} "${REQ_DIR}$(echo /"${NEW_DIR}" | awk -F/ '{print FS $2}')" 2>/dev/null
+        [[ -n ${PGID} ]] && chown -R -h -f :${PGID} "${REQ_DIR}$(echo /"${NEW_DIR}" | awk -F/ '{print FS $2}')" 2>/dev/null
       done
     fi
   done
@@ -141,8 +138,8 @@ if [[ -n ${PUSER_COPY} ]]; then
       # Create destination directory if it doesn't exist
       mkdir -p "$(dirname "${DST}")" 2>/dev/null
       cp -r "${SRC}" "${DST}" 2>/dev/null
-      [[ -n ${PUID} ]] && chown -R -f ${PUID} "${DST}" 2>/dev/null
-      [[ -n ${PGID} ]] && chown -R -f :${PGID} "${DST}" 2>/dev/null
+      [[ -n ${PUID} ]] && chown -R -h -f ${PUID} "${DST}" 2>/dev/null
+      [[ -n ${PGID} ]] && chown -R -h -f :${PGID} "${DST}" 2>/dev/null
     fi
   done
 fi
@@ -169,7 +166,7 @@ if [[ -n ${PUSER_CA_TRUST} ]] && command -v openssl >/dev/null 2>&1; then
       elif [[ -d /usr/share/ca-certificates ]]; then
         DEST_FILE=/usr/share/ca-certificates/"$CA_NAME_CRT"
       elif [[ -d /etc/ssl/certs ]]; then
-        DEST_FILE==/etc/ssl/certs/"$HASH_FILE"
+        DEST_FILE=/etc/ssl/certs/"$HASH_FILE"
       fi
     elif command -v update-ca-trust >/dev/null 2>&1; then
       if [[ -d /usr/share/pki/ca-trust-source/anchors ]]; then

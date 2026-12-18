@@ -2,8 +2,11 @@
 
 ###################################################################################################
 
-if ! command -v jq >/dev/null 2>&1 || ! command -v evtx >/dev/null 2>&1; then
-  echo "$(basename "${BASH_SOURCE[0]}") requires jq and evtx" >&2
+# jq implementation to use (e.g., JQ=gojq); defaults to jq
+JQ="${JQ:-jq}"
+
+if ! command -v "${JQ}" >/dev/null 2>&1 || ! command -v evtx >/dev/null 2>&1; then
+  echo "$(basename "${BASH_SOURCE[0]}") requires ${JQ} and evtx" >&2
   exit 1
 fi
 
@@ -51,22 +54,35 @@ function processFile() {
       FNAME_JSON+=.json
 
       # convert the EVTX file to JSON, then pipe it through jq to rename fields with spaces
-      #   in the names to have underscores instead
+      #   in the names to have underscores instead, turn integers beyond +/-2^53 into strings
+      #   so they keep their exact digits through filebeat, and drop the placeholder that
+      #   evtx >= 0.15.0 writes for a FILETIME too large to represent (it isn't a valid date).
       evtx \
          --threads 1 \
          --format jsonl \
          --separate-json-attributes \
-         "${FNAME}" 2>/dev/null | jq -c 'def walk(f):
-                                          . as $in
-                                          | if type == "object" then
-                                              reduce keys[] as $key
-                                              ( {}; . + {($key | gsub(" "; "_")): ($in[$key] | walk(f))} )
-                                            elif type == "array" then
-                                              map( walk(f) )
-                                            else
-                                              f
-                                            end;
-                                        walk(.)' > "${FNAME_JSON}"
+         "${FNAME}" 2>/dev/null | "${JQ}" -c 'def walk(f):
+                                                . as $in
+                                                | if type == "object" then
+                                                    reduce keys[] as $key
+                                                    ( {}; . + {($key | gsub(" "; "_")): ($in[$key] | walk(f))} )
+                                                  elif type == "array" then
+                                                    map( walk(f) )
+                                                  else
+                                                    f
+                                                  end;
+                                              walk(if type == "number" and (. > 9007199254740991 or . < -9007199254740991) then tostring
+                                                   elif . == "0000-00-00T00:00:00.0000000Z" then null
+                                                   else . end)' > "${FNAME_JSON}"
+      local -a PIPE_RC=("${PIPESTATUS[@]}")
+      if [[ "${PIPE_RC[0]}" == "3" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): $(basename "${FNAME}") is damaged, converted the records that could be read" >&2
+      elif [[ "${PIPE_RC[0]}" != "0" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): evtx exited ${PIPE_RC[0]} for $(basename "${FNAME}")" >&2
+      fi
+      if [[ "${PIPE_RC[1]}" != "0" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): ${JQ} exited ${PIPE_RC[1]} for $(basename "${FNAME}")" >&2
+      fi
 
       # delete input file if specified
       ( ( [[ -s "${FNAME_JSON}" ]] && [[ "${DELETE_SRC_ON_SUCCESS}" == "1" ]] ) || \

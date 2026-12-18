@@ -15,7 +15,6 @@ import threading
 import unittest
 from urllib.parse import parse_qs, unquote, urlsplit
 
-
 _SCRIPT = Path(__file__).resolve().parents[2] / 'shared/bin/opensearch_status.sh'
 _BASH = shutil.which('bash')
 _JQ = shutil.which('jq')
@@ -99,25 +98,31 @@ class OpenSearchLogReadinessTest(unittest.TestCase):
             sleep.write_text('#!/bin/sh\nexit 0\n')
             sleep.chmod(0o755)
             env = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
-            env.update({
-                'PATH': str(bindir),
-                'HOME': directory,
-                'CURL_HOME': directory,
-                'NO_PROXY': '127.0.0.1',
-                'LC_ALL': 'C',
-                'OPENSEARCH_PRIMARY': 'opensearch-local',
-                'OPENSEARCH_CREDS_CONFIG_FILE': str(root / 'no-credentials'),
-                'MALCOLM_NETWORK_INDEX_PATTERN': primary,
-                'ARKIME_NETWORK_INDEX_PATTERN': fallback or primary,
-            })
+            env.update(
+                {
+                    'PATH': str(bindir),
+                    'HOME': directory,
+                    'CURL_HOME': directory,
+                    'NO_PROXY': '127.0.0.1',
+                    'LC_ALL': 'C',
+                    'OPENSEARCH_PRIMARY': 'opensearch-local',
+                    'OPENSEARCH_CREDS_CONFIG_FILE': str(root / 'no-credentials'),
+                    'MALCOLM_NETWORK_INDEX_PATTERN': primary,
+                    'ARKIME_NETWORK_INDEX_PATTERN': fallback or primary,
+                }
+            )
             server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
             worker.start()
             try:
                 env['OPENSEARCH_URL'] = f'http://127.0.0.1:{server.server_port}'
                 result = subprocess.run(
-                    [_BASH, str(_SCRIPT), '-w'], cwd=directory, env=env,
-                    capture_output=True, text=True, timeout=10,
+                    [_BASH, str(_SCRIPT), '-w'],
+                    cwd=directory,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 )
             finally:
                 server.shutdown()
@@ -129,9 +134,15 @@ class OpenSearchLogReadinessTest(unittest.TestCase):
 
     @unittest.skipUnless(_JQ, 'Requires jq')
     def test_json_waits_for_a_positive_document_count(self):
-        for initial in ({}, {'docs.count': None}, {'docs.count': 0},
-                        {'docs.count': '0'}, {'docs.count': ''},
-                        {'docs.count': '-'}, {'docs.count': '-1'}):
+        for initial in (
+            {},
+            {'docs.count': None},
+            {'docs.count': 0},
+            {'docs.count': '0'},
+            {'docs.count': ''},
+            {'docs.count': '-'},
+            {'docs.count': '-1'},
+        ):
             with self.subTest(initial=initial):
                 requests = self.run_readiness({'logs-*': [[initial], [{'docs.count': '2'}]]})
                 self.assertEqual(len(requests), 2, requests)
@@ -155,7 +166,8 @@ class OpenSearchLogReadinessTest(unittest.TestCase):
         for value in (None, '', '0', '-', '-1'):
             with self.subTest(value=value):
                 requests = self.run_readiness(
-                    {'logs-*': [[{'docs.count': value}], [{'docs.count': '2'}]]}, use_jq=False,
+                    {'logs-*': [[{'docs.count': value}], [{'docs.count': '2'}]]},
+                    use_jq=False,
                 )
                 self.assertEqual(len(requests), 2, requests)
 
@@ -167,7 +179,7 @@ class OpenSearchLogReadinessTest(unittest.TestCase):
     def test_without_jq_checks_the_distinct_arkime_fallback(self):
         requests = self.run_readiness(
             {'logs-*': [[{'docs.count': None}]], 'arkime-*': [[{'docs.count': '3'}]]},
-            use_jq=False, fallback='arkime-*',
+            use_jq=False,
+            fallback='arkime-*',
         )
         self.assertEqual([pattern for pattern, _ in requests], ['logs-*', 'arkime-*'])
-

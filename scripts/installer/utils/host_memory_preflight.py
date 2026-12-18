@@ -12,7 +12,6 @@ from scripts.malcolm_constants import (
     DATABASE_MODE_ENUMS,
     PROFILE_MALCOLM,
     DatabaseMode,
-    OrchestrationFramework,
 )
 
 MINIMUM_MALCOLM_RAM_GIB = 24
@@ -35,17 +34,12 @@ def _opensearch_is_local(os_primary_mode) -> bool:
     return False
 
 
-def host_memory_check_applies(profile, orchestration_mode, os_primary_mode) -> bool:
+def host_memory_check_applies(profile, os_primary_mode) -> bool:
     """The minimum describes the full stack with a local OpenSearch on this host.
 
-    It doesn't apply to capture-only Hedgehog, to Kubernetes (where the workload is scheduled
-    elsewhere), or when the primary OpenSearch instance is remote.
+    It doesn't apply to capture-only Hedgehog or when the primary OpenSearch instance is remote.
     """
-    return (
-        (profile == PROFILE_MALCOLM)
-        and (orchestration_mode != OrchestrationFramework.KUBERNETES)
-        and _opensearch_is_local(os_primary_mode)
-    )
+    return (profile == PROFILE_MALCOLM) and _opensearch_is_local(os_primary_mode)
 
 
 def linux_swap_total_kib(meminfo_path: str = '/proc/meminfo') -> Optional[int]:

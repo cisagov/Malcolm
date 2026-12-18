@@ -12,17 +12,12 @@ including restart policies, reverse proxy settings, and network configuration.
 """
 
 from scripts.malcolm_common import SYSTEM_INFO
-from scripts.malcolm_constants import (
-    OrchestrationFramework,
-    WidgetType,
-)
+from scripts.malcolm_constants import WidgetType
 
 from scripts.installer.core.config_item import ConfigItem
-from scripts.installer.configs.constants.constants import ORCHESTRATION_MODE_CHOICES
 from scripts.installer.configs.constants.enums import DockerRestartPolicy
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
-    KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
     KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
     KEY_CONFIG_ITEM_PROCESS_GROUP_ID,
     KEY_CONFIG_ITEM_PROCESS_USER_ID,
@@ -51,18 +46,6 @@ CONFIG_ITEM_PROCESS_USER_ID = ConfigItem(
     widget_type=WidgetType.NUMBER,
 )
 
-
-CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE = ConfigItem(
-    key=KEY_CONFIG_ITEM_DOCKER_ORCHESTRATION_MODE,
-    label="Container Orchestration Mode",
-    default_value=OrchestrationFramework.DOCKER_COMPOSE,
-    # Present clear names to users; tags are normalized by MalcolmConfig
-    choices=ORCHESTRATION_MODE_CHOICES,
-    validator=lambda x: isinstance(x, OrchestrationFramework),
-    question="Select container orchestration mode",
-    widget_type=WidgetType.SELECT,
-)
-
 CONFIG_ITEM_MALCOLM_RESTART_POLICY = ConfigItem(
     key=KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
     label="Malcolm Restart Policy",
@@ -89,6 +72,7 @@ CONFIG_ITEM_TRAEFIK_HOST = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Request domain (host header value) for Malcolm interface Traefik router (e.g., malcolm.example.org)",
     widget_type=WidgetType.TEXT,
+    sort_priority=10,
 )
 
 CONFIG_ITEM_TRAEFIK_OPENSEARCH_HOST = ConfigItem(
@@ -98,6 +82,7 @@ CONFIG_ITEM_TRAEFIK_OPENSEARCH_HOST = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Request domain (host header value) for OpenSearch Traefik router (e.g., opensearch.malcolm.example.org)",
     widget_type=WidgetType.TEXT,
+    sort_priority=20,
 )
 
 CONFIG_ITEM_TRAEFIK_ENTRYPOINT = ConfigItem(
@@ -107,6 +92,7 @@ CONFIG_ITEM_TRAEFIK_ENTRYPOINT = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Traefik router entrypoint (e.g., websecure)",
     widget_type=WidgetType.TEXT,
+    sort_priority=30,
 )
 
 CONFIG_ITEM_TRAEFIK_RESOLVER = ConfigItem(
@@ -116,6 +102,7 @@ CONFIG_ITEM_TRAEFIK_RESOLVER = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question="Traefik router resolver (e.g., myresolver)",
     widget_type=WidgetType.TEXT,
+    sort_priority=40,
 )
 
 CONFIG_ITEM_CONTAINER_NETWORK_NAME = ConfigItem(

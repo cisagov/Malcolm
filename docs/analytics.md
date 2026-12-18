@@ -39,7 +39,7 @@ All analytics are subject to overarching OpenSearch filters, including the Time 
 
 The purpose of the Biomes visualization is to help identify traffic that crosses layers of the Purdue Model, specifically traffic that connects the IT space and the ICS/OT space and bypasses the DMZ layer. 
  
-An example use case is autopopulating your network inventory with Netbox and using subnet prefixes to organize your subnets into IT, OT, and DMZ zones or manually assigning devices in your inventory with the Purdue Zone field and then viewing the Biomes visualization to view the cross-zone traffic in your network. 
+An example use case is autopopulating your network inventory with NetBox and using subnet prefixes to organize your subnets into IT, OT, and DMZ zones or manually assigning devices in your inventory with the Purdue Zone field and then viewing the Biomes visualization to view the cross-zone traffic in your network. 
 
 <table>
 <thead>
@@ -125,23 +125,23 @@ An example use case is if an Engineering Workstation of interest is identified, 
 </tr>
 <tr>
 <td><img src="./images/screenshots/analytics-tree-node-hover.png" alt="Node hover key"></td>
-<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>IP address of the node/device</li>
 <li>Detected MAC address of the node/device (if available)</li>
 <li>Detected OUI of the node/device (if available)</li>
-<li>Netbox-enriched name of the node/device</li>
-<li>Netbox-enriched role of the node/device</li>
+<li>NetBox-enriched name of the node/device</li>
+<li>NetBox-enriched role of the node/device</li>
 </ul>
 </td>
 </tr>
 <tr>
 <td><img src="./images/screenshots/analytics-tree-link-hover.png" alt="Link hover key"></td>
-<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>Time of the first observed connection between the two nodes</li>
-<li>Netbox-enriched name of the source segment of the communication</li>
-<li>Netbox-enriched name of the destination segment of the communication</li>
+<li>NetBox-enriched name of the source segment of the communication</li>
+<li>NetBox-enriched name of the destination segment of the communication</li>
 <li>Average bytes transferred during communications between the nodes/devices</li>
 </ul>
 </td>
@@ -185,23 +185,23 @@ Protocol-specific Trees have the same visual features as [Connections Tree](#Con
 <tbody>
 <tr>
 <td><img src="./images/screenshots/analytics-ssh-tree-node-hover.png" alt="SSH Node Hover Enrichment"></td>
-<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>IP address of the node/device</li>
 <li>Detected MAC address of the node/device (if available)</li>
 <li>Detected OUI of the node/device (if available)</li>
-<li>Netbox-enriched name of the node/device</li>
-<li>Netbox-enriched role of the node/device</li>
+<li>NetBox-enriched name of the node/device</li>
+<li>NetBox-enriched role of the node/device</li>
 </ul>
 </td>
 </tr>
 <tr>
 <td><img src="./images/screenshots/analytics-ssh-tree-link-hover1.png" alt="SSH Link Hover Enrichment (cursor)"></td>
-<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>Time of the first observed connection between the two nodes</li>
-<li>Netbox-enriched name of the source segment of the communication</li>
-<li>Netbox-enriched name of the destination segment of the communication</li>
+<li>NetBox-enriched name of the source segment of the communication</li>
+<li>NetBox-enriched name of the destination segment of the communication</li>
 <li>Average bytes transferred during communications between the nodes/devices</li>
 </ul>
 </td>
@@ -235,24 +235,24 @@ Protocol-specific Trees have the same visual features as [Connections Tree](#Con
 <tbody>
 <tr>
 <td><img src="./images/screenshots/analytics-rdp-tree-node-hover1.png" alt="RDP Node hover enrichment"></td>
-<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Node provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>IP address of the node/device</li>
-<li>Netbox-enriched name of the node/device</li>
-<li>Netbox-enriched role of the node/device</li>
+<li>NetBox-enriched name of the node/device</li>
+<li>NetBox-enriched role of the node/device</li>
 </ul>
 </td>
 </tr>
 <tr>
 <td><img src="./images/screenshots/analytics-rdp-tree-link-hover1.png" alt="RDP Link hover enrichment (cursor)"></td>
-<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by Netbox, and will not display unless Netbox enrichment is turned on and populated.
+<td>Hovering over a Link line provides additional enrichment. Some of this enrichment is provided by NetBox, and will not display unless NetBox enrichment is turned on and populated.
 <ul>
 <li>Time of the first observed connection between the two nodes</li>
 <li>The most common result of the RDP connections</li>
 <li>The most commonly observed RDP session cookie</li>
 <li>The security protocol being used</li>
-<li>Netbox-enriched name of the source segment of the communication</li>
-<li>Netbox-enriched name of the destination segment of the communication</li>
+<li>NetBox-enriched name of the source segment of the communication</li>
+<li>NetBox-enriched name of the destination segment of the communication</li>
 <li>The event ID of the first observed communication</li>
 </ul>
 </td>

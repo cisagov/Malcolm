@@ -5,7 +5,7 @@
 # anything that's noise for that purpose: generated assets and saved objects
 # (Dashboards visualizations, index-pattern exports), binary/media files,
 # deployment-target subtrees not relevant to core service development
-# (malcolm-iso, hedgehog-raspi, kubernetes), and per-service data/config
+# (malcolm-iso, hedgehog-raspi), and per-service data/config
 # files that don't carry logic (Strelka scanner configs, Suricata rule
 # packs, Logstash lookup maps). Keeps actual pipeline and service code,
 # plus a small allowlist of scripts/ and docs/ files that are broadly
@@ -156,7 +156,6 @@ pushd "$SCRIPT_DIR"/.. >/dev/null 2>&1
     -E '/config' \
     -E '/docs' \
     -E '/hedgehog-raspi' \
-    -E '/kubernetes' \
     -E '/malcolm-iso' \
     -E '/scripts' \
     -E '_config.yml' \
