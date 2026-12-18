@@ -1,6 +1,55 @@
 {
   "template": {
+    "settings": {
+      "analysis": {
+        "analyzer": {
+          "wordSplit": {
+            "type": "custom",
+            "tokenizer": "pattern",
+            "filter": [
+              "lowercase"
+            ]
+          }
+        }
+      }
+    },
     "mappings": {
+      "dynamic_templates": [
+        {
+          "template_ip_end": {
+            "match": "*Ip",
+            "mapping": {
+              "type": "ip"
+            }
+          }
+        },
+        {
+          "template_ip_alone": {
+            "match": "ip",
+            "mapping": {
+              "type": "ip"
+            }
+          }
+        },
+        {
+          "template_word_split": {
+            "match": "*Tokens",
+            "mapping": {
+              "analyzer": "wordSplit",
+              "type": "text",
+              "norms": false
+            }
+          }
+        },
+        {
+          "template_string": {
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword"
+            }
+          }
+        }
+      ],
       "properties": {
         "destination": {
           "properties": {
@@ -249,10 +298,18 @@
         "dhcp": {
           "properties": {
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "dhcp.hostTokens"
+              ]
             },
             "hostCnt": {
               "type": "long"
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "id": {
               "type": "keyword"
@@ -323,10 +380,18 @@
               "type": "keyword"
             },
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "dns.hostTokens"
+              ]
             },
             "hostCnt": {
               "type": "long"
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "ip": {
               "type": "ip"
@@ -426,10 +491,18 @@
               "type": "long"
             },
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "email.hostTokens"
+              ]
             },
             "hostCnt": {
               "type": "long"
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "id": {
               "type": "keyword"
@@ -620,10 +693,18 @@
               "type": "long"
             },
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "http.hostTokens"
+              ]
             },
             "hostCnt": {
               "type": "long"
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "ja4h": {
               "type": "keyword"
@@ -719,10 +800,18 @@
               "type": "long"
             },
             "uri": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "http.uriTokens"
+              ]
             },
             "uriCnt": {
               "type": "long"
+            },
+            "uriTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "user": {
               "type": "keyword"
@@ -731,10 +820,18 @@
               "type": "long"
             },
             "useragent": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "http.useragentTokens"
+              ]
             },
             "useragentCnt": {
               "type": "long"
+            },
+            "useragentTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "value": {
               "type": "keyword"
@@ -929,7 +1026,15 @@
         "oracle": {
           "properties": {
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "oracle.hostTokens"
+              ]
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "service": {
               "type": "keyword"
@@ -946,6 +1051,9 @@
         "packetPos": {
           "type": "long",
           "index": false
+        },
+        "packetRange": {
+          "type": "date_range"
         },
         "postgresql": {
           "properties": {
@@ -969,16 +1077,32 @@
         "quic": {
           "properties": {
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "quic.hostTokens"
+              ]
             },
             "hostCnt": {
               "type": "long"
             },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
+            },
             "useragent": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "quic.useragentTokens"
+              ]
             },
             "useragentCnt": {
               "type": "long"
+            },
+            "useragentTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "version": {
               "type": "keyword"
@@ -1077,7 +1201,15 @@
               "type": "long"
             },
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "smb.hostTokens"
+              ]
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             }
           }
         },
@@ -1093,7 +1225,15 @@
               "type": "keyword"
             },
             "host": {
-              "type": "keyword"
+              "type": "keyword",
+              "copy_to": [
+                "socks.hostTokens"
+              ]
+            },
+            "hostTokens": {
+              "type": "text",
+              "analyzer": "wordSplit",
+              "norms": false
             },
             "ip": {
               "type": "ip"

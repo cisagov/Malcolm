@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from scripts.installer.configs.constants.configuration_item_keys import (
+    KEY_CONFIG_ITEM_DASHBOARDS_DARK_MODE,
     KEY_CONFIG_ITEM_DASHBOARDS_DEFAULT_DASHBOARD,
     KEY_CONFIG_ITEM_MALCOLM_PROFILE,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
@@ -26,6 +27,8 @@ class TestDefaultDashboardSelection(unittest.TestCase):
         config = MalcolmConfig()
         item = config.get_item(KEY_CONFIG_ITEM_DASHBOARDS_DEFAULT_DASHBOARD)
         self.assertEqual(item.default_value, self.OVERVIEW)
+        self.assertIsNotNone(item.ui_parent)
+        self.assertEqual(item.ui_parent, config.get_item(KEY_CONFIG_ITEM_DASHBOARDS_DARK_MODE).ui_parent)
         self.assertEqual(
             {choice[0] for choice in item.choices},
             {self.OVERVIEW, self.SECURITY, self.ICS, self.SEVERITY},

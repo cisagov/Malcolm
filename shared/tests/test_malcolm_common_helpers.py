@@ -1,9 +1,7 @@
 """Regression tests for the configuration and parsing helpers in scripts/malcolm_common.py."""
 
-import json
 import os
 import shutil
-from types import SimpleNamespace
 
 import pytest
 
@@ -426,20 +424,19 @@ def test_dialog_menu_width():
 ###################################################################################################
 # get_malcolm_version
 
-# the compose file is written as JSON (which is also YAML) and read with a stand-in for ruamel.yaml
-_JSON_YAML = SimpleNamespace(YAML=lambda typ=None, pure=None: SimpleNamespace(load=json.load))
-
 
 @pytest.fixture
 def compose_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr(malcolm_common, 'YAMLDynamic', lambda *a, **k: _JSON_YAML)
     monkeypatch.setattr(malcolm_common, 'get_malcolm_dir', lambda: str(tmp_path))
     return tmp_path
 
 
 def write_compose(directory, *images):
-    services = {f'svc{i}': ({'image': image} if image else {}) for i, image in enumerate(images)}
-    (directory / 'docker-compose.yml').write_text(json.dumps({'services': services}))
+    lines = ['services:']
+    for i, image in enumerate(images):
+        lines.append(f'  svc{i}:')
+        lines.append(f'    image: {image}' if image else f'    container_name: svc{i}')
+    (directory / 'docker-compose.yml').write_text('\n'.join(lines) + '\n')
 
 
 @pytest.mark.parametrize(
@@ -477,8 +474,8 @@ def test_get_malcolm_version_falls_back_without_compose_file(compose_dir):
     assert malcolm_common.get_malcolm_version() == malcolm_common.MALCOLM_VERSION
 
 
-def test_get_malcolm_version_falls_back_without_yaml(monkeypatch, tmp_path):
+def test_get_malcolm_version_does_not_need_yaml(monkeypatch, tmp_path):
     monkeypatch.setattr(malcolm_common, 'YAMLDynamic', lambda *a, **k: None)
     monkeypatch.setattr(malcolm_common, 'get_malcolm_dir', lambda: str(tmp_path))
     write_compose(tmp_path, 'ghcr.io/idaholab/malcolm/zeek:1.0.0')
-    assert malcolm_common.get_malcolm_version() == malcolm_common.MALCOLM_VERSION
+    assert malcolm_common.get_malcolm_version() == '1.0.0'

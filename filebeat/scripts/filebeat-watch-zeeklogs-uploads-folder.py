@@ -16,12 +16,12 @@ import magic
 import os
 import pathlib
 import re
-import shutil
 import signal
 import sys
 import time
 
 from malcolm_utils import str2bool, remove_suffix, set_logging, get_verbosity_env_var_count
+import upload_file_ops
 import watch_common
 
 ###################################################################################################
@@ -57,6 +57,9 @@ SUPPORTED_FILE_TYPE_REGEXES = [
     r'Windows.*Event Log',
 ]
 
+# how much of the head of an upload is handed to libmagic for type detection
+MAGIC_HEADER_BYTES = 1024 * 1024
+
 
 ###################################################################################################
 # handle sigint/sigterm and set a global shutdown variable
@@ -66,6 +69,13 @@ def shutdown_handler(signum, frame):
 
 
 ###################################################################################################
+# Entries in the watched directory are untrusted, and this watcher runs as root. Each entry is
+#   opened once with O_NOFOLLOW, that descriptor is held until the upload has been placed or
+#   deleted, and everything in between goes through it. See shared/bin/upload_file_ops.py.
+#
+# In the shipped compose files the watched directory (/zeek/upload) and the destination (/zeek) are
+#   on the same bind mount in this container, so an upload is normally placed with a hard link. If
+#   they are ever mounted separately, place_from_descriptor() copies from the descriptor instead.
 def file_processor(pathname, **kwargs):
     mime_types = kwargs["mime_types"]
     file_type_regexes = kwargs["file_types"]
@@ -76,45 +86,49 @@ def file_processor(pathname, **kwargs):
 
     logger.info(f"{scriptName}:\t👓\t{pathname}")
 
-    if os.path.isfile(pathname) and os.path.isdir(destination):
-        time.sleep(0.1)
-        try:
-            os.chown(pathname, uid, gid)
+    if not os.path.isdir(destination):
+        return
 
-            # get the file magic mime type
-            fileMime = magic.from_file(pathname, mime=True)
-            fileType = magic.from_file(pathname)
+    time.sleep(0.1)
+
+    try:
+        opened = upload_file_ops.open_watched_upload(pathname, logger, scriptName)
+        if opened is None:
+            return
+        fd, fst = opened
+
+        try:
+            os.fchown(fd, uid, gid)
+
+            # get the file magic mime type from the head of the open file
+            header = os.pread(fd, MAGIC_HEADER_BYTES, 0)
+            fileMime = magic.from_buffer(header, mime=True)
+            fileType = magic.from_buffer(header)
 
             if (fileMime in mime_types) or any([re.search(reg, fileType, re.IGNORECASE) for reg in file_type_regexes]):
                 # looks like this is a compressed file (or evtx file), we're assuming it's:
                 #  * a zeek log archive to be processed by filebeat
                 #  * a windows event log archive to be processed into JSON and then also sent through filebeat
-                target = os.path.join(destination, os.path.basename(pathname))
-                if os.path.lexists(target):
-                    # Insert a numeric segment ahead of the complete extension chain (.tar.gz,
-                    # .log.gz, etc.). The extension chain still tells the extractor the format,
-                    # the name before the first dot is unchanged, and the tag splitting in
-                    # filebeat-process-zeek-folder.sh drops all-digit segments.
-                    basename = os.path.basename(pathname)
-                    suffix = ''.join(pathlib.Path(basename).suffixes)
-                    prefix = basename[: -len(suffix)] if suffix else basename
-                    counter = 1
-                    unique_name = f"{prefix}.{counter}{suffix}"
-                    while os.path.lexists(os.path.join(destination, unique_name)):
-                        counter += 1
-                        unique_name = f"{prefix}.{counter}{suffix}"
-                    target = os.path.join(destination, unique_name)
-                    logger.warning(f"{scriptName}:\tarchive name already exists; moving upload as {unique_name}")
+                target = upload_file_ops.place_from_descriptor(
+                    fd, fst, pathname, destination, os.path.basename(pathname), uid, gid
+                )
+                if os.path.basename(target) != os.path.basename(pathname):
+                    logger.warning(
+                        f"{scriptName}:\tarchive name already exists; moving upload as {os.path.basename(target)}"
+                    )
                 logger.info(f"{scriptName}:\t🖅\t{pathname} [{fileMime}] to {target}")
-                shutil.move(pathname, target)
+                upload_file_ops.unlink_if_same(pathname, fst, logger, scriptName)
 
             else:
                 # unhandled file type uploaded, delete it
                 logger.warning(f"{scriptName}:\t🗑\t{pathname} [{fileMime} unsupported file type, deleted]")
-                os.unlink(pathname)
+                upload_file_ops.unlink_if_same(pathname, fst, logger, scriptName)
 
-        except Exception as genericError:
-            logger.critical(f"{scriptName}:\texception: {genericError}")
+        finally:
+            os.close(fd)
+
+    except Exception as genericError:
+        logger.critical(f"{scriptName}:\texception: {genericError}")
 
 
 ###################################################################################################

@@ -6,7 +6,8 @@
 """Menu building utilities for TUI installer interface."""
 
 from typing import List, Any
-from enum import Enum
+
+from scripts.installer.utils.summary_utils import format_scalar, normalize_display_string
 
 
 class MenuBuilder:
@@ -41,21 +42,6 @@ class MenuBuilder:
         """Add a blank line to the menu."""
         self.menu_lines.append("")
 
-    def add_item(self, number: int, label: str, current_value: Any, question: str = None) -> None:
-        """Add a menu item with current value display.
-
-        Args:
-            number: The item number
-            label: The item label
-            current_value: The current value to display
-            question: Question text to display below the item
-        """
-        value_display = self._format_value_display(current_value)
-        self.menu_lines.append(f"  {number}. {label}: {value_display}")
-
-        if question:
-            self.menu_lines.append(f"     {question}")
-
     def add_tree_item(
         self,
         prefix: str,
@@ -63,6 +49,7 @@ class MenuBuilder:
         label: str,
         current_value: Any,
         question: str = None,
+        show_value: bool = True,
     ) -> None:
         """Add a tree-style menu item with prefix formatting.
 
@@ -70,11 +57,17 @@ class MenuBuilder:
             prefix: The tree prefix (e.g., "├── ", "└── ")
             number: The item number
             label: The item label
-            current_value: The current value to display
+            current_value: The current value to display (ignored if show_value is False)
             question: Question text to display below the item
+            show_value: Whether to display the current value (False for MenuItems, True for ConfigItems)
         """
-        value_display = self._format_value_display(current_value)
-        self.menu_lines.append(f"{prefix}{number}. {label} (current: {value_display})")
+        if show_value:
+            # ConfigItem - always show value, even if empty
+            value_display = self._format_value_display(current_value)
+            self.menu_lines.append(f"{prefix}{number}. {label} (current: {value_display})")
+        else:
+            # MenuItem - no value display
+            self.menu_lines.append(f"{prefix}{number}. {label}")
 
         if question:
             # Adjust help text indentation based on prefix
@@ -121,114 +114,41 @@ class MenuBuilder:
         print(self.build())
 
     def _format_value_display(self, value: Any) -> str:
-        """Format a value for display in the menu.
+        """Format a value for display in the menu."""
+        return format_scalar(value, empty_label="empty")
 
-        Args:
-            value: The value to format
 
-        Returns:
-            Formatted string representation of the value
-        """
-        return _format_scalar(value, empty_label="empty")
+def _label_suggests_secret(label: str) -> bool:
+    lowered = (label or "").lower()
+    return ("password" in lowered) or ("api key" in lowered)
 
 
 class ValueFormatter:
     """Utility class for formatting values in menu displays."""
 
-    @staticmethod
-    def normalize_display_string(value: str) -> str:
-        """Normalize enum-like strings for consistent UI display.
-
-        Example mappings:
-          - yes/no -> Yes/No
-          - always -> Always
-          - unless-stopped -> Unless stopped
-          - customize -> Customize
-          - disabled/enabled -> Disabled/Enabled
-          - local/remote -> Local/Remote
-        """
-        if value is None:
-            return "Not Set"
-        lower = str(value).strip().lower()
-        mapping = {
-            "yes": "Yes",
-            "no": "No",
-            "always": "Always",
-            "unless-stopped": "Unless stopped",
-            "customize": "Customize",
-            "disabled": "Disabled",
-            "enabled": "Enabled",
-            "local": "Local",
-            "remote": "Remote",
-        }
-        return mapping.get(lower, value)
+    normalize_display_string = staticmethod(normalize_display_string)
 
     @staticmethod
-    def format_config_value(label: str, value: Any) -> str:
-        """Format a configuration value for display.
+    def format_item_value(store: Any, key: str, item: Any) -> str:
+        """Format a setting's value for a menu: secrets masked, and a write-only secret (e.g., the
+        administrator password, stored only as a hash) shown as set or not set."""
+        value = item.get_value()
+        if getattr(item, "is_password", False):
+            if value:
+                return "********"
+            is_write_only = getattr(store, "is_write_only", None)
+            if callable(is_write_only) and is_write_only(key):
+                return "(set)" if store.is_secret_stored(key) else "(not set)"
+            return format_scalar(value, empty_label="empty")
+        # the setting says whether it's a secret, so its label doesn't decide (e.g., "Regenerate
+        #   Certificates or Passwords" is a checkbox)
+        return format_scalar(value, empty_label="empty")
 
-        Args:
-            label: The item label (used for password detection)
-            value: The value to format
-
-        Returns:
-            Formatted string representation
-        """
-        if value and (("password" in label.lower()) or ("api key" in label.lower())):
+    @staticmethod
+    def format_config_value(label: str, value: Any, secret: bool = False) -> str:
+        """Format a configuration value for display, masking secrets: secret=True (e.g., a
+        ConfigItem's is_password), or, as a fallback for callers without that, a text value whose
+        label mentions a password or API key (never a yes/no or number)."""
+        if value and (secret or (isinstance(value, str) and _label_suggests_secret(label))):
             return "********"
-        return _format_scalar(value, empty_label="empty")
-
-    @staticmethod
-    def format_summary_value(label: str, value: Any) -> str:
-        """Format a value for summary display.
-
-        Args:
-            label: The item label
-            value: The value to format
-
-        Returns:
-            Formatted string representation for summary
-        """
-        return _format_scalar(value, empty_label="Not Set")
-
-
-def _format_scalar(value: Any, *, empty_label: str) -> str:
-    """Format primitive, enum, and scalar values consistently.
-
-    - bool -> Yes/No
-    - Enum -> normalized enum value string
-    - None/empty -> empty_label
-    - other -> normalized string
-    """
-    # Attempt centralized outbound mapping first to normalize enums/labels
-    try:
-        from scripts.installer.core.transform_registry import apply_outbound
-
-        value = apply_outbound("", value)
-    except Exception:
-        pass
-
-    if value is None or value == "":
-        return empty_label
-    if isinstance(value, bool):
-        return "Yes" if value else "No"
-    if isinstance(value, Enum):
-        # Prefer human-friendly name for enums whose .value is not a string (e.g., auto() / Flag)
-        try:
-            enum_value = value.value
-            if isinstance(enum_value, str):
-                return ValueFormatter.normalize_display_string(enum_value)
-        except Exception:
-            pass
-
-        # Fall back to the enum name, prettified (e.g., DOCKER_COMPOSE -> Docker Compose)
-        try:
-            name = getattr(value, "name", str(value))
-            if isinstance(name, str) and name:
-                pretty = name.replace("_", " ").strip().title()
-                return ValueFormatter.normalize_display_string(pretty)
-        except Exception:
-            pass
-
-        return ValueFormatter.normalize_display_string(str(value))
-    return ValueFormatter.normalize_display_string(str(value))
+        return format_scalar(value, empty_label="empty")

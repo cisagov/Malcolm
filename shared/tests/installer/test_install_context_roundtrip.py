@@ -26,9 +26,6 @@ from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
     KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
-    KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
 )
 from scripts.installer.configs.constants.enums import (
     DockerInstallMethod,
@@ -52,16 +49,12 @@ class TestInstallContextRoundtrip(unittest.TestCase):
         # Enums
         self.ctx.set_item_value(
             KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
-            DockerInstallMethod.CONVENIENCE_SCRIPT,
+            DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT,
         )
         self.ctx.set_item_value(
             KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
             DockerComposeInstallMethod.GITHUB,
         )
-        # Toggle booleans
-        self.ctx.set_item_value(KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING, False)
-        self.ctx.set_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY, False)
-        self.ctx.set_item_value(KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT, True)
         # Image source toggles (mutual exclusivity exercised inside set_item_value)
         self.ctx.set_item_value(KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES, True)
         self.ctx.set_item_value(KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES, False)
@@ -104,9 +97,6 @@ class TestInstallContextRoundtrip(unittest.TestCase):
                 KEY_INSTALLATION_ITEM_DOCKER_COMPOSE_INSTALL_METHOD,
                 DockerComposeInstallMethod,
             ),
-            (KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING, bool),
-            (KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY, bool),
-            (KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT, bool),
             (KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES, bool),
             (KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES, bool),
         ]
