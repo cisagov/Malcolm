@@ -19,6 +19,7 @@ openssl ahead of the real one in PATH that sends the signal to the installer.
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -38,7 +39,10 @@ def malcolm_copy(tmp_path, request):
     root.mkdir()
     shutil.copytree(REPO_ROOT / 'scripts', root / 'scripts', ignore=shutil.ignore_patterns('__pycache__'), symlinks=True)
     shutil.copytree(REPO_ROOT / 'config', root / 'config', ignore=shutil.ignore_patterns('*.env'))
-    shutil.copy(REPO_ROOT / 'docker-compose.yml', root / 'docker-compose.yml')
+    # the checkout may have been configured already (e.g., Malcolm-Test configures it before running
+    #   these tests), so start the copy from a known restart policy, which the test then changes
+    compose = (REPO_ROOT / 'docker-compose.yml').read_text()
+    (root / 'docker-compose.yml').write_text(re.sub(r'^(\s*restart:\s*).*$', r'\1"no"', compose, flags=re.M))
     stub_dir = tmp_path / 'stub'
     stub_dir.mkdir()
     # the installer runs openssl itself, so the stub's parent is the installer; the stub is run in
