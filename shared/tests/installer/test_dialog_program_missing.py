@@ -56,21 +56,45 @@ def test_no_dui_without_the_dialog_program(tmp_path, monkeypatch):
     assert malcolm_common.MainDialog is None
 
 
-def test_no_dui_when_the_dialog_program_doesnt_work(tmp_path, monkeypatch):
+# The two checks below let pythondialog run a dialog program, which it does by forking; they run in a
+#   fresh Python process, since forking this one (which earlier GUI tests can leave with threads
+#   running) draws a DeprecationWarning from Python 3.12 on.
+AVAILABILITY_AFTER_IMPORT = """
+import scripts.install as install
+import scripts.malcolm_common as malcolm_common
+malcolm_common.MainDialog = None  # as if the dialog interface weren't set up when install imported it
+available = install.python_dialog_available()
+print(f"available={available} main_dialog={malcolm_common.MainDialog is not None}")
+"""
+
+
+def _availability_in_a_fresh_process(path):
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("MALCOLM_")}
+    env["PATH"] = path
+    result = subprocess.run(
+        [sys.executable, "-c", AVAILABILITY_AFTER_IMPORT],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip().splitlines()[-1]
+
+
+def test_no_dui_when_the_dialog_program_doesnt_work(tmp_path):
     # a dialog that runs but doesn't answer pythondialog's version query
     broken = tmp_path / "dialog"
     broken.write_text("#!/bin/sh\nexit 1\n")
     broken.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
-    monkeypatch.setattr(malcolm_common, "MainDialog", None)
-    assert install.python_dialog_available() is False
-    assert malcolm_common.MainDialog is None
+    assert _availability_in_a_fresh_process(f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}") == (
+        "available=False main_dialog=False"
+    )
 
 
 @pytest.mark.skipif(shutil.which("dialog") is None, reason="needs the dialog program")
-def test_dui_available_when_dialog_is_set_up_after_import(monkeypatch):
+def test_dui_available_when_dialog_is_set_up_after_import():
     # python_dialog_available reads MainDialog from the module after DialogInit sets it (a name
     #   imported from the module before then would still be None)
-    monkeypatch.setattr(malcolm_common, "MainDialog", None)
-    assert install.python_dialog_available() is True
-    assert malcolm_common.MainDialog is not None
+    assert _availability_in_a_fresh_process(os.environ.get("PATH", "")) == "available=True main_dialog=True"
