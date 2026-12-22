@@ -7,6 +7,7 @@
     - [Managing a Deployment](#KubernetesOps)
     - [Migrating from Malcolm's Kubernetes Manifests](#KubernetesMigration)
     - [Cloud Service Providers](#KubernetesCloud)
+        - [Storage on an existing Azure Kubernetes Service (AKS) cluster](#KubernetesAKS)
 
 The [Malcolm Helm chart](https://github.com/idaholab/Malcolm-Helm) is the supported way to deploy Malcolm on Kubernetes (K8s). It deploys Malcolm's server components and its live traffic capture components across a cluster, uses Kubernetes features such as StatefulSets, DaemonSets and scheduling on labeled nodes, and can run multiple OpenSearch nodes and Logstash replicas.
 
@@ -159,3 +160,31 @@ This table lists what the old method provided and where to find it with Helm.
 
 * [Deploying Malcolm on Amazon Elastic Kubernetes Service (EKS)](aws.md#AWSEKSAuto)
 * [Deploying Malcolm-Helm on Azure](https://github.com/idaholab/Malcolm-Helm/blob/main/docs/Azure.md)
+
+### <a name="KubernetesAKS"></a> Storage on an existing Azure Kubernetes Service (AKS) cluster
+
+The [Azure walkthrough](https://github.com/idaholab/Malcolm-Helm/blob/main/docs/Azure.md) enables the Azure Blob CSI driver when it creates the cluster. On an existing cluster, check the current context and whether the walkthrough's StorageClass is available before installing Malcolm:
+
+```bash
+kubectl config current-context
+kubectl get storageclass azureblob-nfs-premium
+```
+
+If that class is missing, use `kubectl get storageclass` and check with your cluster administrator which class supports `ReadWriteMany` across the Malcolm nodes. Set `storage_class_name` in the `values.yaml` from the [installation steps](#KubernetesHelm). This selects storage for Malcolm without changing the cluster default.
+
+For example, if the cluster provides the class used in the walkthrough:
+
+```yaml
+storage_class_name: azureblob-nfs-premium
+```
+
+Check which class each production claim will request before running `helm install`:
+
+```bash
+helm template malcolm malcolm/malcolm \
+  --namespace malcolm --values ./values.yaml \
+  --set is_production=true --set auth.existingSecret=malcolm-auth \
+  --show-only templates/02-volumes.yml
+```
+
+Check `spec.storageClassName` on each claim. A nonempty `classNameOverride` under `storage.production` takes precedence for that claim. After installation, `kubectl get pvc -n malcolm` shows whether the claims have bound.
