@@ -1642,7 +1642,7 @@ def count_lines_wc_batch(file_paths):
             ]
         except Exception as e:
             print(f"Error counting lines of {file_paths}: {e}", file=sys.stderr)
-            return [(file_path, 0) for file_path in file_paths]
+            return [count_lines_wc(file_path) for file_path in file_paths]
     else:
         return []
 
