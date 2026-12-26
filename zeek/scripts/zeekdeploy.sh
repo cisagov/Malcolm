@@ -403,12 +403,17 @@ echo "Running via \"$ZEEK_CTL\" ($ZEEK_PROCS processes) ..." >&2
 
 for (( i=1; i <= 30; i++)); do sleep 1; done
 
-# If the initial deploy left state.db desynced a second deploy re-registers the
-# running workers without restarting them, fixing zeekctl status for the health loop.
-RUNNING_AFTER_DEPLOY=$("$ZEEK_CTL" status 2>/dev/null | tail -n +2 | grep -cP "localhost\s+running\s+\d+")
+# Allow slow initialization before resyncing state.db, since redeploy restarts every node.
+ZEEK_RESYNC_WAIT_MAX=${ZEEK_RESYNC_WAIT_MAX:-180}
+WAITED=0
+while :; do
+  RUNNING_AFTER_DEPLOY=$("$ZEEK_CTL" status 2>/dev/null | tail -n +2 | grep -cP "localhost\s+running\s+\d+")
+  (( RUNNING_AFTER_DEPLOY >= ZEEK_PROCS || WAITED >= ZEEK_RESYNC_WAIT_MAX )) && break
+  for (( i=0; i < 10 && WAITED < ZEEK_RESYNC_WAIT_MAX; i++, WAITED++ )); do sleep 1; done
+done
 ACTUAL_PROCS=$(pidof zeek 2>/dev/null | wc -w)
 if (( ACTUAL_PROCS >= ZEEK_PROCS && RUNNING_AFTER_DEPLOY < ZEEK_PROCS )); then
-  echo "zeekctl state desync detected ($RUNNING_AFTER_DEPLOY reported vs $ACTUAL_PROCS actual), redeploying to resync..." >&2
+  echo "zeekctl state desync detected after ${ZEEK_RESYNC_WAIT_MAX}s ($RUNNING_AFTER_DEPLOY reported vs $ACTUAL_PROCS actual), redeploying to resync..." >&2
   "$ZEEK_CTL" deploy
   for (( i=1; i <= 10; i++)); do sleep 1; done
 fi
