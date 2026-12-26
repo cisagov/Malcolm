@@ -43,7 +43,7 @@ The `FILESCAN_HTTP_SERVER_…` [environment variables](malcolm-config.md#Malcolm
 * to disable the extracted files server:
     - `FILESCAN_HTTP_SERVER_ENABLE=false`
 * to enable the extracted file server:
-    - `FILESCAN_HTTP_SERVER_ZIP=true`
+    - `FILESCAN_HTTP_SERVER_ENABLE=true`
     - downloaded files are zipped, without a password:
         + `FILESCAN_HTTP_SERVER_ZIP=true`
         + `FILESCAN_HTTP_SERVER_KEY=`
