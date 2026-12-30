@@ -154,6 +154,18 @@ class TestNetworkInterfaceEvents(unittest.TestCase):
         self.assertEqual(out["interfaces"][0]["miscbeat"]["network"]["interface"], "eth0")
         self.assertEqual(out["host"]["miscbeat"]["network"]["bytes"]["rx"], 16)
 
+    @unittest.skipUnless(shutil.which("ruby"), "Requires Ruby")
+    def test_empty_interface_list_preserves_zero_host_counters(self):
+        for counters in ({}, {"invalid": "not a dict"}):
+            with self.subTest(counters=counters):
+                out = run_ruby_transform(counters)
+                self.assertEqual(out["interfaces"], [])
+                host = out["host"]["miscbeat"]["network"]
+                self.assertEqual(host["scope"], "host")
+                self.assertNotIn("interface", host)
+                for metric in ("bytes", "packets", "errors", "drops"):
+                    self.assertEqual(host[metric], {"rx": 0, "tx": 0, "total": 0})
+
     def test_distinct_interface_fingerprints(self):
         content = PIPELINE.read_text()
         self.assertIsNotNone(
