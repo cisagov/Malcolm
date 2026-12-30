@@ -27,6 +27,10 @@ class TestPacketCaptureNetworkDashboard(unittest.TestCase):
         cls.refs = cls.dashboard["references"]
         cls.objects = {obj["id"]: obj for obj in cls.content["objects"]}
 
+    def test_dashboard_export_is_newer_than_the_previous_version(self):
+        # The dashboard importer skips an export with the same updated_at.
+        self.assertGreater(self.dashboard["updated_at"], "2025-09-22T18:07:31.494Z")
+
     def test_all_dashboard_panels_have_unique_refs_and_objects(self):
         ref_names = [ref["name"] for ref in self.refs]
         panel_names = [panel["panelRefName"] for panel in self.panels]
