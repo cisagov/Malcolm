@@ -9,6 +9,8 @@ from typing import Optional, TYPE_CHECKING
 
 from scripts.malcolm_common import (
     ClearScreen,
+    DialogBackException,
+    DialogCanceledException,
     InstallerYesOrNo,
     InstallerAskForString,
     InstallerAskForPassword,
@@ -16,6 +18,7 @@ from scripts.malcolm_common import (
     UserInterfaceMode,
 )
 from scripts.installer.utils.logger_utils import InstallerLogger
+from scripts.installer.configs.constants.enums import BACK_TO_SETTINGS_LABEL, SummaryChoice
 from scripts.installer.ui.shared.installer_ui import InstallerUI
 from scripts.installer.ui.tui.configuration_menu import ConfigurationMenu
 from scripts.installer.ui.tui.installation_menu import InstallationMenu
@@ -93,6 +96,13 @@ class TUIInstallerUI(InstallerUI):
         """
         InstallerDisplayMessage(message, uiMode=self.ui_mode)
 
+    def display_warning(self, message: str) -> None:
+        """Show a warning the user should read before going on (e.g., too little memory). The next
+        screen clears the terminal, so this waits for Enter."""
+        from scripts.installer.ui.shared.prompt_utils import show_message
+
+        show_message(message, self.ui_mode)
+
     def display_error(self, message: str) -> None:
         """Display an error message to the user using the shared logger."""
         InstallerLogger.error(message)
@@ -127,7 +137,7 @@ class TUIInstallerUI(InstallerUI):
         config_dir: str,
         install_context: "InstallContext",
         is_dry_run: bool = False,
-    ) -> bool:
+    ) -> "SummaryChoice":
         """Show final configuration summary and get user confirmation to proceed.
 
         This method presents a TUI-based final configuration summary with all
@@ -181,18 +191,26 @@ class TUIInstallerUI(InstallerUI):
                 if is_dry_run
                 else f"Proceed {'' if install_context.config_only else 'with Malcolm installation '}using the above configuration?"
             )
-            proceed_response = self.ask_yes_no(prompt, default=False, force_interaction=True)
-            if (not proceed_response) and (not is_dry_run):
-                if self.ask_yes_no(
-                    "The above changes to configuration will be discarded, are you sure?",
+            try:
+                proceed_response = InstallerYesOrNo(
+                    prompt,
                     default=False,
-                    force_interaction=True,
-                ):
-                    break
-            else:
-                break
-
-        return proceed_response
+                    forceInteraction=True,
+                    uiMode=self.ui_mode,
+                    extraLabel=BACK_TO_SETTINGS_LABEL,
+                )
+            except DialogBackException:
+                return SummaryChoice.BACK
+            except DialogCanceledException:
+                proceed_response = False
+            if proceed_response:
+                return SummaryChoice.PROCEED
+            if is_dry_run or self.ask_yes_no(
+                "The above changes to configuration will be discarded, are you sure?",
+                default=False,
+                force_interaction=True,
+            ):
+                return SummaryChoice.CANCEL
 
     def run_configuration_menu(
         self,

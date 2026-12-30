@@ -1,0 +1,82 @@
+name: shared-tests-pytest
+
+# Runs the unit tests in shared/tests when they, or any Python file in the repository, change.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/shared-tests-pytest.yml'
+      - 'shared/tests/**'
+      - '**.py'
+  pull_request:
+    paths:
+      - '.github/workflows/shared-tests-pytest.yml'
+      - 'shared/tests/**'
+      - '**.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch replaces a run still in progress
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Debian 13, like Malcolm's images and Malcolm-Test's VMs (the runner's own Ubuntu 24.04 has
+    #   libarchive 3.7.2, which fails one of the archive extraction tests)
+    container:
+      image: debian:13-slim
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Install system packages
+        # git comes before the checkout, so that's a real clone and pip can fetch the git+
+        #   requirements. The rest is what the tests use: python3-tk, dialog and Xvfb (with the
+        #   fonts it needs to start) for the installer's GUI and dialog tests, bsdtar and libmagic
+        #   for the archive and file-type code, and curl, ruby, jq and lzip for tests that run them.
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            dialog \
+            file \
+            fonts-dejavu-core \
+            git \
+            jq \
+            libarchive-tools \
+            lzip \
+            make \
+            openssl \
+            python3 \
+            python3-tk \
+            python3-venv \
+            ruby \
+            xauth \
+            xfonts-base \
+            xvfb \
+            xz-utils
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the tests' Python packages
+        run: |
+          python3 -m venv /opt/venv
+          /opt/venv/bin/python -m pip install --no-input --disable-pip-version-check \
+            -r shared/tests/requirements.txt \
+            -r shared/tests/requirements-gui.txt
+
+      - name: Build the filescan Strelka bindings
+        run: make -C filescan/python-filescan PYTHON=/opt/venv/bin/python
+
+      - name: Run pytest
+        # under Xvfb, so the installer's GUI tests run rather than skip
+        run: xvfb-run -a /opt/venv/bin/python -m pytest shared/tests/

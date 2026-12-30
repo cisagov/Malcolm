@@ -13,6 +13,8 @@ from scripts.installer.ui.shared.menu_builder import ValueFormatter
 from scripts.installer.ui.shared.store_view_model import build_rows_from_items
 from scripts.installer.ui.shared.search_utils import format_search_results_text
 from scripts.malcolm_common import DialogCanceledException
+from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_MALCOLM_PROFILE
+from scripts.installer.ui.shared.profile_switch import set_run_profile
 
 if TYPE_CHECKING:
     from scripts.installer.core.malcolm_config import MalcolmConfig
@@ -49,7 +51,12 @@ class ConfigurationMenu(BaseMenu):
 
     def build_menu(self) -> None:
         """Build the hierarchical configuration menu."""
-        self.menu_builder.add_header("Malcolm Configuration Menu")
+        if getattr(self.malcolm_config, "auth_only", False):
+            self.menu_builder.add_header("Malcolm Authentication Menu")
+        else:
+            self.menu_builder.add_header("Malcolm Configuration Menu")
+        if note := getattr(self.malcolm_config, "context_note", None):
+            self.menu_builder.add_description(note)
         self.menu_builder.add_description("Select an item number to configure, or an action:")
 
         # Render via store view model for consistent ordering and connectors
@@ -59,13 +66,26 @@ class ConfigurationMenu(BaseMenu):
         for row in rows:
             if not row.visible:
                 continue
+            # Check if it's a MenuItem or ConfigItem
             item = self.malcolm_config.get_item(row.key)
-            if not item:
+            menu_item = self.malcolm_config.get_menu_item(row.key) if not item else None
+            
+            if not item and not menu_item:
                 continue
-            value_display = ValueFormatter.format_config_value(item.label, item.get_value())
-            item_number = len(self.displayed_keys) + 1
-            self.displayed_keys.append(row.key)
-            self.menu_builder.add_tree_item(row.prefix, item_number, item.label, value_display)
+            
+            if menu_item:
+                label = menu_item.label or row.key
+                if not label.endswith(" Settings"):
+                    label = f"{label} Settings"
+                item_number = len(self.displayed_keys) + 1
+                self.displayed_keys.append(row.key)
+                self.menu_builder.add_tree_item(row.prefix, item_number, label, "", show_value=False)
+            else:
+                # ConfigItem - display with value
+                value_display = ValueFormatter.format_item_value(self.malcolm_config, row.key, item)
+                item_number = len(self.displayed_keys) + 1
+                self.displayed_keys.append(row.key)
+                self.menu_builder.add_tree_item(row.prefix, item_number, item.label, value_display, show_value=True)
 
         self.menu_builder.add_action_section()
         self.menu_builder.add_action(
@@ -153,13 +173,25 @@ class ConfigurationMenu(BaseMenu):
         self.ask_string("Press Enter to continue...", default="")
 
     def _handle_item_selection(self, item_index: int) -> None:
-        """Handle selection of a configuration item.
+        """Handle selection of a configuration item or menu item.
 
         Args:
             item_index: The index of the selected item
         """
         selected_key = self.displayed_keys[item_index]
+        
+        # Check if it's a MenuItem (non-editable) or ConfigItem
+        menu_item = self.malcolm_config.get_menu_item(selected_key)
+        if menu_item:
+            # MenuItem - toggle expanded state to show/hide children
+            self.malcolm_config.toggle_menu_item_expanded(selected_key)
+            # Rebuild menu to show/hide children
+            self.build_menu()
+            return
+        
         item_to_edit = self.malcolm_config.get_item(selected_key)
+        if not item_to_edit:
+            return
 
         while True:
             new_value = self.prompt_config_item(item_to_edit)
@@ -169,8 +201,11 @@ class ConfigurationMenu(BaseMenu):
                 break
 
             try:
-                # Attempt to set the new value
-                self.malcolm_config.set_value(selected_key, new_value)
+                if selected_key == KEY_CONFIG_ITEM_MALCOLM_PROFILE:
+                    # asks first, then says what the switch changed (as the GUI and DUI do)
+                    set_run_profile(self.malcolm_config, new_value, self.ui_mode)
+                else:
+                    self.malcolm_config.set_value(selected_key, new_value)
                 break  # Success - exit the edit loop
             except Exception as e:
                 # Show validation error and re-prompt

@@ -285,7 +285,7 @@ def extract_image_files(image_file: str, install_path: str, runtime_bin: str = "
     from scripts.installer.utils.logger_utils import InstallerLogger
 
     if not image_file or not os.path.isfile(image_file):
-        InstallerLogger.error(f"Image file not found: {image_file}")
+        InstallerLogger.warning(f"Image file not found: {image_file}")
         return False
 
     # locate docker-compose.yml if present (not strictly required to load images)
@@ -309,11 +309,11 @@ def extract_image_files(image_file: str, install_path: str, runtime_bin: str = "
             InstallerLogger.info("Successfully loaded Malcolm container images")
             return True
         else:
-            InstallerLogger.error(f"Loading Malcolm images failed: {result.stderr}")
+            InstallerLogger.warning(f"Loading Malcolm images failed: {result.stderr}")
             return False
 
     except Exception as e:
-        InstallerLogger.error(f"Error loading Malcolm images: {e}")
+        InstallerLogger.warning(f"Error loading Malcolm images: {e}")
         return False
 
 

@@ -74,6 +74,15 @@ function processFile() {
                                               walk(if type == "number" and (. > 9007199254740991 or . < -9007199254740991) then tostring
                                                    elif . == "0000-00-00T00:00:00.0000000Z" then null
                                                    else . end)' > "${FNAME_JSON}"
+      local -a PIPE_RC=("${PIPESTATUS[@]}")
+      if [[ "${PIPE_RC[0]}" == "3" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): $(basename "${FNAME}") is damaged, converted the records that could be read" >&2
+      elif [[ "${PIPE_RC[0]}" != "0" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): evtx exited ${PIPE_RC[0]} for $(basename "${FNAME}")" >&2
+      fi
+      if [[ "${PIPE_RC[1]}" != "0" ]]; then
+        echo "$(basename "${BASH_SOURCE[0]}"): ${JQ} exited ${PIPE_RC[1]} for $(basename "${FNAME}")" >&2
+      fi
 
       # delete input file if specified
       ( ( [[ -s "${FNAME_JSON}" ]] && [[ "${DELETE_SRC_ON_SUCCESS}" == "1" ]] ) || \

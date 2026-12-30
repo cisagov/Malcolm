@@ -86,6 +86,7 @@ class BaseMenu(ABC):
         return prompt_config_item_value(
             ui_mode=self.ui_mode,
             config_item=config_item,
+            malcolm_config=getattr(self, "malcolm_config", None),
             back_label=None,
             show_preamble=show_preamble,
         )
@@ -166,7 +167,8 @@ class BaseMenu(ABC):
         Args:
             choice: The invalid choice
         """
-        print(f"Invalid input: {choice}")
+        kind = "item number" if choice.strip().lstrip("-").isdigit() else "input"
+        print(f"Invalid {kind}: {choice}")
         self.ask_string("Press Enter to continue...", default="")
 
     def parse_numeric_choice(self, choice: str, max_items: int) -> Optional[int]:
@@ -177,47 +179,11 @@ class BaseMenu(ABC):
             max_items: Maximum number of valid items
 
         Returns:
-            The parsed item index (0-based), or None if invalid
+            The parsed item index (0-based), or None if invalid (the caller reports it, with
+            handle_invalid_choice)
         """
         try:
             item_index = int(choice) - 1
-            if 0 <= item_index < max_items:
-                return item_index
-            else:
-                print(f"Invalid item number: {choice}")
-                self.ask_string("Press Enter to continue...", default="")
-                return None
         except ValueError:
             return None
-
-
-class MenuAction:
-    """Represents a menu action with key and description."""
-
-    def __init__(self, key: str, description: str):
-        """Initialize the menu action.
-
-        Args:
-            key: The action key/letter
-            description: The action description
-        """
-        self.key = key
-        self.description = description
-
-
-class MenuItem:
-    """Represents a menu item with label and current value."""
-
-    def __init__(self, key: str, label: str, value: Any, help_text: str = None):
-        """Initialize the menu item.
-
-        Args:
-            key: The item key/identifier
-            label: The item label
-            value: The current value
-            help_text: Optional help text
-        """
-        self.key = key
-        self.label = label
-        self.value = value
-        self.help_text = help_text
+        return item_index if 0 <= item_index < max_items else None

@@ -1,0 +1,25 @@
+// Server-side build of this library: the DOM-free subtree only, so a plugin's
+// server can share the browser's validator rather than reimplementing it.
+//
+// Separate from tsconfig.build.json because that one also compiles the React
+// components, which need the react and @elastic/eui peers the plugin build
+// does not install — it fails TS2307 here, and would pull browser code into
+// the server process if it did not.
+{
+  "compilerOptions": {
+    "target": "ES2019",
+    "module": "commonjs",
+    "lib": ["ES2019"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmitOnError": true,
+    "esModuleInterop": true,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "./dist"
+  },
+  "include": [
+    "template/**/*.ts",
+    "types.ts"
+  ]
+}

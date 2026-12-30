@@ -23,6 +23,13 @@ from scripts.installer.core.install_context import InstallContext
 from scripts.installer.utils.logger_utils import InstallerLogger
 
 
+def format_restart_notice(reasons: List[str]) -> str:
+    """The message telling the user to reboot before starting Malcolm, and why."""
+    return "Reboot this system before starting Malcolm. This installation:\n" + "\n".join(
+        f"  - {reason}" for reason in reasons
+    )
+
+
 class BaseInstaller(abc.ABC):
     """Abstract base class for platform-specific Malcolm installers."""
 
@@ -42,6 +49,8 @@ class BaseInstaller(abc.ABC):
         """
         self.ui = ui
         self.debug = debug
+        # changes this run made that only take full effect after a reboot (see note_restart_needed)
+        self.restart_reasons: List[str] = []
         # control flow (required for deterministic behavior)
         self.control_flow: ControlFlow = control_flow or ControlFlow.INSTALL
         self.config_only = self.control_flow.is_config_only()
@@ -125,6 +134,12 @@ class BaseInstaller(abc.ABC):
             True if a subclass overrides apply_tweaks
         """
         return type(self).apply_tweaks is not BaseInstaller.apply_tweaks
+
+    def note_restart_needed(self, reason: str) -> None:
+        """Record a change that needs a reboot (or a new login) to take full effect; the installer
+        tells the user at the end (format_restart_notice)."""
+        if reason and reason not in self.restart_reasons:
+            self.restart_reasons.append(reason)
 
     def run_installation(
         self,

@@ -280,6 +280,18 @@ def test_settings_file_with_removed_orchestration_mode_still_loads(tmp_path):
     assert loaded.get_item("dockerOrchestrationMode") is None
 
 
+def test_settings_file_with_removed_image_arch_still_loads(tmp_path):
+    # settings files exported before Malcolm images became multi-arch carry an imageArch item
+    exported = MalcolmConfig()
+    exported.set_value(KEY_CONFIG_ITEM_LS_WORKERS, 5)
+    data = export_settings(exported, tmp_path / "settings.json")
+    data["configuration"]["imageArch"] = "arm64"
+    (tmp_path / "settings.json").write_text(json.dumps(data))
+    loaded = import_settings(tmp_path / "settings.json")
+    assert loaded.get_value(KEY_CONFIG_ITEM_LS_WORKERS) == 5
+    assert loaded.get_item("imageArch") is None
+
+
 def test_compose_storage_path_beats_iso_preseed():
     cfg = MalcolmConfig()
     with cfg.bulk_load():
@@ -669,7 +681,8 @@ def test_blank_in_settings_file_for_a_setting_that_cannot_be_blank_keeps_the_def
 
     imported = import_settings(tmp_path / "settings.json")
     assert imported.get_load_issues() == {}
-    assert validate_required(imported) == []
+    # (a fresh configuration has no administrator password yet; that's checked elsewhere)
+    assert validate_required(imported, include_admin_account=False) == []
     for key in (
         KEY_CONFIG_ITEM_LS_MEMORY,
         KEY_CONFIG_ITEM_OS_MEMORY,

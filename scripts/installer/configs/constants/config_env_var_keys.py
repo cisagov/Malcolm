@@ -41,6 +41,9 @@ KEY_ENV_ARKIME_INDEX_MANAGEMENT_SEGMENTS = (
 
 KEY_ENV_CONTAINER_RUNTIME_KEY = CONTAINER_RUNTIME_KEY
 
+KEY_ENV_FILEBEAT_MAIN_LOGS = (
+    "FILEBEAT_MAIN_LOGS"  # whether filebeat forwards the network traffic metadata logs it watches
+)
 KEY_ENV_FILEBEAT_TCP_LISTEN = "FILEBEAT_TCP_LISTEN"  # expose a filebeat TCP input listener
 KEY_ENV_FILEBEAT_TCP_LOG_FORMAT = (
     "FILEBEAT_TCP_LOG_FORMAT"  # log format expected for events sent to the filebeat TCP input listener
@@ -86,6 +89,25 @@ KEY_ENV_NETBOX_MODE = "NETBOX_MODE"  # netbox mode
 KEY_ENV_NETBOX_SSL_CERTIFICATE_VERIFICATION = (
     "NETBOX_SSL_CERTIFICATE_VERIFICATION"  # remote NetBox instance needs TLS certificate verification
 )
+KEY_ENV_NETBOX_TOKEN = "NETBOX_TOKEN"  # API token for a remote NetBox instance (netbox-secret.env)
+
+# authentication and authorization (auth-common.env, keycloak.env, nginx.env, arkime-secret.env)
+KEY_ENV_MALCOLM_USERNAME = "MALCOLM_USERNAME"  # administrator username (auth.env; written with the password)
+KEY_ENV_NGINX_AUTH_MODE = "NGINX_AUTH_MODE"  # basic|ldap|keycloak|keycloak_remote|no_authentication
+KEY_ENV_NGINX_LDAP_TLS_STUNNEL = "NGINX_LDAP_TLS_STUNNEL"  # LDAP over StartTLS (vs. LDAPS)
+KEY_ENV_NGINX_REQUIRE_GROUP = "NGINX_REQUIRE_GROUP"  # Keycloak group(s) users must belong to
+KEY_ENV_NGINX_REQUIRE_ROLE = "NGINX_REQUIRE_ROLE"  # Keycloak role(s) users must be assigned
+KEY_ENV_ROLE_BASED_ACCESS = "ROLE_BASED_ACCESS"  # role-based access control (Keycloak only)
+KEY_ENV_KEYCLOAK_AUTH_REALM = "KEYCLOAK_AUTH_REALM"
+KEY_ENV_KEYCLOAK_AUTH_REDIRECT_URI = "KEYCLOAK_AUTH_REDIRECT_URI"
+KEY_ENV_KEYCLOAK_AUTH_URL = "KEYCLOAK_AUTH_URL"
+KEY_ENV_KEYCLOAK_CLIENT_ID = "KEYCLOAK_CLIENT_ID"
+KEY_ENV_KEYCLOAK_CLIENT_SECRET = "KEYCLOAK_CLIENT_SECRET"
+KEY_ENV_KEYCLOAK_SSL_VERIFY = "KEYCLOAK_SSL_VERIFY"
+KEY_ENV_KC_BOOTSTRAP_ADMIN_USERNAME = "KC_BOOTSTRAP_ADMIN_USERNAME"  # temporary embedded Keycloak admin
+KEY_ENV_KC_BOOTSTRAP_ADMIN_PASSWORD = "KC_BOOTSTRAP_ADMIN_PASSWORD"
+KEY_ENV_ARKIME_PASSWORD_SECRET = "ARKIME_PASSWORD_SECRET"  # Arkime password hash secret
+KEY_ENV_ARKIME_WISE_CONFIG_PIN_CODE = "ARKIME_WISE_CONFIG_PIN_CODE"  # Arkime WISE web config code
 
 KEY_ENV_NGINX_SSL = "NGINX_SSL"  # HTTPS (nginxSSL=True) vs unencrypted HTTP (nginxSSL=False)
 

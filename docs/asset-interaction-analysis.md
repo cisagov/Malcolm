@@ -14,7 +14,7 @@
 
 Malcolm can utilize an instance of [NetBox](https://netbox.dev/), an open-source "solution for modeling and documenting modern networks." Users may either use Malcolm's embedded NetBox instance (available at at **https://localhost/netbox/** if connecting locally), or Malcolm may connect to a remote NetBox instance not managed by Malcolm. This choice is made during configuration ([this example](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfig) or the NetBox section of [**Environment variable files**](malcolm-config.md#MalcolmConfigEnvVars) in the documentation).
 
-The design of a potentially deeper integration between Malcolm and Netbox is a [work in progress](https://github.com/idaholab/Malcolm/issues/131).
+The design of a potentially deeper integration between Malcolm and NetBox is a [work in progress](https://github.com/idaholab/Malcolm/issues/131).
 
 Please see the [NetBox page on GitHub](https://github.com/netbox-community/netbox), its [documentation](https://docs.netbox.dev/en/stable/) and its [public demo](https://demo.netbox.dev/) for more information.
 

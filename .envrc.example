@@ -7,8 +7,6 @@
 export MALCOLM_COMPOSE_FILE=$PWD/docker-compose.yml
 export MALCOLM_CONFIG_DIR=$PWD/config
 export MALCOLM_CONTAINER_RUNTIME=docker
-# container image architecture (amd64 or arm64); blank uses this host's
-export IMAGE_ARCH=
 export MALCOLM_URL=
 
 # main configuration variables
@@ -149,21 +147,26 @@ export AUX_FW_THERMAL=false
 export AUTH_METHOD=basic
 export ROLE_BASED_ACCESS=false
 export AUTH_ADMIN_USERNAME=maltest
-export AUTH_ADMIN_PASSWORD=M@lc0lm
+# 8 to 128 characters
+export AUTH_ADMIN_PASSWORD='M@lc0lm!'
 export AUTH_ARKIME_PASSWORD=Malcolm
 export AUTH_ARKIME_WISE_PIN=
 export AUTH_KEYCLOAK_BOOTSTRAP_USERNAME=bootstrap
 export AUTH_KEYCLOAK_BOOTSTRAP_PASSWORD=M@lc0lm
+# true replaces these on every just auth-setup; whatever's missing is created either way (the database
+#   passwords for PostgreSQL, NetBox and Keycloak are only ever created, never replaced, by just auth-setup)
 export AUTH_GENERATE_WEBCERTS=true
 export AUTH_GENERATE_FWCERTS=true
 export AUTH_GENERATE_OPENSEARCH_CREDS=true
-export AUTH_GENERATE_NETBOX_PASSWORDS=true
 export AUTH_GENERATE_VALKEY_PASSWORD=true
-export AUTH_GENERATE_POSTGRES_PASSWORD=true
-export AUTH_GENERATE_KEYCLOAK_DB_PASSWORD=true
+# for AUTH_METHOD=ldap: winldap or openldap
+export AUTH_LDAP_SERVER_TYPE=winldap
+export AUTH_LDAP_START_TLS=false
 export AUTH_KEYCLOAK_REALM=master
 export AUTH_KEYCLOAK_REDIRECT_URI=/index.html
 export AUTH_KEYCLOAK_URL=
+# for AUTH_METHOD=keycloak_remote
+export AUTH_KEYCLOAK_SSL_VERIFY=false
 export AUTH_KEYCLOAK_CLIENT_ID=
 export AUTH_KEYCLOAK_CLIENT_SECRET=
 export AUTH_REQUIRE_GROUP=

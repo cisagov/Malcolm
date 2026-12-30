@@ -27,6 +27,7 @@ class ConfigValueValidationError(MalcolmConfigError):
         super().__init__(f"Invalid value for '{key}': {message} (value was '{value}').")
         self.key = key
         self.value = value
+        self.message = message
 
 
 class DependencyError(MalcolmConfigError):

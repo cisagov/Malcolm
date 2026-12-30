@@ -1,0 +1,19 @@
+{
+  "name": "custom-reports-core",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "build:watch": "tsc -p tsconfig.build.json --watch"
+  },
+  "dependencies": {
+    "html2canvas": "1.4.1",
+    "jspdf": "4.2.1"
+  },
+  "peerDependencies": {
+    "react": ">=17.0.0",
+    "@elastic/eui": ">=43.0.0"
+  }
+}

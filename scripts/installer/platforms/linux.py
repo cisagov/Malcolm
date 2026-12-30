@@ -36,6 +36,7 @@ from scripts.installer.configs.constants.installation_item_keys import (
 from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import (
     DockerComposeInstallMethod,
+    DockerInstallMethod,
     InstallerResult,
 )
 
@@ -232,31 +233,38 @@ class LinuxInstaller(BaseInstaller):
         elif runtime_bin != "docker":
             return False
 
+        method = install_context.docker_install_method
+        use_repository = method in (
+            DockerInstallMethod.REPOSITORY,
+            DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT,
+        )
+        use_script = method in (
+            DockerInstallMethod.CONVENIENCE_SCRIPT,
+            DockerInstallMethod.REPOSITORY_THEN_CONVENIENCE_SCRIPT,
+        )
+
         # Dry run: report intended actions, skip changes
         if self.config_only or self.dry_run:
             actions = []
-            if install_context.try_docker_repository_install:
-                actions.append("install from official repository")
-            if install_context.try_docker_convenience_script:
-                actions.append("install via convenience script")
+            if use_repository:
+                actions.append("install from Docker's package repository")
+            if use_script:
+                actions.append(
+                    "install via convenience script" + (" if that fails" if use_repository else "")
+                )
             if not actions:
-                actions.append("no install (skipped by context)")
+                actions.append("no install (Docker Installation Method is skip)")
             InstallerLogger.info(f"Dry run: would attempt Docker installation: {', '.join(actions)}")
             return True
 
-        # Use InstallContext decisions for installation method
-        if not install_context.install_docker_if_missing:
-            return False
-
-        # Try repository installation first
-        if install_context.try_docker_repository_install:
+        if use_repository:
             if self._install_docker_from_repo():
                 return self._finalize_docker_installation(install_context, runtime_bin)
 
-        # Fall back to convenience script
-        if install_context.try_docker_convenience_script:
+        if use_script:
             InstallerLogger.info(
-                "Docker not installed via official repositories. Attempting to install Docker via convenience script (see https://github.com/docker/docker-install)"
+                ("Docker not installed via official repositories. " if use_repository else "")
+                + "Attempting to install Docker via convenience script (see https://github.com/docker/docker-install)"
             )
             if self._install_docker_convenience_script():
                 return self._finalize_docker_installation(install_context, runtime_bin)
@@ -274,6 +282,7 @@ class LinuxInstaller(BaseInstaller):
 
         # Verify installation
         if self.is_docker_installed(retry=6, retry_sleep_sec=5, runtime_bin=runtime_bin):
+            self.note_restart_needed("installed Docker")
             if runtime_bin == "docker":
                 self._add_users_to_docker_group(install_context.docker_extra_users)
             return True
@@ -495,6 +504,7 @@ class LinuxInstaller(BaseInstaller):
                 continue
             err, out = self.run_process(["usermod", "-a", "-G", "docker", user])
             if err == 0:
+                self.note_restart_needed(f"added {user} to the docker group (takes effect at {user}'s next login)")
                 if self.debug:
                     InstallerLogger.info(f'Adding {user} to "docker" group succeeded')
             else:
@@ -617,7 +627,9 @@ class LinuxInstaller(BaseInstaller):
             InstallerLogger.info("Dry run/config-only: would install Docker Compose")
 
         # 4) Compose files (shared)
-        if not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
+        if getattr(ctx, "compose_files_updated", False):
+            InstallerLogger.info("Compose files were updated when the configuration was saved")
+        elif not _ok(shared_actions.update_compose_files(malcolm_config, config_dir, compose_file, self, ctx)):
             return False
 
         # 5) Linux tweaks (only in install mode)

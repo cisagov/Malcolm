@@ -35,7 +35,7 @@ from shutil import move as sh_move, which as sh_which, copyfile as sh_copyfile
 from subprocess import PIPE, Popen
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
-from typing import Optional
+from typing import Optional, Tuple
 
 try:
     import rapidjson
@@ -52,6 +52,9 @@ if "scripts" not in sys.modules:
 from scripts.malcolm_constants import (
     DATABASE_MODE_ENUMS,
     DATABASE_MODE_LABELS,
+    SECRET_ENV_FILE_MODE,
+    SECRET_ENV_FILE_NAMES,
+    SECRET_ENV_FILE_SUFFIX,
 )
 
 
@@ -949,6 +952,64 @@ def isprivateip(value):
 
 ###################################################################################################
 # return the primary IP (the one with a default route) on the local box
+def add_local_venv(base_path: str) -> Tuple[Optional[str], Optional[str]]:
+    """Let scripts use the Python modules installed in <base_path>/.venv.
+
+    Puts that virtual environment's site-packages on sys.path, ahead of the system's (and processes
+    its .pth files), so the venv needn't be activated, and it works under sudo. A venv made by a
+    different Python version is skipped, since its compiled modules can't load in this one.
+
+    Returns (the site-packages directory added, why the venv was skipped); both are None when there's
+    no .venv or this Python is the venv's own. Uses only the standard library, so it can run before
+    anything else is imported.
+    """
+    venv = os.path.join(base_path, '.venv')
+    venv_cfg = os.path.join(venv, 'pyvenv.cfg')
+    if not os.path.isfile(venv_cfg):
+        return None, None
+    try:
+        if os.path.samefile(sys.prefix, venv):
+            return None, None
+    except OSError:
+        pass
+
+    this_version = f'{sys.version_info[0]}.{sys.version_info[1]}'
+    venv_version = None
+    try:
+        with open(venv_cfg) as f:
+            for line in f:
+                key, _, value = line.partition('=')
+                if key.strip() in ('version', 'version_info'):
+                    venv_version = '.'.join(value.strip().split('.')[:2])
+                    break
+    except OSError:
+        pass
+    if venv_version and (venv_version != this_version):
+        return None, (
+            f'not using {venv}: it was made by Python {venv_version}, and this is Python {this_version} '
+            f'({sys.executable}); recreate it with "{sys.executable} -m venv --clear {venv}" and reinstall its modules'
+        )
+
+    if sys.platform.startswith('win'):
+        site_packages = os.path.join(venv, 'Lib', 'site-packages')
+    else:
+        site_packages = os.path.join(venv, 'lib', f'python{this_version}', 'site-packages')
+    if not os.path.isdir(site_packages):
+        return None, f'not using {venv}: it has no {site_packages}'
+
+    if site_packages not in sys.path:
+        # ahead of the system's site-packages, but after the standard library
+        position = next(
+            (i for i, p in enumerate(sys.path) if os.path.basename(p) in ('site-packages', 'dist-packages')),
+            len(sys.path),
+        )
+        sys.path.insert(position, site_packages)
+    import site
+
+    site.addsitedir(site_packages)
+    return site_packages, None
+
+
 def get_primary_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(0)
@@ -1040,7 +1101,12 @@ def ParseCurlFile(curlCfgFileName):
             found = itemRegEx.match(line)
             if found is not None:
                 key = found.group(1)
-                value = UnescapeForCurl(found.group(4).lstrip('"').rstrip('"'))
+                # remove the one pair of quotes around a quoted value before unescaping it (stripping
+                #   every quote would take the escaped one off a value that ends in \")
+                raw_value = found.group(4) or ""
+                if (len(raw_value) >= 2) and raw_value.startswith('"') and raw_value.endswith('"'):
+                    raw_value = raw_value[1:-1]
+                value = UnescapeForCurl(raw_value)
                 if (key == "user") and (":" in value):
                     splitVal = value.split(":", 1)
                     result[key] = splitVal[0]
@@ -1313,6 +1379,26 @@ def unwrap_method(method):
 
 
 ###################################################################################################
+# .env files holding passwords, keys or tokens (auth.env, postgres.env, *-secret.env, ...)
+def is_secret_env_file(path) -> bool:
+    name = os.path.basename(str(path))
+    return name.endswith(SECRET_ENV_FILE_SUFFIX) or (name in SECRET_ENV_FILE_NAMES)
+
+
+###################################################################################################
+# make a secret .env file readable and writable only by its owner (0600), if group or others
+#   have any access to it. Other files, missing files and Windows are left alone. Returns True if
+#   the mode was changed. Raises OSError if it can't be (e.g., the file belongs to someone else).
+def secure_secret_env_file(path) -> bool:
+    if (os.name == 'nt') or (not is_secret_env_file(path)) or (not os.path.isfile(path)):
+        return False
+    if (stat.S_IMODE(os.stat(path).st_mode) & 0o077) == 0:
+        return False
+    os.chmod(path, SECRET_ENV_FILE_MODE)
+    return True
+
+
+###################################################################################################
 # open a file and close it, updating its access time
 def touch(filename):
     open(filename, "a").close()
@@ -1403,7 +1489,9 @@ def check_output_input(*popenargs, **kwargs):
     process = Popen(*popenargs, stdout=PIPE, stderr=PIPE, **kwargs)
     try:
         output, errput = process.communicate(inputdata)
-    except Exception:
+    except BaseException:
+        # including KeyboardInterrupt and SystemExit (e.g., the installer stopped by a signal), so
+        #   the child doesn't go on running after its caller has gone (as subprocess.run does)
         process.kill()
         process.wait()
         raise
@@ -1426,7 +1514,13 @@ def run_process(
     env=None,
     debug=False,
     logger=None,
+    redact_stdin=False,
 ):
+    """Run command, returning (exit code, output lines).
+
+    With debug, the command, its stdin (up to 80 characters) and its output are logged; pass
+    redact_stdin=True when stdin is a secret (a password, a token) to log only its length.
+    """
     retcode = -1
     output = []
     flat_command = list(flatten(get_iterable(command)))
@@ -1451,9 +1545,15 @@ def run_process(
             output.append("Command {} not found or unable to execute".format(flat_command))
 
     if debug:
+        if stdin and redact_stdin:
+            stdinStr = f"(<{len(stdin)} characters of input not shown>)"
+        elif stdin and isinstance(stdin, str):
+            stdinStr = "({})".format(stdin[:80] + bool(stdin[80:]) * '...')
+        else:
+            stdinStr = "()"
         dbgStr = "{}{} returned {}: {}".format(
             flat_command,
-            "({})".format(stdin[:80] + bool(stdin[80:]) * '...' if (stdin and isinstance(stdin, str)) else ""),
+            stdinStr,
             retcode,
             output,
         )
@@ -1465,7 +1565,9 @@ def run_process(
     if (retcode != 0) and retry and (retry > 0):
         # sleep then retry
         time.sleep(retrySleepSec)
-        return run_process(flat_command, stdout, stderr, stdin, retry - 1, retrySleepSec, cwd, env, debug, logger)
+        return run_process(
+            flat_command, stdout, stderr, stdin, retry - 1, retrySleepSec, cwd, env, debug, logger, redact_stdin
+        )
     else:
         return retcode, output
 

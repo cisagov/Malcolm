@@ -125,6 +125,32 @@ class TestValidationRequired(unittest.TestCase):
         issues = validate_required(self.cfg)
         self.assertNotIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL, _issue_keys(issues))
 
+    def test_secondary_store_requires_a_type(self):
+        # ticked without a type, nothing would be written (OPENSEARCH_SECONDARY empty) and the store
+        #   would be off again after a reload, so Save asks for the type
+        self.cfg.set_value(KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE, True)
+        self.assertEqual(self.cfg.get_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE), "")
+        keys = _issue_keys(validate_required(self.cfg))
+        self.assertIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE, keys)
+        # the URL comes into it only once there's a type
+        self.assertNotIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL, keys)
+
+        self.cfg.set_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE, SearchEngineMode.ELASTICSEARCH_REMOTE.value)
+        keys = _issue_keys(validate_required(self.cfg))
+        self.assertNotIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE, keys)
+        self.assertIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL, keys)
+
+    def test_secondary_store_type_not_required_when_off_or_not_applicable(self):
+        self.assertFalse(self.cfg.get_value(KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE))
+        self.assertNotIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE, _issue_keys(validate_required(self.cfg)))
+
+        # Hedgehog has no secondary document store
+        hedgehog = MalcolmConfig()
+        hedgehog.set_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE, "hedgehog")
+        hedgehog.set_value(KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE, True)
+        self.assertFalse(hedgehog.is_item_visible(KEY_CONFIG_ITEM_SECONDARY_DOCUMENT_STORE))
+        self.assertNotIn(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE, _issue_keys(validate_required(hedgehog)))
+
     # ---------------------- Traefik labels ----------------------
     def test_traefik_labels_require_host_and_resolver(self):
         # Enable Traefik labels
@@ -229,11 +255,11 @@ class TestValidationRequired(unittest.TestCase):
         ):
             self.assertTrue(self.cfg.is_item_visible(key), key)
             self.assertEqual(self.cfg.get_value(key), "", key)
-        self.assertEqual(validate_required(self.cfg), [])
+        self.assertEqual(validate_required(self.cfg, include_admin_account=False), [])
 
         # setting just one of them is fine too
         self.cfg.set_value(KEY_CONFIG_ITEM_PCAP_DIR, "/data/pcap")
-        self.assertEqual(validate_required(self.cfg), [])
+        self.assertEqual(validate_required(self.cfg, include_admin_account=False), [])
 
     # ---------------------- Index/Snapshot directories ----------------------
     def test_index_dirs_optional_when_not_using_defaults_for_malcolm_local(self):

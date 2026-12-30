@@ -18,7 +18,7 @@ from unittest.mock import patch
 from scripts.malcolm_common import UserInterfaceMode
 from scripts.installer.configs.constants.enums import ControlFlow
 
-from scripts.installer.configs.constants.constants import MAIN_MENU_KEYS
+from scripts.installer.configs.constants.constants import MAIN_MENU_ITEM_KEYS
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_CONTAINER_NETWORK_NAME,
     KEY_CONFIG_ITEM_LS_WORKERS,
@@ -29,9 +29,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
 )
 from scripts.installer.configs.constants.installation_item_keys import (
     KEY_INSTALLATION_ITEM_AUTO_TWEAKS,
-    KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY,
-    KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT,
+    KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD,
     KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES,
     KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES,
 )
@@ -63,9 +61,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         # Answers for installation items (booleans with simple dependencies)
         self.install_answers = {
             KEY_INSTALLATION_ITEM_AUTO_TWEAKS: True,
-            KEY_INSTALLATION_ITEM_INSTALL_DOCKER_IF_MISSING: True,
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: True,
-            KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: False,
+            KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: "repository",
             # image source exclusivity: pick one
             KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES: True,
             KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES: False,
@@ -95,7 +91,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         shutil.rmtree(self.tmpdir_tui, ignore_errors=True)
         shutil.rmtree(self.tmpdir_dui, ignore_errors=True)
 
-    def _scripted_prompt(self, ui_mode, config_item, back_label=None, show_preamble=True):
+    def _scripted_prompt(self, ui_mode, config_item, malcolm_config=None, back_label=None, show_preamble=True):
         # Return preselected answers by key when present; otherwise keep current value
         key = getattr(config_item, "key", None)
         if key in self.config_answers:
@@ -114,10 +110,30 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         menu = ConfigurationMenu(
             self.mc_tui,
             self.ctx_tui,
-            main_menu_keys=MAIN_MENU_KEYS,
+            main_menu_keys=MAIN_MENU_ITEM_KEYS,
             ui_mode=UserInterfaceMode.InteractionInput,
         )
+        def menu_ancestors(key):
+            # menu items above key, outermost first (the TUI shows a menu item's children once it's expanded)
+            chain, seen = [], set()
+            parent = getattr(self.mc_tui.get_item(key), "ui_parent", None)
+            while parent and parent not in seen:
+                seen.add(parent)
+                menu_item = self.mc_tui.get_menu_item(parent)
+                if menu_item:
+                    chain.insert(0, parent)
+                    parent = menu_item.ui_parent
+                else:
+                    parent = getattr(self.mc_tui.get_item(parent), "ui_parent", None)
+            return chain
+
         for key in ordered_keys():
+            # expand the enclosing menus by selecting them, as a user would
+            for menu_key in menu_ancestors(key):
+                if not self.mc_tui.is_menu_item_expanded(menu_key):
+                    menu.build_menu()
+                    if menu_key in menu.displayed_keys:
+                        menu._handle_item_selection(menu.displayed_keys.index(menu_key))
             menu.build_menu()
             if key in menu.displayed_keys:
                 idx = menu.displayed_keys.index(key)
@@ -142,7 +158,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         menu = DialogConfigurationMenu(
             self.mc_dui,
             self.ctx_dui,
-            MAIN_MENU_KEYS,
+            MAIN_MENU_ITEM_KEYS,
             ui_mode=UserInterfaceMode.InteractionDialog,
         )
 
@@ -263,8 +279,7 @@ class TestUIParityDrivenPrompts(unittest.TestCase):
         # Installation answers remain meaningful but not env-affecting
         self.install_answers.update(
             {
-                KEY_INSTALLATION_ITEM_TRY_DOCKER_REPOSITORY: False,
-                KEY_INSTALLATION_ITEM_TRY_DOCKER_CONVENIENCE_SCRIPT: False,
+                KEY_INSTALLATION_ITEM_DOCKER_INSTALL_METHOD: "skip",
                 KEY_INSTALLATION_ITEM_PULL_MALCOLM_IMAGES: False,
                 KEY_INSTALLATION_ITEM_LOAD_MALCOLM_IMAGES: False,
             }

@@ -16,7 +16,7 @@ from scripts.malcolm_common import (
 )
 from scripts.installer.ui.shared.menu_builder import ValueFormatter
 from scripts.installer.ui.shared.store_view_model import build_rows_from_items, build_child_map
-from scripts.installer.ui.shared.prompt_utils import prompt_config_item_value
+from scripts.installer.ui.shared.prompt_utils import confirm_exit_without_saving, prompt_config_item_value
 from scripts.installer.ui.shared.labels import installation_item_display_label
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_RUNTIME_BIN,
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 
 BACK_LABEL = "Back"
+EXIT_LABEL = "Exit"
 
 
 class DialogInstallationMenu:
@@ -86,7 +87,9 @@ class DialogInstallationMenu:
             item = self.ctx.items.get(key)
             if not item:
                 continue
-            current = ValueFormatter.format_config_value(item.label, item.get_value())
+            current = ValueFormatter.format_config_value(
+                item.label, item.get_value(), secret=getattr(item, "is_password", False)
+            )
             desc = str(current)
             rb = (self.mc.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "").lower()
             tag = installation_item_display_label(key, item.label or key, rb)
@@ -125,12 +128,19 @@ class DialogInstallationMenu:
                     prompt,
                     choices=choices,
                     uiMode=self.ui_mode,
-                    extraLabel=(None if parent_key is None else BACK_LABEL),
+                    # one way out: Back in a submenu, Exit at the top (Esc does the same)
+                    cancelLabel=(EXIT_LABEL if parent_key is None else BACK_LABEL),
+                    selectOnEnter=True,
                 )
             except DialogBackException:
                 return True
             except DialogCanceledException:
-                return False
+                # Esc/Cancel in a submenu goes back a level, as Back does; at the top it asks first
+                if parent_key is not None:
+                    return True
+                if confirm_exit_without_saving(self.ui_mode):
+                    return False
+                continue
 
             mapped = tag_map.get(result, "")
             if mapped == "SEP":

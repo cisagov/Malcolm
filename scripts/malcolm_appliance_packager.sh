@@ -164,19 +164,42 @@ if "$MKDIR" "$DESTDIR"; then
   git ls-files ./strelka/config | rsync -R --files-from=- ./ "$DESTDIR/"
   "$CP" $VERBOSE ./scripts/tx-rx-secure.sh "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/control.py "$DESTDIR/scripts/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$DESTDIR/scripts/"
 
   # these scripts go in both the tarball and the run path
   "$CP" $VERBOSE ./scripts/install.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/install.py "$RUN_PATH/"
   git ls-files ./scripts/installer | rsync -R --files-from=- ./ "$DESTDIR/"
-  "$RM" -rf "$DESTDIR/shared/tests" "$DESTDIR/scripts/installer/ui/gui"
   pushd "./scripts" >/dev/null 2>&1
   git ls-files ./installer | rsync -R --files-from=- ./ "$RUN_PATH/"
-  "$RM" -rf "$RUN_PATH/shared/tests" "$RUN_PATH/installer/ui/gui"
   popd >/dev/null 2>&1
+
+  # the installer's GUI shows the Malcolm and Hedgehog logos and uses their favicon.ico files as
+  #   its window icon; it looks for them in docs/images, which isn't packaged, and then in
+  #   installer/ui/gui/assets, so put copies there
+  for GUI_ASSETS_DIR in "$DESTDIR/scripts/installer/ui/gui/assets" "$RUN_PATH/installer/ui/gui/assets"; do
+    "$MKDIR" $VERBOSE -p "$GUI_ASSETS_DIR"
+    for LOGO in ./docs/images/icon/icon.png \
+                ./docs/images/icon/icon_dark.png \
+                ./docs/images/hedgehog/logo/hedgehog-color-large.png \
+                ./docs/images/hedgehog/logo/hedgehog-color.png; do
+      if [[ -f "$LOGO" ]]; then
+        "$CP" $VERBOSE "$LOGO" "$GUI_ASSETS_DIR/"
+      fi
+    done
+    # the window icons (renamed, since both are favicon.ico)
+    if [[ -f ./docs/images/favicon/favicon.ico ]]; then
+      "$CP" $VERBOSE ./docs/images/favicon/favicon.ico "$GUI_ASSETS_DIR/malcolm-favicon.ico"
+    fi
+    if [[ -f ./docs/images/hedgehog/logo/favicon.ico ]]; then
+      "$CP" $VERBOSE ./docs/images/hedgehog/logo/favicon.ico "$GUI_ASSETS_DIR/hedgehog-favicon.ico"
+    fi
+  done
 
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/malcolm_common.py "$RUN_PATH/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$DESTDIR/scripts/"
+  "$CP" $VERBOSE ./scripts/malcolm_auth.py "$RUN_PATH/"
   "$CP" $VERBOSE ./scripts/malcolm_constants.py "$DESTDIR/scripts/"
   "$CP" $VERBOSE ./scripts/malcolm_constants.py "$RUN_PATH/"
   "$CP" $VERBOSE ./scripts/malcolm_utils.py "$DESTDIR/scripts/"
@@ -191,10 +214,12 @@ if "$MKDIR" "$DESTDIR"; then
   "$LN" -sf ./control.py logs
   "$LN" -sf ./control.py netbox-backup
   "$LN" -sf ./control.py netbox-restore
+  "$LN" -sf ./control.py netbox-fetch-plugin-requirements
   "$LN" -sf ./control.py restart
   "$LN" -sf ./control.py start
   "$LN" -sf ./control.py status
   "$LN" -sf ./control.py stop
+  "$LN" -sf ./control.py transfer_certs
   "$LN" -sf ./control.py wipe
   "$LN" -sf ./install.py configure
   popd >/dev/null 2>&1
@@ -237,6 +262,8 @@ if "$MKDIR" "$DESTDIR"; then
 
   echo ""
   echo "To install and configure Malcolm, run install.py" | "$TEE" -a "$README"
+  echo "  install.py needs these next to it: the installer/ directory, malcolm_common.py," | "$TEE" -a "$README"
+  echo "  malcolm_constants.py and malcolm_utils.py (and the Malcolm .tar.gz to install)" | "$TEE" -a "$README"
   echo "" | "$TEE" -a "$README"
   echo "To start, stop, restart, etc. Malcolm:" | "$TEE" -a "$README"
   echo "  Use the control scripts in the \"scripts/\" directory:" | "$TEE" -a "$README"
@@ -246,6 +273,7 @@ if "$MKDIR" "$DESTDIR"; then
   echo "   - logs        (monitor Malcolm logs)" | "$TEE" -a "$README"
   echo "   - wipe        (stop Malcolm and clear its database)" | "$TEE" -a "$README"
   echo "   - auth_setup  (change authentication-related settings)" | "$TEE" -a "$README"
+  echo "   - transfer_certs  (send or receive client certificates for log forwarding)" | "$TEE" -a "$README"
   echo "" | "$TEE" -a "$README"
   echo "Malcolm services can be accessed at https://<IP or hostname>/" | "$TEE" -a "$README"
 

@@ -52,6 +52,7 @@ unset CROC_RELAY
 unset CROC_RELAY6
 unset CROC_PASS
 unset SOCKS5_PROXY
+export CROC_NO_UPDATE_CHECK=1
 
 ###############################################################################
 # show script usage
@@ -254,7 +255,9 @@ function _filter_croc_output {
         -e '/^A newer croc version is available:/d' \
         -e '\|^Run: curl https://getcroc\.com \| bash$|d' \
         -e '/^Or open:$/d' \
-        -e '\|^[[:space:]]*https://getcroc\.com/\?code=|d'
+        -e '\|^[[:space:]]*https://getcroc\.com/\?code=|d' \
+        -e '/^\+-+\+[[:space:]]*$/d' \
+        -e '/^\|[[:space:]].*[[:space:]]\|[[:space:]]*$/d'
 }
 
 ###############################################################################

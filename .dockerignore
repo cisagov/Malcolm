@@ -1,6 +1,8 @@
 **/*-build.log
 **/*.crt
 **/*.iso
+**/*.img
+**/*.img.xz
 **/*.key
 **/*.env
 **/*.pem
@@ -9,12 +11,15 @@
 **/__pycache__
 **/.ldap_config_defaults
 **/htpasswd
+**/hedgehog*.log
+**/malcolm*.log
 **/malcolm_*images.tar.gz
 **/malcolm_*images.tar.xz
 **/malcolm_netbox_backup_*.psql.gz
 **/.envrc
 **/.direnv
 **/.opensearch*.curlrc
+**/.venv
 .configured
 .os-info
 .trigger_workflow_build
@@ -52,5 +57,8 @@ netbox/media
 netbox/custom-plugins
 netbox/custom-scripts
 zeek/custom
+dashboards/custom-plugins/*/target
+dashboards/custom-plugins/*/node_modules
+dashboards/custom-plugins/*/dist
 logstash/maps/otkb_fixture.json
 filescan/python-filescan/filescan/strelka/proto/strelka_pb2*

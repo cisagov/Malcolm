@@ -83,7 +83,7 @@ As the product of Malcolm's workflow runs are container images pushed to GitHub'
 
 ![Repository packages](./images/screenshots/github-repo-packages.png)
 
-Clicking on a package name will show details about that package. Note that most Malcolm container images are built with two tags, one for x86-64 platforms tagged with the branch name (`main`) and another for arm64 platforms tagged with the branch name and `-arm64` (`main-arm64`).
+Clicking on a package name will show details about that package. Most Malcolm container images carry three tags. The branch name (`main`) is a multi-architecture manifest list that covers both x86-64 and arm64, so `docker pull` on either kind of machine gets the right image. The other two tags, the branch name with `-amd64` (`main-amd64`) and with `-arm64` (`main-arm64`), are the single-architecture images that the manifest list points to.
 
 ![Package details](./images/screenshots/github-package-details.png)
 
@@ -102,7 +102,9 @@ These triggers may be modified according to the users' needs.
 
 ### Platforms
 
-Each container build workflow actually runs two paths in parallel: one for building and pushing the x86-64 images and one for building and pushing the arm64 images. As of the writing of this document, [Arm-based Linux runners](https://github.blog/changelog/2024-06-03-actions-arm-based-linux-and-windows-runners-are-now-in-public-beta/) are not yet publicly available (but are expected to be offered for open source and personal accounts by the end of 2024). For this reason, the arm64 builds are emulated with [QEMU](https://github.com/marketplace/actions/docker-setup-qemu). These emulated builds take *much* longer than their native x86-64 counterparts. Users who do not need the arm64 images may comment out that platform (by adding a `#` to the beginning of its line) under `jobs.docker.strategy.matrix.platform` in the workflow YML file.
+Each container build workflow runs a build job for each architecture in parallel, x86-64 on an `ubuntu-24.04` runner and arm64 on an `ubuntu-24.04-arm` runner, so both builds are native. Each of those jobs pushes its image with an architecture suffix on the tag (e.g., `main-amd64` and `main-arm64`). When both have succeeded, a `manifest` job runs `docker buildx imagetools create` to publish the multi-architecture manifest list under the plain branch tag (e.g., `main`). If either architecture's build fails, the `manifest` job does not run and the plain branch tag keeps pointing at the previous successful build.
+
+Users who do not need the arm64 images may remove the arm64 entry under `jobs.docker.strategy.matrix.include` in [`docker-build-push-scan.yml`]({{ site.github.repository_url }}/tree/{{ site.github.build_revision }}/.github/workflows/docker-build-push-scan.yml) and the matching `-arm64` source line in its `manifest` job.
 
 ## <a name="convenience-scripts-for-development"></a>Convenience scripts for development
 
@@ -129,6 +131,8 @@ $ ./scripts/github_image_helper.sh
 3   GithubTriggerPackagesBuild
 4   PullAndTagGithubWorkflowImages
 5   PullAndTagGithubWorkflowISOImages
+6   PushGithubWorkflowImages
+7   PushGithubWorkflowISOImages
 ```
 
 These menu options are described below:
@@ -138,13 +142,17 @@ These menu options are described below:
 1. ExtractAndLoadImagesFromGithubWorkflowBuildISO
     * This option extracts and loads the Malcolm container images (built from the user's Malcolm fork) that were embedded into the file system of the Malcolm installer ISO wrapper container image.
 2. ExtractISOsFromGithubWorkflowBuilds
-    * This option extracts the ISO 9660 image files for the Malcolm and Hedgehog Linux installer ISOs from their respective wrapper container images, and writes these files (with the `.iso` extension) to the local file system.
+    * This option extracts the ISO 9660 image files for the Malcolm and Hedgehog Linux installer ISOs from their respective wrapper container images, and writes these files (with the `.iso` extension) to the local file system. It also extracts the Hedgehog Linux Raspberry Pi images (with the `.img.xz` extension) from their wrapper container images, one for each Raspberry Pi model and Debian release in the build matrix of [hedgehog-raspi-build-docker-wrap-push-ghcr.yml]({{ site.github.repository_url }}/tree/{{ site.github.build_revision }}/.github/workflows/hedgehog-raspi-build-docker-wrap-push-ghcr.yml) (e.g., `hedgehog-{{ site.malcolm.version }}_raspi_4_trixie.img.xz`).
 3. GithubTriggerPackagesBuild
     * This option will trigger a [repository dispatch](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#repository_dispatch) via the [GitHub API](https://docs.github.com/en/rest/actions/workflows?apiVersion=2022-11-28#create-a-workflow-dispatch-event) using `curl`. In order for this operation to work, an environment variable named `GITHUB_OAUTH_TOKEN` must be defined containing a [personal access token](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api?apiVersion=2022-11-28#basic-authentication) created for your GitHub user account with the "Actions (write)" repository permission.
 4. PullAndTagGithubWorkflowImages
     * This option will pull latest Malcolm container images (excluding the installer ISO wrapper container images) from ghcr.io for the user's Malcolm fork, and re-tag them with `ghcr.io/idaholab` and the current Malcolm version (e.g., `{{ site.malcolm.version }}`) so that they may be run without modifying the local `docker-compose.yml` file. This is probably the option users will select most often. Note that this is different from the action performed in steps 1 and 0 above: this pulls the images directly from the container registry, it does **not** extract them from the Malcolm installer ISO wrapper container image.
 5. PullAndTagGithubWorkflowISOImages
     * This option will pull latest Malcolm installer ISO wrapper container images from ghcr.io for the user's Malcolm fork, and re-tag them with `ghcr.io/idaholab` and the current Malcolm version (e.g., `{{ site.malcolm.version }}`).
+6. PushGithubWorkflowImages
+    * This option publishes the Malcolm container images (excluding the installer ISO wrapper container images) built by the user's Malcolm fork under `ghcr.io/idaholab` with the current Malcolm version (e.g., `ghcr.io/romeogdetlevjr/malcolm/zeek:main` becomes `ghcr.io/idaholab/malcolm/zeek:{{ site.malcolm.version }}`). It copies each multi-architecture manifest list registry-to-registry, so nothing is pulled locally and both architectures stay under the one tag. Before copying anything it checks that every image has both `linux/amd64` and `linux/arm64`, and if any image is missing one it pushes nothing. It requires `jq`, a `docker login ghcr.io` with permission to push to the destination, and either `docker buildx` or [skopeo](https://github.com/containers/skopeo). Set `MALCOLM_RELEASE_OWNER` to publish somewhere other than `idaholab`. This is used when [preparing a release](contributing-release-prep.md#ReleasePrep).
+7. PushGithubWorkflowISOImages
+    * This option does the same as option 6 for the Malcolm and Hedgehog Linux installer ISO wrapper container images and the Hedgehog Linux Raspberry Pi wrapper container images.
     
 The script can also be run non-interactively by specifying the option number on the command line (e.g., `./scripts/github_image_helper.sh 4`).
 
@@ -164,12 +172,14 @@ $ ./scripts/github_image_helper.sh
 3   GithubTriggerPackagesBuild
 4   PullAndTagGithubWorkflowImages
 5   PullAndTagGithubWorkflowISOImages
+6   PushGithubWorkflowImages
+7   PushGithubWorkflowISOImages
 Operation:3
 GithubTriggerPackagesBuild
 Issuing repository_dispatch on romeogdetlevjr/Malcolm
 ```
 
-The user would then wait for about 45 minutes for the workflows to complete. These may be monitored at `https://github.com/username/malcolm/actions`, with an `is:in_progress` filter to only show the workflows that are still executing. Remember that the arm64 builds will take much longer than the x86-64 builds; users working in an x86-64 environment may check on the status of a particular running workflow and know that it's safe to continue if the `linux/amd64` job is complete even if the `linux/arm64` job is still running.
+The user would then wait for about 45 minutes for the workflows to complete. These may be monitored at `https://github.com/username/malcolm/actions`, with an `is:in_progress` filter to only show the workflows that are still executing. A workflow's images are ready to pull once its `manifest` job has finished, since that is the step that updates the plain branch tag the helper script pulls.
 
 Once all the workflows are finished, the containers may be pulled:
 
@@ -181,6 +191,8 @@ $ ./scripts/github_image_helper.sh
 3   GithubTriggerPackagesBuild
 4   PullAndTagGithubWorkflowImages
 5   PullAndTagGithubWorkflowISOImages
+6   PushGithubWorkflowImages
+7   PushGithubWorkflowISOImages
 Operation:4
 PullAndTagGithubWorkflowImages
 Pulling images from ghcr.io/romeogdetlevjr (main) and tagging as {{ site.malcolm.version }}...

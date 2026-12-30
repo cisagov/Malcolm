@@ -204,24 +204,46 @@ PYCODE
   cp ./.envrc.example "$MALCOLM_DEST_DIR/.envrc.example"
   cp ./scripts/install.py "$MALCOLM_DEST_DIR/scripts/"
   cp -r ./scripts/installer/ "$MALCOLM_DEST_DIR/scripts/"
-  rm -rf "$MALCOLM_DEST_DIR/shared/tests" "$MALCOLM_DEST_DIR/scripts/installer/ui/gui"
+  # the installer's GUI shows the Malcolm and Hedgehog logos and uses their favicon.ico files as
+  #   its window icon; it looks for them in docs/images, which isn't copied here, and then in
+  #   installer/ui/gui/assets, so put copies there
+  mkdir -p "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
+  for LOGO in ./docs/images/icon/icon.png \
+              ./docs/images/icon/icon_dark.png \
+              ./docs/images/hedgehog/logo/hedgehog-color-large.png \
+              ./docs/images/hedgehog/logo/hedgehog-color.png; do
+    if [[ -f "$LOGO" ]]; then
+      cp "$LOGO" "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/"
+    fi
+  done
+  # the window icons (renamed, since both are favicon.ico)
+  if [[ -f ./docs/images/favicon/favicon.ico ]]; then
+    cp ./docs/images/favicon/favicon.ico "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/malcolm-favicon.ico"
+  fi
+  if [[ -f ./docs/images/hedgehog/logo/favicon.ico ]]; then
+    cp ./docs/images/hedgehog/logo/favicon.ico "$MALCOLM_DEST_DIR/scripts/installer/ui/gui/assets/hedgehog-favicon.ico"
+  fi
   cp ./scripts/tx-rx-secure.sh "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/control.py "$MALCOLM_DEST_DIR/scripts/"
+  cp ./scripts/malcolm_auth.py "$MALCOLM_DEST_DIR/scripts/"
   pushd "$MALCOLM_DEST_DIR/scripts/" >/dev/null 2>&1
   ln -s ./control.py auth_setup
   ln -s ./control.py logs
   ln -s ./control.py netbox-backup
   ln -s ./control.py netbox-restore
+  ln -s ./control.py netbox-fetch-plugin-requirements
   ln -s ./control.py restart
   ln -s ./control.py start
   ln -s ./control.py status
   ln -s ./control.py stop
+  ln -s ./control.py transfer_certs
   ln -s ./control.py wipe
   ln -s ./install.py configure
   popd >/dev/null 2>&1
   cp ./config/*.example "$MALCOLM_DEST_DIR/config/"
   cp ./config/*.yml "$MALCOLM_DEST_DIR/config/"
   cp ./scripts/malcolm_common.py "$MALCOLM_DEST_DIR/scripts/"
+  cp ./scripts/malcolm_auth.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/malcolm_constants.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/malcolm_utils.py "$MALCOLM_DEST_DIR/scripts/"
   cp ./scripts/package_zeek_logs.sh "$MALCOLM_DEST_DIR/scripts/"
@@ -320,7 +342,7 @@ PYCODE
 
   chown -R root:root ./config/includes.chroot/usr/share/images \
                      ./config/includes.chroot/usr/share/icons \
-                     /etc/xdg/autostart
+                     ./config/includes.chroot/etc/xdg/autostart
 
   mkdir -p ./config/includes.installer
   cp -v ./config/includes.binary/install/* ./config/includes.installer/

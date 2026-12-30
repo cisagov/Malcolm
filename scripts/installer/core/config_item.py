@@ -11,10 +11,35 @@ for all Malcolm configuration items.
 """
 
 from dataclasses import dataclass, field, InitVar
-from typing import Any, Callable, Optional, Tuple, Union
+from typing import Any, Callable, List, Optional, Tuple, Union
 
 from scripts.malcolm_constants import WidgetType
 from scripts.installer.utils.logger_utils import InstallerLogger
+
+# ConfigItem.metadata keys for secrets
+# - META_CONFIRM_ENTRY: a new value is typed twice (password confirmation)
+META_CONFIRM_ENTRY = "confirm_entry"
+# - META_WRITE_ONLY: the stored value can't be read back (e.g., only a hash is kept). The item's value
+#   is a new value to store, blank meaning "keep what's stored". It's never loaded or exported; the
+#   value of this key names the .env variable whose presence means something is stored.
+META_WRITE_ONLY = "write_only_stored_env_var"
+# - META_ONE_SHOT: a request for this run only (e.g., regenerate a certificate). Never loaded from or
+#   written to .env files, and never exported; a settings file can still ask for it.
+META_ONE_SHOT = "one_shot"
+# - META_CONFIRM_ENABLE: callable(malcolm_config) -> message or None. Turning the (checkbox) setting
+#   on asks the user to confirm with this message, when there is one.
+META_CONFIRM_ENABLE = "confirm_enable"
+
+
+# - META_ACTION: {"label": str, "run": callable(malcolm_config, overrides) -> (succeeded, message)}, an
+#   action offered with the setting (e.g., testing a connection with the credentials just entered).
+#   overrides maps setting keys to values entered but not yet set.
+META_ACTION = "action"
+
+
+def is_not_exported(item) -> bool:
+    """Write-only and one-shot items aren't part of an exported configuration."""
+    return bool(item.metadata.get(META_WRITE_ONLY) or item.metadata.get(META_ONE_SHOT))
 
 
 @dataclass
@@ -56,6 +81,7 @@ class ConfigItem:
     accept_blank: bool = False
     widget_type: WidgetType = None
     metadata: dict = field(default_factory=dict)
+    sort_priority: Optional[int] = None
 
     # Use InitVar to accept `question` in __init__ but store internally as _question
     question: InitVar[Union[str, Callable[[], Any]]] = ""
@@ -68,8 +94,11 @@ class ConfigItem:
         self.is_modified = False
         self._question = question
 
-        # if the UI metadata declares a password widget we treat the field as a password
-        if not self.is_password and self.metadata.get("widget_type") == "password":
+        # a password widget (or UI metadata declaring one) makes the field a password, so the
+        # TUI/DUI prompt masks it too, not just the GUI
+        if not self.is_password and (
+            self.widget_type == WidgetType.PASSWORD or self.metadata.get("widget_type") == "password"
+        ):
             self.is_password = True
 
     def set_visible(self, visible: bool):
@@ -147,11 +176,14 @@ def str_to_list(s):
 class ListOfStringsConfigItem(ConfigItem):
     """Custom ConfigItem that converts comma-separated strings to lists of strings"""
 
+    def _to_list(self, value: Any) -> List[str]:
+        return str_to_list(value)
+
     def set_value(self, value: Any) -> Tuple[bool, str]:
         """Set and validate a new value, with automatic string-to-list conversion."""
 
         # Convert string input to list if needed
-        converted_value = str_to_list(value)
+        converted_value = self._to_list(value)
 
         # Now validate the converted value
         if self.validator:
@@ -169,3 +201,12 @@ class ListOfStringsConfigItem(ConfigItem):
         self.is_modified = True
         self.value = converted_value
         return True, ""
+
+
+class WordListConfigItem(ListOfStringsConfigItem):
+    """A list of single words (e.g., user names), typed separated by commas, spaces or both:
+    "vagrant analyst", "vagrant,analyst" and "vagrant, analyst" are all [vagrant, analyst]."""
+
+    def _to_list(self, value: Any) -> List[str]:
+        return [word for item in str_to_list(value) for word in str(item).split()]
+

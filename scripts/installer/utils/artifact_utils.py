@@ -6,19 +6,17 @@
 """Resolve and handle Malcolm tarball/image artifacts during early setup."""
 
 from typing import Optional, Tuple
-from scripts.malcolm_common import UserInterfaceMode
 import os
 
 from scripts.installer.utils.logger_utils import InstallerLogger
 from scripts.installer.utils.file_utils import (
     detect_malcolm_and_image_files,
-    extract_image_files,
     extract_malcolm_tarball,
     validate_image_archive,
     validate_malcolm_tarball,
 )
-from scripts.installer.configs.constants.configuration_item_keys import KEY_CONFIG_ITEM_RUNTIME_BIN
 from scripts.installer.configs.constants.enums import InstallerResult
+from scripts.malcolm_common import DialogCanceledException
 
 
 def _ask_yes_no(ui_impl, question: str, default: bool) -> bool:
@@ -26,6 +24,8 @@ def _ask_yes_no(ui_impl, question: str, default: bool) -> bool:
         if ui_impl is None:
             return default
         return bool(ui_impl.ask_yes_no(question, default=default))
+    except DialogCanceledException:
+        raise  # the user cancelled: stop, rather than carry on with the default
     except Exception:
         return default
 
@@ -36,8 +36,23 @@ def _ask_string(ui_impl, prompt: str, default: str) -> str:
             return default
         value = ui_impl.ask_string(prompt, default)
         return value or default
+    except DialogCanceledException:
+        raise  # the user cancelled: stop, rather than carry on with the default
     except Exception:
         return default
+
+
+def _ask_install_path(ui_impl, install_path: str) -> str:
+    """Ask where to install Malcolm (a folder that doesn't exist yet); the default if left blank.
+
+    A cancel (DialogCanceledException) passes through: it ends the installation.
+    """
+    ask = getattr(ui_impl, "ask_new_directory", None)
+    if callable(ask):
+        answer = ask("Enter installation path for Malcolm", install_path)
+    else:
+        answer = ui_impl.ask_string(f"Enter installation path for Malcolm [{install_path}]", install_path)
+    return answer or install_path
 
 
 def _default_install_path(orig_path: str) -> str:
@@ -73,27 +88,20 @@ def _perform_artifact_handling(
     ui_impl,
     orig_path: str,
 ) -> Tuple[bool, Optional[str]]:
+    """Extract the Malcolm tarball. A chosen images archive isn't loaded here: Docker may not be
+    installed yet, so the installation steps load it once it is (see perform_docker_operations)."""
     if control_flow.should_write_files():
         ok, cfg_dir = extract_malcolm_tarball(mpath, install_path) if mpath else (True, None)
         if not ok:
             InstallerLogger.error("Failed to process Malcolm tarball. Aborting.")
             raise SystemExit(1)
-        if ipath:
-            runtime_bin = malcolm_config.get_value(KEY_CONFIG_ITEM_RUNTIME_BIN) or "docker"
-            InstallerLogger.info("Loading container images from archive... This may take several minutes.")
-            try:
-                if ui_impl is not None and ui_impl.ui_mode == UserInterfaceMode.InteractionDialog:
-                    ui_impl.display_message("Loading container images from archive... This may take several minutes.")
-            except Exception:
-                pass
-            extract_image_files(ipath, install_path if mpath else orig_path, runtime_bin)
         InstallerLogger.end("INSTALLER", InstallerResult.SUCCESS, "Package handling completed")
         return True, cfg_dir
     else:
         if mpath:
             InstallerLogger.info(f"Dry run: would extract Malcolm tarball {os.path.basename(mpath)} to {install_path}")
         if ipath:
-            InstallerLogger.info(f"Dry run: would extract image archive {os.path.basename(ipath)}")
+            InstallerLogger.info(f"Dry run: would load container images from {os.path.basename(ipath)} during installation")
         InstallerLogger.end(
             "INSTALLER",
             InstallerResult.SKIPPED,
@@ -140,13 +148,19 @@ def decide_and_handle_artifacts(
     ):
         cli_i = ""
 
+    # the installer a packaged one handed off to (see install.py): the tarball is extracted and any
+    #   images archive was already chosen (passed as its path), so nothing more is looked for or asked
+    if ignore_cli_m:
+        ifile = cli_i if (cli_i and os.path.isfile(cli_i)) else None
+        if ifile:
+            _, ifile = _validate_artifacts_or_exit(None, ifile, False)
+        return False, None, ifile, None, None
+
     # Split flows by whether CLI values were provided
     if cli_m or cli_i:
         return _handle_cli_artifacts(parsed_args, ui_impl, malcolm_config, control_flow, orig_path, cli_m, cli_i)
 
-    return _handle_detected_artifacts(
-        parsed_args, ui_impl, malcolm_config, control_flow, orig_path, ignore_cli_m=ignore_cli_m
-    )
+    return _handle_detected_artifacts(parsed_args, ui_impl, malcolm_config, control_flow, orig_path)
 
 
 def _validate_cli_paths(cli_m: Optional[str], cli_i: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
@@ -175,23 +189,16 @@ def _maybe_offer_complementary_artifacts(
             # Offer tarball; if accepted, ensure we have an install path
             if parsed_args.non_interactive:
                 mfile = det_m[0]
-            else:
-                if _ask_yes_no(
-                    ui_impl,
-                    f"Found Malcolm tarball: {os.path.basename(det_m[0])}. Use this file?",
-                    default=True,
-                ):
-                    mfile = det_m[0]
-                    if not parsed_args.non_interactive:
-                        install_path = _ask_string(
-                            ui_impl,
-                            f"Enter installation path for Malcolm [{install_path}]",
-                            install_path,
-                        )
+            elif ui_impl.ask_yes_no(
+                f"Found Malcolm tarball: {os.path.basename(det_m[0])}. Use this file?",
+                default=True,
+            ):
+                mfile = det_m[0]
+                if not parsed_args.non_interactive:
+                    install_path = _ask_install_path(ui_impl, install_path)
         if (mfile and not ifile) and det_i:
             # Offer image file after path has been chosen
-            if not parsed_args.non_interactive and _ask_yes_no(
-                ui_impl,
+            if not parsed_args.non_interactive and ui_impl.ask_yes_no(
                 f"Found container images file: {os.path.basename(det_i[0])}. Use this file?",
                 default=True,
             ):
@@ -213,16 +220,15 @@ def _handle_cli_artifacts(
     # Front-load install path prompt first when a tarball is involved.
     install_path = _default_install_path(orig_path)
     if mfile and not parsed_args.non_interactive:
-        install_path = _ask_string(
-            ui_impl,
-            f"Enter installation path for Malcolm [{install_path}]",
-            install_path,
-        )
+        install_path = _ask_install_path(ui_impl, install_path)
 
     mfile, ifile, install_path = _maybe_offer_complementary_artifacts(mfile, ifile, parsed_args, ui_impl, install_path)
 
     # validate and handle
     mfile, ifile = _validate_artifacts_or_exit(mfile, ifile, bool(cli_i))
+    if not mfile:
+        # only an images archive, asked for by name: loaded by the installation steps
+        return False, None, ifile, None, None
     handled, cfg_override = _perform_artifact_handling(
         mfile,
         ifile,
@@ -241,35 +247,26 @@ def _handle_detected_artifacts(
     malcolm_config,
     control_flow,
     orig_path: str,
-    ignore_cli_m: bool = False,
 ) -> Tuple[bool, Optional[str], Optional[str], Optional[str], Optional[str]]:
     # 2) Neither provided via CLI: detect and prompt early
     mal_files, img_files = _detect_files_or_exit()
-    if ignore_cli_m:
-        mal_files = []
 
     # Offer tarball first; if accepted, offer images once; then fast-path
     if mal_files:
-        if parsed_args.non_interactive or _ask_yes_no(
-            ui_impl,
+        if parsed_args.non_interactive or ui_impl.ask_yes_no(
             f"Found Malcolm tarball: {os.path.basename(mal_files[0])}. Use this file?",
             default=True,
         ):
             mfile = mal_files[0]
             install_path = _default_install_path(orig_path)
             if not parsed_args.non_interactive:
-                install_path = _ask_string(
-                    ui_impl,
-                    f"Enter installation path for Malcolm [{install_path}]",
-                    install_path,
-                )
+                install_path = _ask_install_path(ui_impl, install_path)
 
             ifile = None
             if img_files and parsed_args.non_interactive:
                 ifile = img_files[0]
             elif img_files and not parsed_args.non_interactive:
-                if _ask_yes_no(
-                    ui_impl,
+                if ui_impl.ask_yes_no(
                     f"Found container images file: {os.path.basename(img_files[0])}. Use this file?",
                     default=True,
                 ):
@@ -282,22 +279,6 @@ def _handle_detected_artifacts(
             )
             return handled, mfile, ifile, install_path, cfg_override
 
-    # If user declined tarball (or none found) but an images archive is present,
-    # offer to load images independently.
-    if img_files:
-        if parsed_args.non_interactive or _ask_yes_no(
-            ui_impl,
-            f"Found container images file: {os.path.basename(img_files[0])}. Use this file?",
-            default=True,
-        ):
-            mfile = None
-            ifile = img_files[0]
-            # validate and handle (no install path needed for images-only)
-            _, ifile = _validate_artifacts_or_exit(mfile, ifile, False)
-            handled, cfg_override = _perform_artifact_handling(
-                mfile, ifile, orig_path, control_flow, malcolm_config, ui_impl, orig_path
-            )
-            return handled, mfile, ifile, None, cfg_override
-
-    # Nothing handled
+    # an images archive goes with a Malcolm tarball: one found without it (declined, or none found)
+    #   isn't offered on its own
     return False, None, None, None, None

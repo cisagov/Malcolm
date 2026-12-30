@@ -23,9 +23,24 @@ The `build.sh` script can build Malcolm's images from scratch. See [Building fro
 
 ### Initial configuration
 
-The scripts to control Malcolm require Python 3.9 or higher. The [`install.py`](malcolm-config.md#ConfigAndTuning) script requires the [dotenv](https://github.com/theskumar/python-dotenv), [requests](https://docs.python-requests.org/en/latest/) and [ruamel.yaml](https://yaml.dev/doc/ruamel.yaml/) modules for Python 3, and will make use of the [pythondialog](https://pythondialog.sourceforge.io/) module for user interaction (on Linux) if it is available.
+The scripts to control Malcolm require Python 3.9 or higher. The [`install.py`](malcolm-config.md#ConfigAndTuning) script requires the [dotenv](https://github.com/theskumar/python-dotenv), [requests](https://docs.python-requests.org/en/latest/) and [ruamel.yaml](https://yaml.dev/doc/ruamel.yaml/) modules for Python 3 (listed, with the optional [cryptography](https://cryptography.io/) module used to encrypt [settings files](authsetup.md#CommandLineConfig), in [`scripts/installer/requirements.txt`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/scripts/installer/requirements.txt)).
 
-You must run [`auth_setup`](authsetup.md#AuthSetup) prior to pulling Malcolm's images. You should also ensure your system configuration and Malcolm settings are tuned by running `./scripts/install.py` and `./scripts/configure` (see [The Malcolm installation menu](ubuntu-install-example.md#InstallMenu) and [Malcolm Configuration Menu Items](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfigItems)).
+`install.py` (which `./scripts/configure` and `./scripts/auth_setup` also run) shows its settings in a graphical user interface (GUI) when it can. Otherwise it uses a dialog-based interface if the [pythondialog](https://pythondialog.sourceforge.io/) module and the `dialog` program are available (on Linux), or else a plain terminal interface. The `--gui`, `--dui`, and `--tui` options choose one explicitly, and `--maximize` starts the GUI's window maximized. The GUI needs:
+
+* a desktop display (on Linux, `DISPLAY` or `WAYLAND_DISPLAY` must be set; the GUI isn't used over SSH without X forwarding)
+* Python's tkinter module, which comes with Python's own build rather than from `pip` (on Debian and Ubuntu, the `python3-tk` package; with Homebrew on macOS, the `python-tk@3.X` formula matching the Python version)
+* the [customtkinter](https://customtkinter.tomschimansky.com/) and [Pillow](https://python-pillow.org/) modules, listed in [`scripts/installer/requirements-gui.txt`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/scripts/installer/requirements-gui.txt)
+
+Since many Linux distributions don't package customtkinter and don't allow `pip` to install into the system's Python, the simplest way to install the GUI's modules is a virtual environment named `.venv` in the Malcolm directory. Malcolm's scripts use the modules installed there automatically, without it being activated and even when they're run with `sudo` (the installer's other modules can go there too, with `-r ./scripts/installer/requirements.txt`):
+
+```
+$ python3 -m venv ./.venv
+$ ./.venv/bin/python3 -m pip install -r ./scripts/installer/requirements-gui.txt
+```
+
+Create the virtual environment with the same `python3` that runs Malcolm's scripts; the scripts skip a virtual environment made by a different Python version and say how to recreate it. If `sudo ./scripts/install.py` can't open the desktop's display as root, it falls back to the dialog-based or terminal interface; `./scripts/configure`, which doesn't need `sudo`, can then be used for the GUI. The [Malcolm installer ISO](malcolm-iso.md#ISO) includes everything the GUI needs.
+
+You must set up [authentication](authsetup.md#AuthSetup) (part of `./scripts/configure`, or `./scripts/auth_setup` on its own) prior to pulling Malcolm's images. You should also ensure your system configuration and Malcolm settings are tuned by running `./scripts/install.py` and `./scripts/configure` (see [The Malcolm installation menu](ubuntu-install-example.md#InstallMenu) and [Malcolm Configuration Menu Items](malcolm-hedgehog-e2e-iso-install.md#MalcolmConfigItems)).
 
 Users may wish to read the documentation on platform-specific host configuration:
 

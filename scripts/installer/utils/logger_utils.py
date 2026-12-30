@@ -44,6 +44,8 @@ class InstallerLogger:
     _debug_enabled = False
     _buffer_console_enabled = False
     _buffered_lines: list[str] = []
+    # callables(label, message) also given every logged message, e.g. the GUI's installation log
+    _listeners: list = []
 
     def __init__(self):
         """Constructor disabled - use static methods only."""
@@ -83,6 +85,21 @@ class InstallerLogger:
             cls._buffered_lines.clear()
 
     @classmethod
+    def add_listener(cls, listener) -> None:
+        """Also give every logged message to listener(label, message), wherever else it goes.
+
+        Listeners may be called from any thread and must not raise (errors are ignored)."""
+        if listener not in cls._listeners:
+            cls._listeners.append(listener)
+
+    @classmethod
+    def remove_listener(cls, listener) -> None:
+        try:
+            cls._listeners.remove(listener)
+        except ValueError:
+            pass
+
+    @classmethod
     def generate_timestamped_filename(cls, base_name: str = "malcolm_install") -> str:
         """Generate a timestamped filename for logging."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -92,6 +109,12 @@ class InstallerLogger:
     def _log(label: str, color: str, message: str, file: object = sys.stdout):
         """Log a message to console or file based on configuration."""
         timestamp = f"[{InstallerLogger._timestamp()}]"
+
+        for listener in list(InstallerLogger._listeners):
+            try:
+                listener(label, message)
+            except Exception:
+                pass
 
         # always write to file when a log file is specified
         if InstallerLogger._main_log_file:
