@@ -165,6 +165,18 @@ class TestNetworkInterfaceEvents(unittest.TestCase):
             "Must fingerprint interface name to distinguish equal counters",
         )
 
+    def test_dashboard_exports_are_newer_than_the_host_total_versions(self):
+        # The dashboard importer skips an export with the same updated_at.
+        previous = {
+            "Metricbeat-host-overview.json": "2025-01-07T17:49:03.941Z",
+            "Metricbeat-system-overview.json": "2025-01-07T16:33:50.556Z",
+        }
+        for name, timestamp in previous.items():
+            with self.subTest(dashboard=name):
+                export = json.loads((DASHBOARD.parent / name).read_text())
+                dashboard = next(obj for obj in export["objects"] if obj["type"] == "dashboard")
+                self.assertGreater(dashboard["updated_at"], timestamp)
+
     def test_scope_is_keyword_and_drops_chart_splits_per_interface(self):
         mapping = json.loads(MAPPING.read_text())
         fields = mapping["template"]["mappings"]["properties"]["miscbeat"]["properties"]["network"]["properties"]
