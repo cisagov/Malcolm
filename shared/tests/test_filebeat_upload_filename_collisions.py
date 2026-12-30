@@ -1,41 +1,53 @@
 """Uploaded Zeek logs must not overwrite earlier uploads with the same name."""
 
-import ast
-import logging
+import importlib.util
 import os
-import pathlib
 from pathlib import Path
 import re
-import shutil
+import sys
+import types
 from unittest import mock
 
 import pytest
 
-_SOURCE = Path(__file__).resolve().parents[2] / "filebeat/scripts/filebeat-watch-zeeklogs-uploads-folder.py"
+_REPO = Path(__file__).resolve().parents[2]
+_SOURCE = _REPO / "filebeat/scripts/filebeat-watch-zeeklogs-uploads-folder.py"
+_UPLOAD_FILE_OPS = _REPO / "shared/bin/upload_file_ops.py"
 
 
 def _load_file_processor():
-    """Execute the actual worker function without container-only dependencies."""
-    parsed = ast.parse(_SOURCE.read_text())
-    function = next(node for node in parsed.body if isinstance(node, ast.FunctionDef) and node.name == "file_processor")
-    modules = {
-        "os": os,
-        "re": re,
-        "shutil": shutil,
-        "time": mock.Mock(sleep=lambda _: None),
-        "pathlib": pathlib,
-        "magic": mock.Mock(
-            from_file=lambda path, mime=False: (
-                ("application/zip" if str(path).lower().endswith(".zip") else "application/gzip")
-                if mime
-                else "compressed archive"
-            )
-        ),
-        "logging": logging,
-        "scriptName": "filebeat-watch-zeeklogs-uploads-folder.py",
-    }
-    exec(compile(ast.Module(body=[function], type_ignores=[]), str(_SOURCE), "exec"), modules)
-    return modules["file_processor"]
+    """Load the watcher script and return its file_processor, without container-only dependencies.
+
+    magic, malcolm_utils and watch_common are stubbed; upload_file_ops, which file_processor uses
+    to open and place uploads, is the real module from shared/bin. The magic stub calls every
+    upload gzip, so each test's mime_types decides whether it is accepted.
+    """
+    magic = types.ModuleType("magic")
+    magic.from_buffer = lambda buf, mime=False: "application/gzip" if mime else "compressed archive"
+
+    utils = types.ModuleType("malcolm_utils")
+    utils.str2bool = lambda v: v
+    utils.remove_suffix = lambda s, x: s[: -len(x)] if x and s.endswith(x) else s
+    utils.set_logging = lambda *a, **k: 0
+    utils.get_verbosity_env_var_count = lambda n: 0
+
+    watch = types.ModuleType("watch_common")
+    watch.ASSUME_CLOSED_SEC_DEFAULT = 10
+    watch.WatchAndProcessDirectory = lambda *a, **k: None
+
+    ops_spec = importlib.util.spec_from_file_location("upload_file_ops", _UPLOAD_FILE_OPS)
+    ops = importlib.util.module_from_spec(ops_spec)
+    ops_spec.loader.exec_module(ops)
+
+    stubs = {"magic": magic, "malcolm_utils": utils, "watch_common": watch, "upload_file_ops": ops}
+    with mock.patch.dict(sys.modules, stubs):
+        spec = importlib.util.spec_from_file_location("filebeat_upload_collisions_under_test", _SOURCE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    # replace the module's own time binding so the 0.1s settle delay is skipped without
+    #   patching the global time module
+    module.time = mock.Mock(sleep=lambda _: None)
+    return module.file_processor
 
 
 @pytest.fixture
@@ -50,16 +62,15 @@ def uploader(tmp_path):
     def invoke(name, data, mime_types=("application/gzip", "application/zip")):
         source = incoming / name
         source.write_bytes(data)
-        with mock.patch.object(os, "chown"):
-            worker(
-                str(source),
-                mime_types=mime_types,
-                file_types=[],
-                uid=os.getuid(),
-                gid=os.getgid(),
-                destination=str(uploads),
-                logger=logger,
-            )
+        worker(
+            str(source),
+            mime_types=mime_types,
+            file_types=[],
+            uid=os.getuid(),
+            gid=os.getgid(),
+            destination=str(uploads),
+            logger=logger,
+        )
         return source
 
     return uploads, logger, invoke

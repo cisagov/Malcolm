@@ -18,32 +18,9 @@ A fresh installation of Malcolm configures an example [custom webhook destinatio
 
 ## <a name="AlertingEmail"></a>Email Sender Accounts
 
-When using an email account to send alerts, users must [authenticate each sender account](https://opensearch.org/docs/latest/monitoring-plugins/alerting/monitors/#authenticate-sender-account) before sending an email. The [`auth_setup`](authsetup.md#AuthSetup) script can be used to securely store the email account credentials:
+When using an email account to send alerts, users must [authenticate each sender account](https://opensearch.org/docs/latest/monitoring-plugins/alerting/monitors/#authenticate-sender-account) before sending an email. The **Email Alert Sender** group of Malcolm's [authentication settings](authsetup.md#AuthSetup) (in `./scripts/configure` or `./scripts/auth_setup`) securely stores the email account credentials:
 
-```
-$ ./scripts/auth_setup
-1: all - Configure all authentication-related settings
-2: method - Select authentication method (currently "basic")
-3: admin - Store administrator username/password for basic HTTP authentication
-4: webcerts - (Re)generate self-signed certificates for HTTPS access
-5: fwcerts - (Re)generate self-signed certificates for a remote log forwarder
-6: keycloak - Configure Keycloak
-7: remoteos - Configure remote primary or secondary OpenSearch/Elasticsearch instance
-8: email - Store username/password for OpenSearch Alerting email sender account
-9: netbox - (Re)generate internal passwords for NetBox
-10: keycloakdb - (Re)generate internal passwords for Keycloak's PostgreSQL database
-11: postgres - (Re)generate internal superuser passwords for PostgreSQL
-12: valkey - (Re)generate internal passwords for Valkey
-13: arkime - Store password hash secret for Arkime viewer cluster
-14: txfwcerts - Transfer self-signed client certificates to a remote log forwarder
-Configure Authentication (all): 7
+* **Email Sender Name** - the name of the sender account as it's referred to in OpenSearch Dashboards' alerting plugin (e.g., `example`)
+* **Email Account Username** and **Email Account Password** - the credentials for the email account (e.g., `analyst@example.org`)
 
-OpenSearch alerting email sender name: example
-
-Email account username: analyst@example.org
-analyst@example.org password: :
-analyst@example.org password (again): :
-Email alert sender account variables stored: plugins.alerting.destination.email.example.password, plugins.alerting.destination.email.example.username
-```
-
-This action should only be performed while Malcolm is [stopped](running.md#StopAndRestart): otherwise the credentials will not be stored correctly.
+When the configuration is saved, these are stored in the OpenSearch keystore (`opensearch/opensearch.keystore`) as `plugins.alerting.destination.email.<sender name>.username` and `plugins.alerting.destination.email.<sender name>.password`. They aren't shown or exported again; to change them, enter them again. Storing them requires Malcolm's OpenSearch container image to be on the host, and since OpenSearch reads its keystore when it starts, Malcolm must be [restarted](running.md#StopAndRestart) if it was running.

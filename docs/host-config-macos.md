@@ -16,6 +16,26 @@ $ /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/
 
 Follow any post-installation instructions printed by Homebrew so the `brew` command is available in your shell.
 
+## Install Python for `install.py`'s GUI
+
+`install.py` shows its settings in a graphical user interface (GUI) when Python's tkinter module and the GUI's Python modules are available (see [**Initial configuration**](quickstart.md#QuickStart) in the Quick start). The Python that comes with macOS's command line developer tools isn't well suited to it, so install Python and its matching Tk support with Homebrew:
+
+```
+$ brew install python
+
+$ brew install python-tk@$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
+```
+
+Malcolm's scripts run with whichever `python3` comes first in the `PATH`, so make sure that's Homebrew's (`which python3` should print a path under `brew --prefix`). Then, in the Malcolm directory, install the Python modules Malcolm's scripts and installer use in a virtual environment named `.venv`:
+
+```
+$ python3 -m venv ./.venv
+
+$ ./.venv/bin/python3 -m pip install -r ./scripts/installer/requirements.txt -r ./scripts/installer/requirements-gui.txt
+```
+
+Malcolm's scripts use the modules in `.venv` automatically, so it doesn't need to be activated. If `python3` later changes to a different version (e.g., after a Homebrew upgrade), the scripts skip the virtual environment and say how to recreate it. Without the GUI's modules or Tk support, `install.py` uses its terminal interface instead.
+
 ## Install Docker Desktop and Docker Compose
 
 Docker Desktop can be installed with Homebrew's Docker Desktop cask:

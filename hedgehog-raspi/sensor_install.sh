@@ -163,6 +163,9 @@ install_deps() {
     # rar is excluded because Debian does not provide an ARM package.
     # htpdate is excluded because the repository version does not support HTTPS.
     # aide is excluded because the same hardening requirements are not applied.
+    # python3-tk and python3-pil(.imagetk) are excluded because the installer's GUI isn't used on a
+    #   sensor; without them the installer uses its dialog or terminal interface (see also
+    #   sensor_pip_requirements).
     local -a excluded_deps=(
         aide aide-common efibootmgr fonts-dejavu fuseext2 fusefat fuseiso gdb
         gparted gdebi google-perftools gvfs gvfs-daemons gvfs-fuse
@@ -170,6 +173,7 @@ install_deps() {
         menu pmount rar ssh-askpass udisks2 upower user-setup xbitmaps
         zenity zenity-common libsmbclient samba-common samba-common-bin
         samba-dsdb-modules samba-libs smbclient
+        python3-pil python3-pil.imagetk python3-tk
     )
 
     local -A excluded=()
@@ -207,6 +211,30 @@ install_deps() {
     fi
 }
 
+# The Malcolm tree must have what the installer and control.py need. The appliance packager lists
+#   some of its files with git (the installer's among them) and carries on when that fails, so a
+#   problem there would otherwise leave them out of the image without stopping the build.
+check_malcolm_tree() {
+    local malcolm_dir="$1"
+    local required
+    local -a missing=()
+    for required in \
+        docker-compose.yml \
+        scripts/control.py \
+        scripts/install.py \
+        scripts/installer/__init__.py \
+        scripts/malcolm_auth.py \
+        scripts/malcolm_common.py \
+        scripts/malcolm_constants.py \
+        scripts/malcolm_utils.py; do
+        [[ -e "$malcolm_dir/$required" ]] || missing+=("$required")
+    done
+    if (( ${#missing[@]} > 0 )); then
+        echo "The Malcolm tree in $malcolm_dir is missing ${missing[*]} (see the appliance packager's output above)" >&2
+        return 1
+    fi
+}
+
 install_files() {
 
     cp -r "$MALCOLM_SRC/malcolm-iso/config/requirements.txt" "/opt/requirements.txt"
@@ -227,8 +255,10 @@ install_files() {
     pushd "$SENSOR_HOME" >/dev/null 2>&1
     mkdir -p Malcolm .malcolm-install
     pushd .malcolm-install >/dev/null 2>&1
-    echo 'N' | bash "$MALCOLM_SRC/scripts/malcolm_appliance_packager.sh" >/dev/null 2>&1
+    # (its output goes to the build log, /root/sensor_install_debug, along with the rest)
+    echo 'N' | bash "$MALCOLM_SRC/scripts/malcolm_appliance_packager.sh"
     tar xzf ./malcolm_*.tar.gz -C "$SENSOR_HOME"/Malcolm --strip-components 2
+    check_malcolm_tree "$SENSOR_HOME/Malcolm" || exit 1
     popd >/dev/null 2>&1
     rm -rf .malcolm-install
     popd >/dev/null 2>&1
@@ -288,6 +318,21 @@ install_files() {
     echo "127.0.1.1 $(head -n 1 /etc/hostname)" >> /etc/hosts
 }
 
+# The pip requirements for the image: the ISO's (the file given), less the installer GUI's own
+#   packages, since the GUI isn't used on a sensor (see install_deps's excluded_deps).
+sensor_pip_requirements() {
+    local requirements="$1"
+    local line name
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        # the package's name: up to the first character that can't be in one (==, >=, ;, ...)
+        name="${line%%[^A-Za-z0-9._-]*}"
+        case "${name,,}" in
+            customtkinter|darkdetect) ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <"$requirements"
+}
+
 install_hooks() {
 
     set -e
@@ -308,7 +353,7 @@ install_hooks() {
       echo -n "python3 -m pip install --ignore-installed --break-system-packages --no-compile --no-cache-dir --force-reinstall --upgrade" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
       while read LINE; do
         echo -n -e " \\\\\n  $LINE" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
-      done <"/opt/requirements.txt"
+      done < <(sensor_pip_requirements "/opt/requirements.txt")
       echo "" >> ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
       chmod +x ${hooks_dir}/0${HOOK_COUNTER}-pip-sensor-$SUBDIR-installs.hook.chroot
     fi

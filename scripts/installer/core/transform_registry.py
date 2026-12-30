@@ -50,7 +50,6 @@ def apply_inbound(key: str, value: Any) -> Any:
             KEY_CONFIG_ITEM_FILE_CARVE_MODE,
             KEY_CONFIG_ITEM_FILE_PRESERVE_MODE,
             KEY_CONFIG_ITEM_FILEBEAT_TCP_LOG_FORMAT,
-            KEY_CONFIG_ITEM_IMAGE_ARCH,
             KEY_CONFIG_ITEM_MALCOLM_RESTART_POLICY,
             KEY_CONFIG_ITEM_NETBOX_MODE,
             KEY_CONFIG_ITEM_OPEN_PORTS,
@@ -68,7 +67,6 @@ def apply_inbound(key: str, value: Any) -> Any:
             FilePreservationMode,
         )
         from scripts.malcolm_constants import (
-            ImageArchitecture,
             DATABASE_MODE_LABELS,
             DatabaseMode,
         )
@@ -93,8 +91,6 @@ def apply_inbound(key: str, value: Any) -> Any:
         return _normalize_enum_by_value(FilebeatLogFormat, value)
     if key == KEY_CONFIG_ITEM_NETBOX_MODE:
         return _normalize_enum_by_value(NetboxMode, value)
-    if key == KEY_CONFIG_ITEM_IMAGE_ARCH:
-        return _normalize_enum_by_value(ImageArchitecture, value)
     if key == KEY_CONFIG_ITEM_OPEN_PORTS:
         return _normalize_enum_by_value(OpenPortsChoices, value)
     if key == KEY_CONFIG_ITEM_FILE_CARVE_MODE:

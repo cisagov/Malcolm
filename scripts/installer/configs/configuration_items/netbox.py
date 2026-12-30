@@ -10,7 +10,7 @@ This module contains all configuration items related to NetBox settings,
 including NetBox instance management and network traffic enrichment options.
 """
 
-from scripts.installer.core.config_item import ConfigItem, ListOfStringsConfigItem
+from scripts.installer.core.config_item import ConfigItem, WordListConfigItem
 from scripts.installer.configs.constants.enums import NetboxMode
 from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_AUTO_POPULATE,
@@ -20,11 +20,17 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_MODE,
     KEY_CONFIG_ITEM_NETBOX_SITE_NAME,
     KEY_CONFIG_ITEM_NETBOX_SSL_VERIFY,
+    KEY_CONFIG_ITEM_NETBOX_TOKEN,
     KEY_CONFIG_ITEM_NETBOX_URL,
     KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES,
 )
+from scripts.installer.configs.constants.profile_scope_keys import (
+    META_ALLOWED_PROFILES,
+    META_CHOICE_ALLOWED_PROFILES,
+)
 from scripts.malcolm_common import ValidNetBoxSubnetFilter
-from scripts.malcolm_constants import WidgetType, MALCOLM_ENRICHABLE_LOG_TYPES
+from scripts.malcolm_auth import valid_netbox_token
+from scripts.malcolm_constants import WidgetType, PROFILE_MALCOLM, MALCOLM_ENRICHABLE_LOG_TYPES
 
 CONFIG_ITEM_NETBOX_MODE = ConfigItem(
     key=KEY_CONFIG_ITEM_NETBOX_MODE,
@@ -34,6 +40,11 @@ CONFIG_ITEM_NETBOX_MODE = ConfigItem(
     validator=lambda x: isinstance(x, str) and x in [v.value for v in NetboxMode],
     question="Select NetBox mode",
     widget_type=WidgetType.SELECT,
+    metadata={
+        META_CHOICE_ALLOWED_PROFILES: {
+            NetboxMode.LOCAL.value: [PROFILE_MALCOLM],
+        },
+    },
 )
 
 CONFIG_ITEM_NETBOX_URL = ConfigItem(
@@ -43,6 +54,18 @@ CONFIG_ITEM_NETBOX_URL = ConfigItem(
     validator=lambda x: isinstance(x, str),
     question='Remote NetBox URL',
     widget_type=WidgetType.TEXT,
+)
+
+CONFIG_ITEM_NETBOX_TOKEN = ConfigItem(
+    key=KEY_CONFIG_ITEM_NETBOX_TOKEN,
+    label="NetBox Token",
+    default_value="",
+    validator=lambda x: isinstance(x, str) and ((not x) or valid_netbox_token(x)),
+    question="API token for the remote NetBox instance (40 hexadecimal characters)",
+    widget_type=WidgetType.PASSWORD,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
 )
 
 CONFIG_ITEM_NETBOX_SSL_VERIFY = ConfigItem(
@@ -61,6 +84,9 @@ CONFIG_ITEM_NETBOX_LOGSTASH_ENRICH = ConfigItem(
     validator=lambda x: isinstance(x, bool),
     question="Enrich network traffic using NetBox?",
     widget_type=WidgetType.CHECKBOX,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
 )
 
 CONFIG_ITEM_NETBOX_AUTO_POPULATE = ConfigItem(
@@ -70,6 +96,9 @@ CONFIG_ITEM_NETBOX_AUTO_POPULATE = ConfigItem(
     validator=lambda x: isinstance(x, bool),
     question="Automatically populate NetBox inventory based on observed network traffic?",
     widget_type=WidgetType.CHECKBOX,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
 )
 
 CONFIG_ITEM_NETBOX_LOGSTASH_AUTO_CREATE_PREFIX = ConfigItem(
@@ -79,6 +108,9 @@ CONFIG_ITEM_NETBOX_LOGSTASH_AUTO_CREATE_PREFIX = ConfigItem(
     validator=lambda x: isinstance(x, bool),
     question="Automatically create missing NetBox subnet prefixes based on observed network traffic?",
     widget_type=WidgetType.CHECKBOX,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
 )
 
 CONFIG_ITEM_NETBOX_AUTO_POPULATE_SUBNET_FILTER = ConfigItem(
@@ -86,8 +118,11 @@ CONFIG_ITEM_NETBOX_AUTO_POPULATE_SUBNET_FILTER = ConfigItem(
     label="NetBox IP Autopopulation Filter",
     default_value="",
     validator=lambda x: isinstance(x, str) and ValidNetBoxSubnetFilter(x),
-    question='Comma-separated list of private CIDR subnets to control NetBox IP autopopulation',
+    question='CIDR subnets for NetBox IP autopopulation (e.g., 192.168.0.0/16,10.0.0.0/8 or site:192.168.0.0/16)',
     widget_type=WidgetType.TEXT,
+    metadata={
+        META_ALLOWED_PROFILES: [PROFILE_MALCOLM],
+    },
     accept_blank=True,
 )
 
@@ -101,7 +136,7 @@ CONFIG_ITEM_NETBOX_SITE_NAME = ConfigItem(
     widget_type=WidgetType.TEXT,
 )
 
-CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = ListOfStringsConfigItem(
+CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = WordListConfigItem(
     key=KEY_CONFIG_ITEM_LOGSTASH_NETBOX_ENRICHED_LOG_TYPES,
     label="NetBox-Enriched Log Types",
     default_value=["default"],
@@ -110,7 +145,7 @@ CONFIG_ITEM_NETBOX_ENRICHED_LOG_TYPES = ListOfStringsConfigItem(
         isinstance(x, list)
         and all(isinstance(dataset, str) and (dataset in MALCOLM_ENRICHABLE_LOG_TYPES) for dataset in x)
     ),
-    question='Log types to enrich via NetBox ("default", "all", "ics"/"ot" for ICS-tagged logs, provider.dataset pairs, or combinations)',
+    question='Log types to enrich via NetBox, separated by commas or spaces ("default", "all", "ics"/"ot" for ICS-tagged logs, provider.dataset pairs, or combinations)',
     widget_type=WidgetType.TEXT,
     accept_blank=True,
 )

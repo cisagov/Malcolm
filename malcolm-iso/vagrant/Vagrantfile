@@ -7,10 +7,24 @@ class VagrantPlugins::ProviderVirtualBox::Action::Network
   end
 end
 
+# the base box can be overridden with the MALCOLM_BUILD_VAGRANT_BOX environment
+# variable (see the -b flag of build_via_vagrant.sh). changing the box for an
+# already-created machine requires destroying it first (build_via_vagrant.sh -f)
+VAGRANT_BOX = ENV.fetch('MALCOLM_BUILD_VAGRANT_BOX', 'bento/debian-13')
+VAGRANT_BOX_VERSION = ENV.fetch('MALCOLM_BUILD_VAGRANT_BOX_VERSION', '')
+
+# size in GB to grow the primary disk to (see the -s flag of
+# build_via_vagrant.sh). boxes vary a lot in how much root filesystem they
+# ship with, and the ISO build needs a good bit of scratch space for the
+# chroot, the squashfs and the docker image tarball. 0 leaves the box as-is.
+# this only applies to a newly created machine, so pair it with -f
+DISK_SIZE_GB = ENV.fetch('MALCOLM_BUILD_VAGRANT_DISK_SIZE_GB', '64').to_i
+
 Vagrant.configure("2") do |config|
 
   config.vm.define "vagrant-malcolm-build"
-  config.vm.box = "bento/debian-13"
+  config.vm.box = VAGRANT_BOX
+  config.vm.box_version = VAGRANT_BOX_VERSION unless VAGRANT_BOX_VERSION.to_s.strip.empty?
 
   config.vm.network "private_network", type: "dhcp"
 
@@ -28,6 +42,15 @@ Vagrant.configure("2") do |config|
     config.vbguest.auto_update = false
   end
 
+  # grow the primary disk. vagrant has no provider-agnostic way to do this, so
+  # each provider gets its own incantation. virtualbox needs the vagrant-disksize
+  # plugin; libvirt and vmware can do it natively
+  if DISK_SIZE_GB > 0
+    if Vagrant.has_plugin?("vagrant-disksize")
+      config.disksize.size = "#{DISK_SIZE_GB}GB"
+    end
+  end
+
   config.vm.provider "virtualbox" do |vb|
     vb.memory = "8192"
     vb.cpus = 4
@@ -36,16 +59,112 @@ Vagrant.configure("2") do |config|
   config.vm.provider "libvirt" do |lv|
     lv.memory = "8192"
     lv.cpus = 4
+    lv.machine_virtual_size = DISK_SIZE_GB if DISK_SIZE_GB > 0
   end
 
   config.vm.provider "vmware_desktop" do |vd|
     vd.memory = "8192"
     vd.cpus = 4
+    vd.disk_size = "#{DISK_SIZE_GB}GB" if DISK_SIZE_GB > 0
   end
 
   config.vm.provider "vmware_fusion" do |vf|
     vf.memory = "8192"
     vf.cpus = 4
+    vf.disk_size = "#{DISK_SIZE_GB}GB" if DISK_SIZE_GB > 0
+  end
+
+  # growing the virtual disk above only enlarges the block device: the partition
+  # table, any LVM layer and the filesystem itself still have to be stretched
+  # into the new space from inside the guest. some cloud-init boxes do this on
+  # first boot, many boxes do not, so do it explicitly. this is idempotent and
+  # a no-op when the filesystem already fills the disk
+  if DISK_SIZE_GB > 0
+    config.vm.provision "shell", name: "grow-root-filesystem", inline: <<~GROWFS
+      #!/bin/bash
+      set -e
+      export DEBIAN_FRONTEND=noninteractive
+
+      command -v growpart >/dev/null 2>&1 || {
+        apt-get -qqy update
+        apt-get -y install cloud-guest-utils parted gdisk e2fsprogs lvm2
+      }
+
+      echo "Before:"
+      df -h /
+
+      ROOT_SRC="$(findmnt -n -o SOURCE /)"
+      ROOT_FSTYPE="$(findmnt -n -o FSTYPE /)"
+
+      # btrfs (and bind mounts) report the subvolume as "/dev/sda1[/@rootfs]"; the
+      # device is just the part before the bracket
+      ROOT_DEV="${ROOT_SRC%%[*}"
+
+      if [[ ! -b "$ROOT_DEV" ]]; then
+        echo "Root device $ROOT_DEV is not a block device, not resizing" >&2
+        df -h /
+        exit 0
+      fi
+
+      # resolve the partition backing / (directly, or via the LVM physical volume)
+      if [[ "$ROOT_DEV" == /dev/mapper/* ]] || [[ "$ROOT_DEV" == /dev/dm-* ]]; then
+        VG="$(lvs --noheadings -o vg_name "$ROOT_DEV" | tr -d '[:space:]')"
+        PART="$(pvs --noheadings -o pv_name --select vg_name="$VG" | head -n 1 | tr -d '[:space:]')"
+        IS_LVM=1
+      else
+        PART="$ROOT_DEV"
+        IS_LVM=0
+      fi
+
+      # parent disk and partition number, e.g. /dev/vda1 -> /dev/vda + 1. a root
+      # filesystem living directly on an unpartitioned disk has no partition to grow
+      PARTFILE="/sys/class/block/$(basename "$PART")/partition"
+      if [[ -r "$PARTFILE" ]]; then
+        PARTNUM="$(cat "$PARTFILE")"
+        DISK="$(lsblk -ndo PKNAME "$PART" 2>/dev/null | tr -d '[:space:]')"
+        # fall back to walking sysfs when lsblk cannot name the parent
+        if [[ -z "$DISK" ]]; then
+          DISK="$(basename "$(dirname "$(readlink -f "/sys/class/block/$(basename "$PART")")")")"
+        fi
+        DISK="/dev/$DISK"
+      else
+        PARTNUM=""
+        DISK=""
+      fi
+
+      if [[ -n "$PARTNUM" ]] && [[ -b "$DISK" ]]; then
+        echo "Root $ROOT_DEV ($ROOT_FSTYPE) on partition $PART, disk $DISK partition $PARTNUM"
+
+        # GPT keeps a backup header at the end of the device; a grown disk leaves it
+        # stranded in the middle, so move it out to the new end before touching the
+        # partition table. harmless on MBR
+        if command -v sgdisk >/dev/null 2>&1; then
+          sgdisk -e "$DISK" >/dev/null 2>&1 || true
+          partprobe "$DISK" >/dev/null 2>&1 || true
+        fi
+
+        # growpart exits 1 with NOCHANGE when the partition is already at the end
+        growpart "$DISK" "$PARTNUM" || echo "Partition already at maximum size"
+        partprobe "$DISK" >/dev/null 2>&1 || true
+      else
+        echo "Root $ROOT_DEV ($ROOT_FSTYPE) is not on a growable partition, growing filesystem only"
+      fi
+
+      if [[ "$IS_LVM" == "1" ]]; then
+        pvresize "$PART"
+        lvextend -l +100%FREE "$ROOT_DEV" || echo "Logical volume already at maximum size"
+      fi
+
+      case "$ROOT_FSTYPE" in
+        ext2|ext3|ext4) resize2fs "$ROOT_DEV" ;;
+        xfs)            xfs_growfs / ;;
+        btrfs)          btrfs filesystem resize max / ;;
+        *)              echo "Not resizing unrecognized filesystem $ROOT_FSTYPE" >&2 ;;
+      esac
+
+      echo "After:"
+      df -h /
+    GROWFS
   end
 
   config.vm.provision "shell", inline: <<-STEP1

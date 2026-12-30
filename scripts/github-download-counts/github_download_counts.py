@@ -189,7 +189,7 @@ def iter_api_pages(session, url, extra_params=None):
         try:
             response = session.get(url, params=params, allow_redirects=True)
             response.raise_for_status()
-            records = mmguero.load_str_if_json(response.content)
+            records = mmguero.load_str_if_json(response.content.decode("utf-8"))
             if not isinstance(records, list):
                 return
         except Exception as error:

@@ -1,5 +1,8 @@
 certifi==2026.10.23
 click==8.5.1
+cryptography==50.0.2
+customtkinter==6.0.0
+darkdetect==0.8.0
 gunicorn==27.0.0
 idna==3.20
 MarkupSafe==3.0.4

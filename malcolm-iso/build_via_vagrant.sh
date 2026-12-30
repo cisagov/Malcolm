@@ -4,13 +4,61 @@ unset SSH_AUTH_SOCK
 unset FORCE_PROVISION
 DOCKER_IMAGES_TGZ=""
 IMAGE_NAME=malcolm
-while getopts fd:i: opts; do
+
+# base box for the build VM; -b overrides, otherwise an inherited
+# MALCOLM_BUILD_VAGRANT_BOX wins, otherwise the Vagrantfile default is used
+VAGRANT_BOX="${MALCOLM_BUILD_VAGRANT_BOX:-}"
+VAGRANT_BOX_VERSION="${MALCOLM_BUILD_VAGRANT_BOX_VERSION:-}"
+VAGRANT_DISK_SIZE_GB="${MALCOLM_BUILD_VAGRANT_DISK_SIZE_GB:-}"
+
+function usage() {
+  cat >&2 <<EOF
+Usage: $(basename "${BASH_SOURCE[0]}") [options]
+
+  -b <box>      vagrant base box for the build VM (e.g. bento/debian-13)
+  -V <version>  version of the base box (default: latest)
+  -s <GB>       grow the build VM primary disk to this many GB (default: 64,
+                0 to leave the box's disk alone)
+  -d <file>     docker images .tar.gz to bake into the ISO
+  -i <name>     image name (default: malcolm)
+  -f            destroy any existing build VM first to force provisioning
+
+Both -b and -s only take effect on a newly created VM, so combine them with -f
+if a build VM already exists.
+
+Resizing the disk with the virtualbox provider needs the vagrant-disksize
+plugin: vagrant plugin install vagrant-disksize
+EOF
+}
+
+while getopts fd:i:b:V:s:h opts; do
    case ${opts} in
       d) DOCKER_IMAGES_TGZ=${OPTARG} ;;
       i) IMAGE_NAME=${OPTARG} ;;
+      b) VAGRANT_BOX=${OPTARG} ;;
+      V) VAGRANT_BOX_VERSION=${OPTARG} ;;
+      s) VAGRANT_DISK_SIZE_GB=${OPTARG} ;;
       f) FORCE_PROVISION=0 ;;
+      h) usage; exit 0 ;;
+      *) usage; exit 1 ;;
    esac
 done
+
+if [[ -n $VAGRANT_DISK_SIZE_GB ]] && ! [[ $VAGRANT_DISK_SIZE_GB =~ ^[0-9]+$ ]]; then
+  echo "Disk size must be a whole number of GB, got \"$VAGRANT_DISK_SIZE_GB\"" >&2
+  exit 1
+fi
+
+# the Vagrantfile picks these up
+if [[ -n $VAGRANT_BOX ]]; then
+  export MALCOLM_BUILD_VAGRANT_BOX="$VAGRANT_BOX"
+fi
+if [[ -n $VAGRANT_BOX_VERSION ]]; then
+  export MALCOLM_BUILD_VAGRANT_BOX_VERSION="$VAGRANT_BOX_VERSION"
+fi
+if [[ -n $VAGRANT_DISK_SIZE_GB ]]; then
+  export MALCOLM_BUILD_VAGRANT_DISK_SIZE_GB="$VAGRANT_DISK_SIZE_GB"
+fi
 
 SCRIPT_PATH="$( cd -P "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
@@ -38,7 +86,24 @@ function cleanup_shared {
 
 pushd "$SCRIPT_PATH"/vagrant
 
-VM_NAME="$(grep "config.vm.box" Vagrantfile | tr -d "[:space:]" | sed "s/.*=//")"
+# for log messages, fall back to the default baked into the Vagrantfile
+if [[ -z $VAGRANT_BOX ]]; then
+  VAGRANT_BOX="$(grep -E "^VAGRANT_BOX[[:space:]]*=" Vagrantfile | head -n 1 | sed -e "s/.*,[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/")"
+fi
+VM_NAME="${VAGRANT_BOX:-vagrant-malcolm-build}"
+echo "Using base box $VM_NAME${VAGRANT_BOX_VERSION:+ (version $VAGRANT_BOX_VERSION)}" >&2
+
+# the virtualbox provider cannot resize a disk without this plugin, and would
+# otherwise silently build on a too-small disk
+if [[ -n $VAGRANT_DISK_SIZE_GB ]] && [[ $VAGRANT_DISK_SIZE_GB -gt 0 ]]; then
+  echo "Primary disk will be grown to ${VAGRANT_DISK_SIZE_GB}GB" >&2
+  if [[ "${VAGRANT_DEFAULT_PROVIDER:-}" == "virtualbox" ]] && \
+     ! vagrant plugin list 2>/dev/null | grep -q vagrant-disksize; then
+    echo "WARNING: the vagrant-disksize plugin is not installed, so the virtualbox" >&2
+    echo "         provider will ignore the requested disk size. Install it with:" >&2
+    echo "           vagrant plugin install vagrant-disksize" >&2
+  fi
+fi
 
 if [[ -n $FORCE_PROVISION ]]; then
   echo "Destroying build machine to force provisioning..." >&2

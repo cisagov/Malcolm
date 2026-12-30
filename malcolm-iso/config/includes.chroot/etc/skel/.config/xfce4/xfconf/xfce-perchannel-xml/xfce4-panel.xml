@@ -151,6 +151,7 @@
       <property name="items" type="array">
         <value type="string" value="16782182331.desktop"/>
         <value type="string" value="17635619921.desktop"/>
+        <value type="string" value="17973686631.desktop"/>
       </property>
     </property>
     <property name="plugin-30" type="string" value="launcher">

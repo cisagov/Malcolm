@@ -160,6 +160,53 @@ def _dialog_size_for(text: str) -> tuple[int, int]:
         )
 
 
+# columns a radiolist/checklist row takes beyond its tag and item text: the dialog's and list's
+#   borders, the radio/check marker, and the gap between the columns
+_DIALOG_MENU_ROW_OVERHEAD = 14
+
+
+def _fit_menu_to_terminal(choices, width: int):
+    """Cap a radiolist/checklist's width at the terminal, shortening the item (description) column
+    with an ellipsis where a row wouldn't fit beside the longest tag.
+
+    Given a box wider than the terminal, dialog squeezes the tag column instead, and leaves the
+    previous screen's text in the cells it stops using. Display only: dialog returns tags, which
+    are unchanged. Returns (choices, width).
+    """
+    try:
+        terminal = shutil.get_terminal_size(fallback=(80, 24))
+        width = min(width, max(1, min(_DIALOG_MAX_WIDTH, terminal.columns - _DIALOG_TERMINAL_WIDTH_MARGIN)))
+        rows = [ch for ch in choices if isinstance(ch, (list, tuple)) and len(ch) == 3]
+        max_tag = max((len(str(ch[0])) for ch in rows), default=0)
+        room = width - max_tag - _DIALOG_MENU_ROW_OVERHEAD
+        if room < 2:
+            return choices, width
+        fitted = []
+        for ch in choices:
+            if isinstance(ch, (list, tuple)) and len(ch) == 3 and isinstance(ch[1], str) and len(ch[1]) > room:
+                ch = (ch[0], ch[1][: room - 1] + "…", ch[2])
+            fitted.append(ch)
+        return fitted, width
+    except Exception:
+        return choices, width
+
+
+def _dialog_width_for_buttons(width: int, labels) -> int:
+    """Widen a dialog so its buttons fit, still within the terminal. dialog makes every button as
+    wide as the longest label (e.g., "Back to Settings"), and a box sized for its text alone lets
+    the buttons run past its border."""
+    try:
+        labels = [str(label) for label in labels if label]
+        if not labels:
+            return width
+        needed = len(labels) * (max(len(label) for label in labels) + 4) + 4
+        terminal = shutil.get_terminal_size(fallback=(80, 24))
+        max_width = max(1, min(_DIALOG_MAX_WIDTH, terminal.columns - _DIALOG_TERMINAL_WIDTH_MARGIN))
+        return min(max(width, needed), max_width)
+    except Exception:
+        return width
+
+
 def _dialog_menu_width_for(choices) -> int:
     """Compute a suitable dialog width based on menu choices.
 
@@ -233,6 +280,11 @@ def DialogInit():
     except ImportError:
         Dialog = None
         MainDialog = None
+    except Exception:
+        # python-dialog is installed but the dialog program isn't, or doesn't work (pythondialog
+        #   raises ExecutableNotFound, or UnableToRetrieveBackendVersion): there's just no dialog
+        #   interface, which callers see as MainDialog being None, as when python-dialog is missing
+        MainDialog = None
 
 
 DialogInit()
@@ -247,6 +299,7 @@ class UserInputDefaultsBehavior(IntFlag):
 class UserInterfaceMode(IntFlag):
     InteractionDialog = auto()
     InteractionInput = auto()
+    InteractionGUI = auto()
 
 
 class DialogBackException(Exception):
@@ -468,7 +521,7 @@ def GetUidGidFromEnv(configDir=None):
         configDirToCheck = configDir if configDir and os.path.isdir(configDir) else os.path.join(MalcolmPath, 'config')
         envFileName = os.path.join(configDirToCheck, 'process.env')
         if os.path.isfile(envFileName):
-            envValues = dotEnvImported.dotenv_values(envFileName)
+            envValues = dotEnvImported.dotenv_values(envFileName, interpolate=False)
             if 'PUID' in envValues:
                 uidGidDict['PUID'] = envValues['PUID']
             if 'PGID' in envValues:
@@ -647,6 +700,7 @@ def YesOrNo(
             replyMap[Dialog.EXTRA] = Dialog.CANCEL
             replyMap[Dialog.CANCEL] = Dialog.EXTRA
         _h, _w = _dialog_size_for(str(question))
+        _w = _dialog_width_for_buttons(_w, [yesLabelTmp, noLabelTmp, extraLabel])
         kwargs = {
             "yes_label": str(yesLabelTmp),
             "no_label": (str(extraLabel) if hasExtraLabel else str(noLabelTmp)),
@@ -670,6 +724,9 @@ def YesOrNo(
                 questionStr = f"\n{question} (y{'' if yesLabel == 'Yes' else ' (' + yesLabel + ')'} / N{'' if noLabel == 'No' else ' (' + noLabel + ')'}): "
         else:
             questionStr = f"\n{question} (Y{'' if yesLabel == 'Yes' else ' (' + yesLabel + ')'} / N{'' if noLabel == 'No' else ' (' + noLabel + ')'}): "
+        if extraLabel is not None:
+            # "b" (back) answers with the extra choice (see str2boolorextra), so offer it
+            questionStr = f"{questionStr[:-3]} / b ({extraLabel})): "
 
         while True:
             reply = str(input(questionStr)).lower().strip()
@@ -720,6 +777,7 @@ def AskForString(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
 ):
     global Dialog
     global MainDialog
@@ -743,6 +801,8 @@ def AskForString(
             "height": _h,
             "width": _w,
         }
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
         code, reply = MainDialog.inputbox(str(question), **kwargs)
         if (code == Dialog.CANCEL) or (code == Dialog.ESC):
             raise DialogCanceledException(question)
@@ -892,6 +952,7 @@ def AskForPassword(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
 ):
     global Dialog
     global MainDialog
@@ -911,6 +972,8 @@ def AskForPassword(
             "height": _h,
             "width": _w,
         }
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
         code, reply = MainDialog.passwordbox(str(prompt), **kwargs)
         if (code == Dialog.CANCEL) or (code == Dialog.ESC):
             raise DialogCanceledException(prompt)
@@ -942,7 +1005,15 @@ def ChooseOne(
     uiMode=UserInterfaceMode.InteractionDialog | UserInterfaceMode.InteractionInput,
     clearScreen=False,
     extraLabel=None,
+    cancelLabel=None,
+    selectOnEnter=False,
 ):
+    """Choose one of choices: (tag, item, selected) tuples.
+
+    In dialog, a radiolist by default (Space marks an entry, Enter confirms the marked one). With
+    selectOnEnter, a menu instead: Enter chooses the highlighted entry, and the cursor starts on the
+    selected one (e.g., a setting's current value).
+    """
     global Dialog
     global MainDialog
 
@@ -958,6 +1029,7 @@ def ChooseOne(
         _h, _w = _dialog_size_for(str(prompt))
         _menu_w = _dialog_menu_width_for(validChoices)
         _w = max(_w, _menu_w)
+        validChoices, _w = _fit_menu_to_terminal(validChoices, _w)
         kwargs = {
             "choices": validChoices,
             "extra_button": (extraLabel is not None),
@@ -965,7 +1037,15 @@ def ChooseOne(
             "height": max(_h, 12),
             "width": _w,
         }
-        code, reply = MainDialog.radiolist(str(prompt), **kwargs)
+        if cancelLabel is not None:
+            kwargs["cancel_label"] = str(cancelLabel)
+        if defaulted is not None:
+            kwargs["default_item"] = defaulted[0]
+        if selectOnEnter:
+            kwargs["choices"] = [(tag, item) for tag, item, _selected in validChoices]
+            code, reply = MainDialog.menu(str(prompt), **kwargs)
+        else:
+            code, reply = MainDialog.radiolist(str(prompt), **kwargs)
         if code == Dialog.CANCEL or code == Dialog.ESC:
             raise DialogCanceledException(prompt)
         elif code == Dialog.EXTRA:
@@ -1032,6 +1112,7 @@ def ChooseMultiple(
         _h, _w = _dialog_size_for(str(prompt))
         _menu_w = _dialog_menu_width_for(validChoices)
         _w = max(_w, _menu_w)
+        validChoices, _w = _fit_menu_to_terminal(validChoices, _w)
         kwargs = {
             "choices": validChoices,
             "extra_button": (extraLabel is not None),
@@ -1466,27 +1547,63 @@ def get_malcolm_version():
 
     result = MALCOLM_VERSION
 
-    if yamlImported := YAMLDynamic():
+    try:
         try:
-            try:
-                compose_file_name = os.path.join(get_malcolm_dir(), "docker-compose.yml")
-            except FileNotFoundError:
-                compose_file_name = os.path.join(os.getcwd(), "docker-compose.yml")
-            if os.path.isfile(compose_file_name):
-                with open(compose_file_name, 'r') as f:
-                    compose_data = yamlImported.YAML(typ='safe', pure=True).load(f)
-                    image_tags = []
-                    for service_def in compose_data.get("services", {}).values():
-                        image = service_def.get("image")
-                        if image and "/malcolm/" in image:
-                            image = image.split("@", 1)[0]
-                            if ":" in image:
-                                image_tags.append(image.rsplit(":", 1)[1])
-                    result = get_highest_calver(image_tags) or MALCOLM_VERSION
-        except Exception as e:
-            eprint(f'Error deciphering docker-compose.yml: {e}')
+            compose_file_name = os.path.join(get_malcolm_dir(), "docker-compose.yml")
+        except FileNotFoundError:
+            compose_file_name = os.path.join(os.getcwd(), "docker-compose.yml")
+        if os.path.isfile(compose_file_name):
+            # only the image tags are needed, so scan for them rather than parsing the whole file
+            #   with the (slow) pure-Python YAML parser
+            with open(compose_file_name, 'r') as f:
+                images = ComposeImageReferences(f.read())
+            image_tags = []
+            for image in images:
+                if "/malcolm/" in image:
+                    image = image.split("@", 1)[0]
+                    if ":" in image:
+                        image_tags.append(image.rsplit(":", 1)[1])
+            result = get_highest_calver(image_tags) or MALCOLM_VERSION
+    except Exception as e:
+        eprint(f'Error deciphering docker-compose.yml: {e}')
 
     return result
+
+
+# a service's image line in a compose file: "image: ref", optionally quoted, optionally commented
+_COMPOSE_IMAGE_LINE_RE = re.compile(r"""^\s*image\s*:\s*(?P<q>["']?)(?P<ref>[^\s"'#]+)(?P=q)\s*(?:#.*)?$""")
+
+
+def ComposeImageReferences(compose_text: str) -> List[str]:
+    """The image references from the "image:" lines of a compose file's text."""
+    return [m.group("ref") for line in compose_text.splitlines() if (m := _COMPOSE_IMAGE_LINE_RE.match(line))]
+
+
+# parsed YAML files: absolute path -> ((mtime_ns, size), data)
+_SAFE_YAML_CACHE = {}
+
+
+def LoadComposeYamlSafe(file_name):
+    """Parse a compose (or other) YAML file with ruamel's safe, pure-Python loader.
+
+    The result is cached by path, modification time and size, since the installer reads the same
+    compose file more than once at startup and each parse takes most of a second. Callers get
+    their own copy. Returns None if ruamel.yaml isn't available; parse errors are raised.
+    """
+    import copy
+
+    yamlImported = YAMLDynamic()
+    if not yamlImported:
+        return None
+    path = os.path.abspath(file_name)
+    stat = os.stat(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _SAFE_YAML_CACHE.get(path)
+    if (cached is None) or (cached[0] != stamp):
+        with open(path, 'r') as f:
+            data = yamlImported.YAML(typ='safe', pure=True).load(f)
+        _SAFE_YAML_CACHE[path] = cached = (stamp, data)
+    return copy.deepcopy(cached[1])
 
 
 ###################################################################################################
@@ -1535,14 +1652,12 @@ def MalcolmAuthFilesExist(configDir=None, run_profile=PROFILE_MALCOLM, auth_meth
 def IsDockerComposeFile(inputFileName):
     result = False
 
-    if yamlImported := YAMLDynamic():
-        try:
-            with open(inputFileName, 'r') as cf:
-                composeYaml = yamlImported.YAML(typ='safe', pure=True).load(cf)
-            result = isinstance(composeYaml, dict) and ('services' in composeYaml)
+    try:
+        composeYaml = LoadComposeYamlSafe(inputFileName)
+        result = isinstance(composeYaml, dict) and ('services' in composeYaml)
 
-        except Exception as e:
-            eprint(f'Error deciphering {inputFileName}: {e}')
+    except Exception as e:
+        eprint(f'Error deciphering {inputFileName}: {e}')
 
     return result
 
@@ -1649,6 +1764,7 @@ def test_http_connection(
     password=None,
     ssl_verify="full",
     user_agent="malcolm",
+    timeout=None,
 ):
     status = 400
     message = "Connection error"
@@ -1665,15 +1781,17 @@ def test_http_connection(
 
     # Set up the connection
     c = None
+    if not (protocol and host):
+        return status, "Not a valid URL"
     if protocol.lower() == "https":
         if (isinstance(ssl_verify, bool) and ssl_verify) or (
             isinstance(ssl_verify, str) and (ssl_verify.lower() == "full")
         ):
-            c = HTTPSConnection(host, port=port)
+            c = HTTPSConnection(host, port=port, timeout=timeout)
         else:
-            c = HTTPSConnection(host, port=port, context=ssl._create_unverified_context())
+            c = HTTPSConnection(host, port=port, context=ssl._create_unverified_context(), timeout=timeout)
     elif protocol.lower() == "http":
-        c = HTTPConnection(host, port=port)
+        c = HTTPConnection(host, port=port, timeout=timeout)
 
     if c:
         try:
@@ -1956,6 +2074,7 @@ def InstallerAskForString(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
 ):
     """
     Wrapper around AskForString for installation-specific use cases.
@@ -1967,6 +2086,7 @@ def InstallerAskForString(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
     )
 
 
@@ -1977,6 +2097,7 @@ def InstallerAskForPassword(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
 ):
     """
     Wrapper for password input, ensuring masked entry.
@@ -1988,6 +2109,7 @@ def InstallerAskForPassword(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
     )
 
 
@@ -1998,6 +2120,8 @@ def InstallerChooseOne(
     defaultBehavior=UserInputDefaultsBehavior.DefaultsPrompt | UserInputDefaultsBehavior.DefaultsAccept,
     uiMode=UserInterfaceMode.InteractionInput | UserInterfaceMode.InteractionDialog,
     extraLabel=None,
+    cancelLabel=None,
+    selectOnEnter=False,
 ):
     """
     Wrapper around ChooseOne for installation-specific use cases.
@@ -2009,6 +2133,8 @@ def InstallerChooseOne(
         defaultBehavior=defaultBehavior,
         uiMode=uiMode,
         extraLabel=extraLabel,
+        cancelLabel=cancelLabel,
+        selectOnEnter=selectOnEnter,
     )
 
 
@@ -2077,7 +2203,7 @@ def cpu_cores() -> int:
     if (not cpu_count) and hasattr(os, "sysconf"):
         try:
             cpu_count = int(os.sysconf('SC_NPROCESSORS_ONLN'))
-        except:
+        except Exception:
             cpu_count = 0
 
     if (not cpu_count) and (plat := sys.platform):
@@ -2090,7 +2216,7 @@ def cpu_cores() -> int:
                 err, out = self.run_process(['sysctl', '-n', 'hw.ncpu'], stderr=False)
                 if (err == 0) and (len(out) > 0):
                     cpu_count = int(out[0].strip())
-        except:
+        except Exception:
             cpu_count = 0
 
     return max(1, cpu_count or 1)

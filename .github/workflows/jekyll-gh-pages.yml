@@ -6,11 +6,14 @@ on:
   push:
     branches:
       - main
-      - configure-gui
     paths:
-      - 'docs/**'
-      - 'README.md'
       - '.github/workflows/jekyll-gh-pages.yml'
+      - 'README.md'
+      - '_config.yml'
+      - '_includes/**'
+      - '_layouts/**'
+      - 'docs/**'
+      - 'shared/bin/docs-convert-images.sh'
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -47,6 +50,15 @@ jobs:
           echo "umami:" >> ./_config.yml
           echo "  id: '${{ secrets.UMAMI_ID }}'" >> ./_config.yml
           echo "  url: '${{ secrets.UMAMI_URL }}'" >> ./_config.yml
+      - name: Convert documentation images to WebP
+        # same container and script as documentation_build.sh and the nginx-proxy image build;
+        #   this operates on the throwaway checkout, so deleting the original PNGs is fine
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE":/site \
+            --entrypoint=/bin/sh \
+            alpine:3.25 \
+            -c "apk add --no-cache --quiet bash imagemagick imagemagick-webp sed && bash /site/shared/bin/docs-convert-images.sh /site"
       - name: Build with Jekyll
         uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:

@@ -27,6 +27,16 @@ from scripts.installer.configs.constants.constants import (
     LOCAL_ARKIME_WISE_URL,
 )
 from scripts.installer.configs.constants.configuration_item_keys import (
+    KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD,
+    KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME,
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD,
+    KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME,
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REALM,
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REDIRECT_URI,
+    KEY_CONFIG_ITEM_AUTH_KEYCLOAK_URL,
+    KEY_CONFIG_ITEM_AUTH_MODE,
     KEY_CONFIG_ITEM_ARKIME_WISE_URL,
     KEY_CONFIG_ITEM_CAPTURE_LIVE_NETWORK_TRAFFIC,
     KEY_CONFIG_ITEM_CLEAN_UP_OLD_INDICES,
@@ -42,6 +52,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
     KEY_CONFIG_ITEM_NETBOX_URL,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_MODE,
     KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
+    KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
     KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL,
     KEY_CONFIG_ITEM_PCAP_IFACE,
     KEY_CONFIG_ITEM_PCAP_NETSNIFF,
@@ -55,6 +66,7 @@ from scripts.installer.configs.constants.configuration_item_keys import (
 from scripts.installer.configs.constants.enums import (
     SearchEngineMode,
     NetboxMode,
+    NginxAuthMode,
 )
 
 
@@ -115,6 +127,7 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
             label: str,
             mode: str,
             valid_example: str = 'https://host:port',
+            blank_ok: bool = False,
         ):
             if _is_non_empty_str(url_value):
                 if mode not in local_modes:
@@ -128,7 +141,7 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
                         key_name,
                         f"Primary data store {mode} requires {local_url} for its {label} URL",
                     )
-            else:
+            elif not blank_ok:
                 add_issue(
                     key_name,
                     f"{label} URL cannot be blank ({local_url if mode == SearchEngineMode.OPENSEARCH_LOCAL.value else valid_example})",
@@ -161,6 +174,8 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
             KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL,
             "OpenSearch",
             primary_mode,
+            # a sensor that forwards nothing reaches no OpenSearch, and provisioning clears the URL
+            blank_ok=not malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_URL),
         )
 
         if profile == PROFILE_MALCOLM:
@@ -175,6 +190,14 @@ def _validate_local_vs_remote_urls(malcolm_config, add_issue) -> None:
 
 
 def _validate_secondary_remote(malcolm_config, add_issue) -> None:
+    # the secondary store's type is blank until one is chosen, and without one nothing is written
+    #   (OPENSEARCH_SECONDARY is empty), so the store would quietly be off again after a reload
+    if malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE):
+        if not _is_non_empty_str(malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE)):
+            add_issue(
+                KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_MODE,
+                "Required when forwarding logs to a remote secondary store",
+            )
     if malcolm_config.is_item_visible(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL):
         sval = malcolm_config.get_value(KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_URL)
         if not _is_non_empty_str(sval):
@@ -302,12 +325,15 @@ def _validate_old_artifact_cleanup(malcolm_config, add_issue) -> None:
             )
 
 
-def validate_required(malcolm_config) -> List[ValidationIssue]:
+def validate_required(malcolm_config, include_admin_account: bool = True) -> List[ValidationIssue]:
     """Validate dependency-driven required fields.
 
     Only enforces when fields are relevant/visible according to the current
     dependency state, mirroring legacy prompts that would not proceed without
     these values.
+
+    include_admin_account=False leaves out the administrator account check: a non-interactive run
+    without one warns instead (see admin_account_issues) and start() asks for it.
 
     Returns:
         A list of ValidationIssue objects. Empty if all checks pass.
@@ -326,7 +352,7 @@ def validate_required(malcolm_config) -> List[ValidationIssue]:
     except Exception as e:
         InstallerLogger.error(f"Error validating configuration (_validate_local_vs_remote_urls): {e}")
 
-    # 2) Secondary remote -> require URL (enforced by visibility)
+    # 2) Secondary document store -> require its type, then a remote one's URL (enforced by visibility)
     try:
         _validate_secondary_remote(malcolm_config, add_issue)
     except Exception as e:
@@ -362,13 +388,114 @@ def validate_required(malcolm_config) -> List[ValidationIssue]:
     except Exception as e:
         InstallerLogger.error(f"Error validating configuration (_validate_old_artifact_cleanup): {e}")
 
-    # 8) values from a loaded configuration that couldn't be used
+    # 8) Keycloak authentication -> require realm, redirect URI and URL
+    try:
+        _validate_keycloak(malcolm_config, add_issue)
+    except Exception as e:
+        InstallerLogger.error(f"Error validating configuration (_validate_keycloak): {e}")
+
+    # 9) the local administrator account
+    if include_admin_account:
+        try:
+            issues.extend(admin_account_issues(malcolm_config))
+        except Exception as e:
+            InstallerLogger.error(f"Error validating configuration (admin_account_issues): {e}")
+
+    # 10) remote OpenSearch/Elasticsearch accounts need both a username and a password
+    try:
+        _validate_opensearch_accounts(malcolm_config, add_issue)
+    except Exception as e:
+        InstallerLogger.error(f"Error validating configuration (_validate_opensearch_accounts): {e}")
+
+    # 11) an email alert sender account needs all of its parts
+    try:
+        _validate_email_sender(malcolm_config, add_issue)
+    except Exception as e:
+        InstallerLogger.error(f"Error validating configuration (_validate_email_sender): {e}")
+
+    # 12) values from a loaded configuration that couldn't be used
     try:
         _validate_load_issues(malcolm_config, add_issue)
     except Exception as e:
         InstallerLogger.error(f"Error validating configuration (_validate_load_issues): {e}")
 
+    # configuring authentication alone (install.py --auth), only its settings can be changed, so
+    #   only its issues are reported
+    if getattr(malcolm_config, "auth_only", False):
+        from scripts.installer.utils.settings_scope import SettingsScope, item_in_scope
+
+        issues = [issue for issue in issues if item_in_scope(issue.key, SettingsScope.AUTH)]
+
     return issues
+
+
+def _validate_keycloak(malcolm_config, add_issue) -> None:
+    """Keycloak authentication (embedded or remote) can't work without its realm, redirect URI and URL."""
+    profile = malcolm_config.get_value(KEY_CONFIG_ITEM_MALCOLM_PROFILE)
+    mode = malcolm_config.get_value(KEY_CONFIG_ITEM_AUTH_MODE)
+    keycloak_modes = (NginxAuthMode.KEYCLOAK.value, NginxAuthMode.KEYCLOAK_REMOTE.value)
+    if (profile != PROFILE_MALCOLM) or (mode not in keycloak_modes):
+        return
+    for key in (
+        KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REALM,
+        KEY_CONFIG_ITEM_AUTH_KEYCLOAK_REDIRECT_URI,
+        KEY_CONFIG_ITEM_AUTH_KEYCLOAK_URL,
+    ):
+        if not _is_non_empty_str(malcolm_config.get_value(key)):
+            add_issue(key, f"required for {mode} authentication")
+
+
+def admin_account_issues(malcolm_config) -> List[ValidationIssue]:
+    """The local administrator account needs a username and a password (one typed now, or one
+    already stored) whenever the authentication method uses it."""
+    issues: List[ValidationIssue] = []
+    if not malcolm_config.is_item_visible(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME):
+        return issues
+
+    def add(key, message):
+        item = malcolm_config.get_item(key)
+        issues.append(ValidationIssue(key=key, label=item.label if item else key, message=message))
+
+    if not _is_non_empty_str(malcolm_config.get_value(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME)):
+        add(KEY_CONFIG_ITEM_AUTH_ADMIN_USERNAME, "required: Malcolm needs a local administrator account")
+    if not (
+        _is_non_empty_str(malcolm_config.get_value(KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD))
+        or malcolm_config.is_secret_stored(KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD)
+    ):
+        add(KEY_CONFIG_ITEM_AUTH_ADMIN_PASSWORD, "required: no administrator password is set yet")
+    return issues
+
+
+def _validate_email_sender(malcolm_config, add_issue) -> None:
+    from scripts.installer.configs.constants.configuration_item_keys import (
+        KEY_CONFIG_ITEM_AUTH_EMAIL_PASSWORD,
+        KEY_CONFIG_ITEM_AUTH_EMAIL_SENDER,
+        KEY_CONFIG_ITEM_AUTH_EMAIL_USERNAME,
+    )
+
+    keys = (KEY_CONFIG_ITEM_AUTH_EMAIL_SENDER, KEY_CONFIG_ITEM_AUTH_EMAIL_USERNAME, KEY_CONFIG_ITEM_AUTH_EMAIL_PASSWORD)
+    if not malcolm_config.is_item_visible(keys[0]):
+        return
+    filled = [_is_non_empty_str(malcolm_config.get_value(key)) for key in keys]
+    if any(filled) and not all(filled):
+        for key, is_filled in zip(keys, filled):
+            if not is_filled:
+                add_issue(key, "required to store an email alert sender account (or leave all three blank)")
+
+
+def _validate_opensearch_accounts(malcolm_config, add_issue) -> None:
+    for username_key, password_key in (
+        (KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_USERNAME, KEY_CONFIG_ITEM_OPENSEARCH_PRIMARY_PASSWORD),
+        (KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_USERNAME, KEY_CONFIG_ITEM_OPENSEARCH_SECONDARY_PASSWORD),
+    ):
+        if not malcolm_config.is_item_visible(username_key):
+            continue
+        has_username = _is_non_empty_str(malcolm_config.get_value(username_key))
+        has_password = _is_non_empty_str(malcolm_config.get_value(password_key))
+        if has_username and not has_password:
+            add_issue(password_key, "required along with the username")
+        elif has_password and not has_username:
+            add_issue(username_key, "required along with the password")
 
 
 def _validate_load_issues(malcolm_config, add_issue) -> None:

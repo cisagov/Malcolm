@@ -38,7 +38,7 @@ These properties are appended to the PostgreSQL JDBC URL built from `POSTGRES_HO
 
 Restart the affected services through Malcolm's control scripts after saving the settings. `POSTGRES_DISABLED=true` prevents the embedded server from running; its container may remain present in a disabled state. The application clients still connect to `POSTGRES_HOST`. Keycloak tests its application database directly, so the role does not need access to a separate maintenance database.
 
-Do not regenerate the NetBox or Keycloak database passwords through `auth_setup` after this change unless the external server's roles are updated to match. Malcolm cannot synchronize credentials on an externally managed server.
+Do not regenerate the NetBox or Keycloak database passwords (**Regenerate Certificates or Passwords** in the [authentication settings](authsetup.md#AuthSetup)) after this change unless the external server's roles are updated to match. Malcolm cannot synchronize credentials on an externally managed server.
 
 ## Back up and restore
 

@@ -34,17 +34,17 @@ def add_presentation_args(parser):
     mode_exclusive_group.add_argument(
         "--tui",
         action="store_true",
-        help="Run in command-line text-based interface mode (default)",
+        help="Run in command-line text-based interface mode (the default when neither the GUI nor the DUI can run)",
     )
     mode_exclusive_group.add_argument(
         "--dui",
         action="store_true",
-        help="Run in python dialogs text-based user interface mode (if available - requires python dialogs)",
+        help="Run in python dialogs text-based user interface mode (requires python dialogs; the default when the GUI can't run)",
     )
     mode_exclusive_group.add_argument(
         "--gui",
         action="store_true",
-        help="Run in graphical user interface mode (if available - requires customtkinter)",
+        help="Run in graphical user interface mode (requires customtkinter; the default when its libraries and a display are available)",
     )
     mode_exclusive_group.add_argument(
         "--non-interactive",
@@ -52,4 +52,11 @@ def add_presentation_args(parser):
         action="store_true",
         default=False,
         help="Run in non-interactive mode for unattended installations (suppresses all user prompts)",
+    )
+    mode_group.add_argument(
+        "--maximize",
+        dest="maximize",
+        action="store_true",
+        default=False,
+        help="Show the GUI's window maximized (the other interfaces ignore it)",
     )

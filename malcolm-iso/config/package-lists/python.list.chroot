@@ -8,11 +8,14 @@ python3-flask
 python3-flask-cors
 python3-itsdangerous
 python3-jinja2
+python3-pil
+python3-pil.imagetk
 python3-pip
 python3-psutil
 python3-pycryptodome
 python3-requests
 python3-ruamel.yaml
 python3-six
+python3-tk
 python3-werkzeug
 python3-yaml

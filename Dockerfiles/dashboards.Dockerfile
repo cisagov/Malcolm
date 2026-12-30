@@ -1,10 +1,132 @@
-FROM opensearchproject/opensearch-dashboards:3.10.0 AS permissions
+FROM opensearchproject/opensearch-dashboards:3.10.0 AS osd
+
+# Compile the custom plugins under dashboards/custom-plugins against OSD source
+#   at the same version as the image above (read from its package.json, so the
+#   FROM line stays the only place the version is set). A directory with an
+#   opensearch_dashboards.json is a plugin; one without is a shared library that
+#   gets compiled and copied into each plugin's node_modules.
+FROM node:22.23.0 AS plugin-builder
+
+RUN mkdir -p /build && chown node:node /build
+USER node
+WORKDIR /build
+
+COPY --from=osd /usr/share/opensearch-dashboards/package.json /tmp/osd-package.json
+RUN set -eu; \
+    OSD_VERSION="$(node -p 'require("/tmp/osd-package.json").version')"; \
+    [ -n "${OSD_VERSION}" ]; \
+    git clone --depth 1 --branch "${OSD_VERSION}" \
+      https://github.com/opensearch-project/OpenSearch-Dashboards.git osd
+
+WORKDIR /build/osd
+
+# Plugins must be compiled on the same Node major OSD runs on. Bump the
+#   node:<version> image above when this fails after an OSD bump.
+RUN set -eu; \
+    have="$(node --version | tr -dc '0-9.')"; \
+    want="$(cat .nvmrc 2>/dev/null | tr -dc '0-9.')"; \
+    if [ -z "${want}" ]; then \
+      echo "WARNING: no .nvmrc in OSD source, can't check node ${have}" >&2; \
+    elif [ "${have%%.*}" != "${want%%.*}" ]; then \
+      echo "ERROR: building with node ${have}, OSD wants ${want}" >&2; exit 1; \
+    elif [ "${have}" != "${want}" ]; then \
+      echo "WARNING: building with node ${have}, OSD wants ${want}" >&2; \
+    fi
+
+# The slow part (~10 min). Plugin sources are copied after it so edits to them
+#   don't invalidate this layer.
+RUN yarn osd bootstrap
+
+COPY --chown=node:node dashboards/custom-plugins /build/osd/plugins/
+
+# Each directory's runtime deps go in its own node_modules from its own lockfile,
+#   so nothing touches OSD's root node_modules. --legacy-peer-deps has to match
+#   how the lockfiles were generated (react and @elastic/eui are peers OSD supplies).
+RUN set -eu; \
+    for dir in plugins/*/; do \
+      [ -f "${dir}package.json" ] || continue; \
+      if [ ! -f "${dir}package-lock.json" ]; then \
+        ndeps="$(node -p "Object.keys(require('/build/osd/${dir}package.json').dependencies||{}).length")"; \
+        if [ "${ndeps}" != "0" ]; then \
+          echo "ERROR: ${dir} declares dependencies but has no package-lock.json" >&2; exit 1; \
+        fi; \
+        continue; \
+      fi; \
+      ( cd "${dir}" && npm ci --ignore-scripts --omit=dev --legacy-peer-deps ); \
+    done
+
+# Shared libraries: compile the server-safe part (tsconfig.server.json, if any),
+#   then copy into each plugin's node_modules so plugins can import them by bare
+#   specifier. Only plugin directories ship, so a relative require reaching
+#   outside the plugin would fail at runtime.
+RUN set -eu; \
+    for lib in plugins/*/; do \
+      [ -f "${lib}opensearch_dashboards.json" ] && continue; \
+      [ -f "${lib}package.json" ] || continue; \
+      name="$(basename "${lib}")"; \
+      if [ -f "${lib}tsconfig.server.json" ]; then \
+        ( cd "${lib}" && /build/osd/node_modules/.bin/tsc --project tsconfig.server.json ); \
+      fi; \
+      for plug in plugins/*/; do \
+        [ -f "${plug}opensearch_dashboards.json" ] || continue; \
+        mkdir -p "${plug}node_modules"; \
+        rm -rf "${plug}node_modules/${name}"; \
+        cp -a "${lib%/}" "${plug}node_modules/${name}"; \
+      done; \
+    done
+
+# Compile each plugin's server-side TypeScript and make sure the emitted entry
+#   point loads, which catches unresolvable requires here instead of at startup.
+RUN set -eu; \
+    found=0; \
+    for manifest in plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      dir="$(dirname "${manifest}")"; \
+      found=$((found + 1)); \
+      if [ -f "${dir}/tsconfig.server.json" ]; then \
+        ( cd "${dir}" && /build/osd/node_modules/.bin/tsc --project tsconfig.server.json ); \
+      fi; \
+      if [ -f "${dir}/server/index.js" ]; then \
+        node -e "require('/build/osd/${dir}/server/index.js')" >/dev/null; \
+      fi; \
+    done; \
+    if [ "${found}" -eq 0 ]; then \
+      echo "ERROR: no plugin manifest found under dashboards/custom-plugins" >&2; exit 1; \
+    fi
+
+# Client-side bundles. The optimizer finds everything under plugins/ on its own.
+RUN node scripts/build_opensearch_dashboards_platform_plugins --verbose
+
+# OSD only logs a warning and skips a plugin whose opensearchDashboardsVersion
+#   doesn't match, so fail here instead. "opensearchDashboards" is OSD's
+#   always-compatible sentinel. Then collect only the plugin directories (not
+#   the shared libraries) for the runtime image.
+RUN set -eu; \
+    osd_version="$(node -p 'require("/build/osd/package.json").version')"; \
+    mkdir -p /build/installable; \
+    for manifest in plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      dir="$(dirname "${manifest}")"; \
+      id="$(node -p "require('/build/osd/${manifest}').id")"; \
+      declared="$(node -p "require('/build/osd/${manifest}').opensearchDashboardsVersion")"; \
+      if [ "${declared}" != "opensearchDashboards" ] && [ "${declared}" != "${osd_version}" ]; then \
+        echo "ERROR: ${id} declares OSD ${declared}, this is ${osd_version}" >&2; exit 1; \
+      fi; \
+      if [ ! -f "${dir}/target/public/${id}.plugin.js" ]; then \
+        echo "ERROR: ${id} produced no bundle at ${dir}/target/public/${id}.plugin.js" >&2; exit 1; \
+      fi; \
+      cp -a "${dir}" /build/installable/; \
+    done
+
+FROM osd AS permissions
 
 ENV PUSER="opensearch-dashboards"
 ENV PGROUP="opensearch-dashboards"
 ENV OPENSEARCH_DASHBOARDS_HOME=/usr/share/opensearch-dashboards
 
 USER root
+# ownership and modes for these get normalized along with the rest of the install below
+COPY --from=plugin-builder /build/installable/ $OPENSEARCH_DASHBOARDS_HOME/plugins/
 RUN yum install -y findutils && \
     rm -rf $OPENSEARCH_DASHBOARDS_HOME/config/opensearch.example.org.key \
            $OPENSEARCH_DASHBOARDS_HOME/config/opensearch.example.org.cert \
@@ -97,6 +219,24 @@ ADD --chmod=644 dashboards/scripts/socket-timeout-guard.js /usr/local/lib/socket
 ENV NODE_OPTIONS="$NODE_OPTIONS --require /usr/local/lib/keepalive-finish-fix.js --require /usr/local/lib/socket-timeout-guard.js"
 ADD --chmod=644 scripts/malcolm_utils.py /usr/local/bin/
 ADD --chmod=644 scripts/malcolm_constants.py /usr/local/bin/
+
+# Make sure OSD's own discovery lists each custom plugin, not just that it's on
+#   disk. jq rather than node since there's no node on PATH here. The filter uses
+#   + concatenation instead of jq string interpolation to keep backslashes out
+#   of the RUN line.
+USER ${PUSER}
+RUN set -eu; \
+    installed="$($OPENSEARCH_DASHBOARDS_HOME/bin/opensearch-dashboards-plugin list)"; \
+    for manifest in $OPENSEARCH_DASHBOARDS_HOME/plugins/*/opensearch_dashboards.json; do \
+      [ -f "${manifest}" ] || continue; \
+      expected="$(jq -r '.id + "@" + .version' "${manifest}")"; \
+      printf '%s\n' "${installed}" | grep -qxF "${expected}" || { \
+        echo "ERROR: OSD does not list ${expected} as installed. It lists:" >&2; \
+        printf '%s\n' "${installed}" >&2; \
+        exit 1; \
+      }; \
+    done
+USER root
 
 # This is in part to handle an issue when running with rootless podman and
 #   "userns_mode: keep-id". It seems that anything defined as a VOLUME
