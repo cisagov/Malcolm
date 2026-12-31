@@ -374,7 +374,7 @@ Done. Updated ./hardening_manifest.yaml from 26.08.0 to 26.09.0.
 Review the [`./Dockerfiles`]({{ site.github.repository_url }}/blob/{{ site.github.build_revision }}/Dockerfiles) of the [latest Malcolm release]({{ site.github.repository_url }}/releases/latest) and make note of all other changes not covered by the automatic version bumps in the previous step. These may include:
 
 * Changes to base Docker images (`BASE_IMAGE` and `BASE_TAG`)
-* Version updates of included tools like [`supercronic`](github.com/aptible/supercronic) or [`yq`](https://github.com/mikefarah/yq)
+* Version updates of included tools like [`supercronic`](https://github.com/aptible/supercronic) or [`yq`](https://github.com/mikefarah/yq)
 * Changed build logic or references to moved or new files or directories
 
 Upstream changes will need to be reflected in `Dockerfile` and `hardening_manifest.yaml` in each Iron Bank Malcolm image repository. One-off changes will likely need to be made by hand, while other things may be able to be done in bulk.
